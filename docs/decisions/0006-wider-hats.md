@@ -11,7 +11,8 @@ Decided by the owner 2026-11-30, from what the owner does by hand today across t
 5. **The production bug loop ships with Zuuba** as a playbook: reproduce the fault, find the cause, fix it, prove the fix. On call sends faults to it.
 6. **On call also reads support tickets,** on a schedule, and routes each one as it routes an error.
 7. **A new hat, the data analyst,** reads how the product is used, says where people get stuck or drop off, and proposes improvements for the product manager to vet.
-8. **Zuuba ships a spec for a support ticket system,** as the default the architect proposes to a project that has no support channel. It is a spec and nothing more: workers build it inside the user's project, and a project may choose another system instead.
+8. **Engineering manager runs work in parallel to finish sooner:** independent tasks at the same time, as many as each machine can take, across every machine. Tasks that touch the same files run one after the other. The engine already holds the limits (workers per machine, free memory, the daily budget); the manager's part is to split work so that it can run side by side.
+9. **Zuuba ships a spec for a support ticket system,** as the default the architect proposes to a project that has no support channel. It is a spec and nothing more: workers build it inside the user's project, and a project may choose another system instead.
 
 ## What this does not change
 

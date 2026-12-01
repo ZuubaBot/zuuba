@@ -14,7 +14,7 @@ Zuuba wears the hats a small company cannot afford to hire for.
 |---|---|
 | Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Then writes the product spec. |
 | Architect | Recommends the cloud, the database, caching and the shape of the system for your problem, and says why. Covers the network and your domain, email in and out, payments and how your customers ask for help, and asks you before choosing anything that costs money. |
-| Engineering manager | Frames the work, picks the model and effort that fit each task, hands it to coding agents, unsticks them, and takes every change through checks, review and QA before it merges. |
+| Engineering manager | Frames the work, picks the model and effort that fit each task, hands it to coding agents working in parallel, unsticks them, and takes every change through checks, review and QA before it merges. |
 | Senior engineer | Sets the bar for tests, review and QA, and decides which follow-ups matter. |
 | Release manager | Deploys in safe windows after a heads-up, and ships mobile builds. |
 | On call | Reads production errors and support tickets on a schedule and decides what needs you, what needs a fix, and what is noise. A fault is reproduced, traced to its cause, fixed, and the fix proven. |
@@ -60,7 +60,9 @@ I have spent about 20 years in software, at Meta, Amazon, Zillow and Ernst & You
 
 Then I started my own company, alone. I built the product with AI coding agents and found myself doing all of those jobs again by hand, session after session: deciding what to build, briefing the agents, reviewing their work, releasing it, watching production. Zuuba began as a pet project to do that for me.
 
-The product launched in August 2026 and reached about 300 customers and users in its first two months, with no marketing and no team. Zuuba is how that company is run now, written down so that someone without those 20 years can run theirs the same way.
+That product is [FrostOps](https://frostops.app). It launched on August 3, 2026 and reached about 300 customers and users in its first two months, with no marketing and no team. It is the proof of what one person can build and run this way. Zuuba is how that company is run now, written down so that someone without those 20 years can run theirs the same way.
+
+Ahmad Barbary
 
 ## Contributing
 

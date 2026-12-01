@@ -8,7 +8,7 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 
 - **Zuuba manages; it never writes product code.** Any design that has the manager editing a user's product files is wrong.
 - **No customer facts in the product.** Anything true of one project only (its name, cloud, time zone, chat channel, machines, budget, market, domain rules) lives in that project's profile, never in the engine, a playbook or a rulebook.
-- **Nothing private enters this repo.** No account numbers, keys, client names or internal paths from the project Zuuba was extracted from. The repo will be public.
+- **Nothing private enters this repo.** No account numbers, keys, client names or internal paths from the project Zuuba was extracted from. The repo will be public. That project's public name and address appear in one place only, the README's "Why I built it", by the owner's decision.
 - **One AI tool is never assumed.** The engine reaches the AI tool, the chat channel and the machine only through a driver. Claude Code is the first driver, not the only one.
 - **Verify other tools before designing for them.** What another AI coding tool supports (background sessions, hooks, skills, scheduling) is read from its current documentation, never recalled.
 - **The repo is the memory.** Durable decisions go in `docs/decisions/`, one file each. A tool's private memory is not shared across tools or machines.
