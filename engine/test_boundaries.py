@@ -25,9 +25,10 @@ DRIVERS = sorted(glob.glob(os.path.join(k.ROOT, "drivers", "*", "driver.py")))
 # Words that belong to one AI tool, one chat channel or one kind of machine.
 THEIRS = re.compile(r"claude|anthropic|opus|sonnet|haiku|telegram|bot api|launchd|launchctl|plist|caffeinate|"
                     r"memory_pressure|macos|\bmacs?\b", re.I)
-# The code host is not behind a driver, but only these modules may speak to it.
+# The code host is not behind a driver, but only these modules may speak to it:
+# the merge batch, and the one module the guards ask it through.
 CODE_HOST = re.compile(r"\bgh\b|github", re.I)
-MAY_USE_CODE_HOST = ("merge.py",)
+MAY_USE_CODE_HOST = ("merge.py", "codehost.py")
 
 
 def imports(path):
@@ -51,7 +52,7 @@ class Boundaries(unittest.TestCase):
                     self.assertIsNone(THEIRS.search(line), "%s:%d names what only a driver may know: %s"
                                       % (os.path.basename(path), n, line.strip()))
 
-    def test_only_the_merge_module_speaks_to_the_code_host(self):
+    def test_only_the_merge_module_and_the_guards_door_speak_to_the_code_host(self):
         for path in ENGINE:
             if os.path.basename(path) in MAY_USE_CODE_HOST:
                 continue
@@ -61,9 +62,11 @@ class Boundaries(unittest.TestCase):
 
     def test_the_engine_reads_no_setting_from_the_environment_that_a_profile_holds(self):
         # What is left is where things are on this machine, and hooks for tests.
+        # ZUUBA_CHECK_SLOT is not a setting: a run of the checks sets it for
+        # what it starts, so nothing queues twice.
         allowed = {"ZUUBA_HOME", "ZUUBA_CHECKOUT", "ZUUBA_PROJECT", "ZUUBA_CHECK_SLOT_DIR", "ZUUBA_SID_TRIES",
                    "ZUUBA_STOP_WAIT_S", "ZUUBA_LOCK_WAIT_S", "ZUUBA_START_FAILURES", "ZUUBA_TEST_NOW",
-                   "ZUUBA_TEST_DAY_START", "PATH"}
+                   "ZUUBA_TEST_DAY_START", "PATH", "ZUUBA_CHECK_SLOT", "ZUUBA_CHECK_WAIT_S"}
         for path in ENGINE:
             with open(path) as fh:
                 text = fh.read()

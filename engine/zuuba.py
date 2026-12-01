@@ -29,7 +29,30 @@ instead of in a model's judgement:
                        profile on the main branch
   merge-batch PR...    build the merge tree: the main branch plus every ready
                        PR, so one run of the checks covers them all
-  check-pr PR SHA      is the PR still open and still at the head the batch tested
+  check-pr PR SHA      is the PR still open, still at the head the batch tested,
+                       and reviewed as far as it needs to be
+  checks before-review|merge|release [--force] [--tree PATH]
+                       run the profile's checks for that moment, holding one
+                       place in this machine's check queue; a repeat on an
+                       unchanged state of the code is not run, and the answer
+                       on record comes back (--force: a run the user asked for
+                       by name, never recorded)
+  review size [--pr PR] [--base REF]   lines of code and code files in a change,
+                       leaving out what the profile lists as not code
+  review needs PR      does this change need a reviewer of its own, and why
+  review record PR [--head SHA] [--by WHO] [--waive WHY]
+                       record a clean verdict on the change, for its head
+                       commit (--waive: the user said to merge without one)
+  review check [PR]    may it merge: no review needed, or a verdict recorded
+                       for its head; and not past the largest size of one change
+  worktrees clean [--dry-run] [--if-older-than MINUTES]
+                       remove worktrees and local branches whose work has
+                       landed and that have gone idle; never one with
+                       uncommitted work, never Zuuba's own merge tree
+  guard commit-subject FILE | guard push REMOTE
+                       what git's own hooks run (guards/git-hooks/): a commit
+                       must say what it changed; work that needs a reviewer
+                       never goes straight to the main branch
   power status|clean NAME|set NAME LEVEL   how far each power has climbed;
                        count a clean run; set a level on the user's word
   hold status|on NAME|off NAME   the user's holds on dispatch and on releases
@@ -56,6 +79,9 @@ instead of in a model's judgement:
 
 Every subcommand prints JSON on stdout. Exit 0 = the answer is in the JSON
 (including "no, at capacity"); exit 2 = bad usage; exit 1 = could not answer.
+The guards (checks, review check, review record, guard) add one more: exit 3 =
+refused, or the checks did not pass. The reason is in the JSON. A hook or a CI
+job can then stop on 3 and tell "no" apart from "could not answer".
 
 Every setting comes from the project's profile (profile/schema.json). The
 project is found from --checkout, else --project, else the working directory
@@ -65,6 +91,8 @@ only through their drivers (drivers/README.md).
 Settings (environment) are for where things are on this machine, and tests:
   ZUUBA_HOME            Zuuba's state folder for the project (default ~/.zuuba/<project>)
   ZUUBA_CHECK_SLOT_DIR  the check queue's folder (default /tmp/zuuba-<project>-check-slots)
+  ZUUBA_CHECK_SLOT      set by `checks` for the command it runs: a project's own
+                        check script can tell from it that it holds a place
 """
 
 import argparse
@@ -74,13 +102,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import capacity  # noqa: E402
+import checks  # noqa: E402
 import failover  # noqa: E402
+import gitguard  # noqa: E402
 import health  # noqa: E402
 import merge  # noqa: E402
+import review  # noqa: E402
 import shared  # noqa: E402
 import spend  # noqa: E402
 import timing  # noqa: E402
 import workers  # noqa: E402
+import worktrees  # noqa: E402
 from base import fail, out  # noqa: E402
 from context import Context  # noqa: E402
 
@@ -121,9 +153,17 @@ HANDLERS = {
     "power": shared.cmd_power, "hold": shared.cmd_hold, "start": workers.cmd_start,
     "restart": failover.cmd_restart, "pair": cmd_pair, "watch": failover.cmd_watch, "lease": failover.cmd_lease,
     "install": failover.cmd_install, "rename": failover.cmd_rename,
+    "checks": checks.cmd_checks, "review": review.cmd_review, "worktrees": worktrees.cmd_worktrees,
+    "guard": gitguard.cmd_guard,
 }
-# Commands a machine can run before it has said which machine it is.
-NO_MACHINE = ("install", "profile", "context", "clock", "health")
+# What git sets for a hook it runs. They pin every git command to the tree the
+# hook was started in; the engine looks at other trees too, so they are taken
+# out of the environment and handed to the one guard that needs them.
+GIT_PINS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_IMPLICIT_WORK_TREE")
+# Commands a machine can run before it has said which machine it is. The guards
+# are among them: a check on the code host's own runners has no machine file.
+NO_MACHINE = ("install", "profile", "context", "clock", "health", "checks", "review", "worktrees", "guard")
 
 
 def parser():
@@ -192,11 +232,33 @@ def parser():
     ip.add_argument("--name", help="which of the profile's machines this is")
     rn = sub.add_parser("rename")
     rn.add_argument("name", help="this machine's new name, one of the profile's")
+    ck = sub.add_parser("checks")
+    ck.add_argument("kind", choices=list(checks.SETTING))
+    ck.add_argument("--force", action="store_true", help="a run the user asked for by name: never refused, never recorded")
+    ck.add_argument("--tree", help="the tree to check (default: the one this is run in)")
+    rv = sub.add_parser("review")
+    rv.add_argument("action", choices=["size", "needs", "record", "check"])
+    rv.add_argument("pr", nargs="?", help="a change: its number, its address or its branch (check: default, the "
+                                           "change of the branch checked out here)")
+    rv.add_argument("--pr", dest="pr_option", metavar="PR", help="size: measure this change on the code host")
+    rv.add_argument("--base", help="size: measure against this instead of the main branch")
+    rv.add_argument("--head", help="record: the commit that was reviewed; refused if the change has moved past it")
+    rv.add_argument("--by", help="record: who reviewed")
+    rv.add_argument("--waive", metavar="WHY", help="record: the user said to merge without the review, and why")
+    wt = sub.add_parser("worktrees")
+    wt.add_argument("action", choices=["clean"])
+    wt.add_argument("--dry-run", action="store_true", help="say what would go and why each of the rest stays")
+    wt.add_argument("--if-older-than", type=int, metavar="MINUTES", help="do nothing if a cleanup ran this lately")
+    gd = sub.add_parser("guard")
+    gd.add_argument("action", choices=["commit-subject", "push"])
+    gd.add_argument("target", help="commit-subject: the file holding the message; push: the remote's name")
+    gd.add_argument("location", nargs="?", help="push: the remote's address, as git gives it")
     return ap
 
 
 def main(argv):
     args = parser().parse_args(argv)
+    args.git_pins = {name: os.environ.pop(name) for name in GIT_PINS if name in os.environ}
     try:
         ctx = Context(args.checkout, args.project, need_machine=args.cmd not in NO_MACHINE)
         HANDLERS[args.cmd](ctx, args)

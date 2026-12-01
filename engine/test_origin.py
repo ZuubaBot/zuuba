@@ -178,7 +178,7 @@ class MergeBatch(unittest.TestCase):
 
         def pr(state):
             with open(os.path.join(sb.dir, "pr-8.json"), "w") as fh:
-                json.dump({"state": state, "headRefOid": "aaa111"}, fh)
+                json.dump({"number": 8, "state": state, "headRefOid": "aaa111"}, fh)
         pr("OPEN")
         self.assertTrue(sb.run("check-pr", "8", "aaa111").json["landable"])
         moved = sb.run("check-pr", "8", "bbb222").json

@@ -13,6 +13,7 @@ import shlex
 import subprocess
 
 import capacity
+import review
 from base import out, sh, write_json
 
 MERGE_MARKER = "zuuba-merge-tree"  # in the worktree's git admin dir, where `git clean` never reaches
@@ -177,9 +178,16 @@ def cmd_merge_batch(ctx, args):
 def cmd_check_pr(ctx, args):
     info = gh_json(ctx, ["pr", "view", str(args.pr), "--json", "state,headRefOid"])
     ok = info.get("state") == "OPEN" and info.get("headRefOid") == args.head
-    why = None
+    why, verdict = None, None
     if info.get("state") != "OPEN":
         why = "PR is %s" % info.get("state")
     elif info.get("headRefOid") != args.head:
         why = "PR moved since the batch was built (%s, batch tested %s)" % (info.get("headRefOid", "")[:9], args.head[:9])
-    out(ctx.answer({"ok": True, "landable": ok, "why_not": why}))
+    else:
+        # The last look before a merge: the review guard has its say here, so
+        # no change lands without the review it needs whoever asks.
+        verdict = review.may_merge(ctx, args.pr)
+        if not verdict["may_merge"]:
+            ok, why = False, "; ".join(verdict["why_not"])
+    out(ctx.answer({"ok": True, "landable": ok, "why_not": why,
+                    "review": verdict and {k: verdict[k] for k in ("needs_reviewer", "why", "reviewed", "notes")}}))

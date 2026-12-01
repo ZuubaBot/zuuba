@@ -51,8 +51,10 @@ def read_json(path, default=None):
 
 
 def write_json(path, data):
-    """Whole or not at all: a reader never sees half a file."""
-    tmp = path + ".tmp"
+    """Whole or not at all: a reader never sees half a file. The name it is
+    written under is this process's own, so two commands saving the same file
+    at the same moment do not trip over each other."""
+    tmp = "%s.%d.tmp" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2, sort_keys=True)
         fh.write("\n")

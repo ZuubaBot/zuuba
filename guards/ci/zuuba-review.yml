@@ -1,0 +1,67 @@
+# Zuuba review check: no change merges without the review it needs.
+#
+# A template. Copy it to .github/workflows/zuuba-review.yml in the project, then
+# make "Zuuba review check" a required status check on the main branch. From
+# then on the code host itself refuses the merge, whatever tool asked for it.
+#
+# What it runs is one of Zuuba's guards, `zuuba review check` (guards/README.md):
+# the change must need no reviewer of its own, or carry a clean verdict recorded
+# for its head commit, and must not be past the largest size of one change
+# without saying why. The sizes and the risk paths are the project's own, from
+# its profile (code_home.review).
+#
+# Three things to know:
+#   * It reads the profile from the main branch, never from the change. A change
+#     cannot loosen the rules it is judged by.
+#   * It runs none of the change's code. Everything it needs about the change it
+#     asks the code host for, with a token that can only read.
+#   * It runs again when a review is submitted, which is how a recorded verdict
+#     turns the check green without anyone starting it by hand.
+#
+# Set two repository variables: ZUUBA_REPOSITORY (owner/name of the Zuuba
+# repository to run) and ZUUBA_REF (the tag or commit of it to pin).
+
+name: Zuuba review check
+
+on:
+  pull_request:
+    # `edited` is there for the description: a change past the largest size
+    # passes once its description says why it is one change.
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+# A newer event on the same change makes the run in flight worthless.
+concurrency:
+  group: zuuba-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review-check:
+    name: Zuuba review check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The project as the main branch has it
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+
+      - name: Zuuba
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.ZUUBA_REPOSITORY }}
+          ref: ${{ vars.ZUUBA_REF }}
+          path: .zuuba-engine
+
+      # Exit 3 is the guard's "no", and exit 1 means it could not ask the code
+      # host. Either fails this job: here, no answer is not a yes.
+      - name: May this change merge?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 .zuuba-engine/bin/zuuba review check "$PR"

@@ -1,0 +1,14 @@
+#!/bin/sh
+# post-merge: after a pull lands, clean up worktrees and branches whose work
+# is finished, so they never pile up.
+#
+# One of Zuuba's guards (guards/README.md). The rule (landed, nothing left,
+# nobody inside) is in the engine, `zuuba worktrees clean`. This file starts it
+# in the background, so a pull never waits for it, and at most once an hour,
+# since every pull in every worktree comes through here. It can never fail a
+# pull.
+zuuba="$(cd "$(dirname "$0")" && pwd -P)/../../bin/zuuba"
+[ -x "$zuuba" ] || zuuba=$(command -v zuuba) || exit 0
+# The short wait lets git let go of its own locks first.
+( sleep 3; "$zuuba" worktrees clean --if-older-than 60 ) >/dev/null 2>&1 &
+exit 0

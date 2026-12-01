@@ -97,14 +97,71 @@ if "--bg" in args:
 sys.exit(3)
 '''
 
-STUB_GH = r'''#!/bin/bash
-# gh pr view <n> --json ... -> the file pr-<n>.json
-if [ "$1" = pr ] && [ "$2" = view ]; then
-  f="$STUB_DIR/pr-$3.json"
-  [ -f "$f" ] || { echo "no such PR" >&2; exit 1; }
-  cat "$f"; exit 0
-fi
-exit 3
+# The code host's tool. A change is the file pr-<n>.json in the stand-in's
+# folder, written the way `pr view --json` prints it; its "files" (path,
+# additions, deletions) also answer the listing of files, and its reviews are
+# pr-<n>-reviews.json, which recording a review adds to. merged-<branch>.json
+# answers `pr list --head`, commit-<sha>.json the changes that hold a commit.
+# Every call is logged in gh.log. STUB_GH_DOWN: the code host is out of reach.
+STUB_GH = r'''#!/usr/bin/env python3
+import json, os, re, sys
+d = os.environ["STUB_DIR"]
+args = sys.argv[1:]
+with open(os.path.join(d, "gh.log"), "a") as f:
+    f.write(json.dumps(args) + "\n")
+if os.environ.get("STUB_GH_DOWN"):
+    print("error connecting to the code host", file=sys.stderr); sys.exit(1)
+
+def load(name, default=None):
+    try:
+        with open(os.path.join(d, name)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+def flag(name, default=None):
+    return args[args.index(name) + 1] if name in args else default
+
+if args[:2] == ["pr", "view"]:
+    ref = "current" if args[2] == "--json" else args[2]
+    m = re.search(r"/pull/(\d+)", ref)
+    change = load("pr-%s.json" % (m.group(1) if m else ref))
+    if change is None:
+        print("no such PR", file=sys.stderr); sys.exit(1)
+    print(json.dumps(change)); sys.exit(0)
+if args[:2] == ["pr", "list"]:
+    print(json.dumps(load("merged-%s.json" % flag("--head", "").replace("/", "_"), []))); sys.exit(0)
+if args[:1] == ["api"]:
+    path = next(a for a in args[1:] if a.startswith("repos/")).split("?")[0]
+    fields = dict(a.split("=", 1) for a, prev in zip(args[1:], args) if prev == "-f")
+    m = re.match(r"repos/[^/]+/[^/]+/pulls/(\d+)/(files|reviews)$", path)
+    if m and m.group(2) == "files":
+        change = load("pr-%s.json" % m.group(1))
+        if change is None:
+            print("Not Found", file=sys.stderr); sys.exit(1)
+        rows = [{"filename": f["path"], "additions": f.get("additions", 0), "deletions": f.get("deletions", 0)}
+                for f in change.get("files") or []]
+        # Two pages, the way a long listing arrives: one JSON array after another.
+        print(json.dumps(rows[:2]) + json.dumps(rows[2:]) if len(rows) > 2 else json.dumps(rows)); sys.exit(0)
+    if m:
+        name = "pr-%s-reviews.json" % m.group(1)
+        rows = load(name, [])
+        if flag("--method") == "POST":
+            rows.append({"id": len(rows) + 1, "user": {"login": "the-author"}, "body": fields.get("body", ""),
+                         "state": "COMMENTED", "commit_id": fields.get("commit_id"),
+                         "author_association": os.environ.get("STUB_GH_ASSOCIATION", "OWNER"),
+                         "submitted_at": "2026-11-26T10:00:00Z"})
+            with open(os.path.join(d, name), "w") as f:
+                json.dump(rows, f)
+            print(json.dumps(rows[-1])); sys.exit(0)
+        print(json.dumps(rows)); sys.exit(0)
+    m = re.match(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/pulls$", path)
+    if m:
+        rows = load("commit-%s.json" % m.group(1))
+        if rows is None:
+            print("No commit found for SHA", file=sys.stderr); sys.exit(1)
+        print(json.dumps(rows)); sys.exit(0)
+sys.exit(3)
 '''
 
 MACHINES = ("maca", "macb", "macc", "desk-1", "desk-2")
