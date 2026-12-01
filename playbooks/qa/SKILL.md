@@ -100,7 +100,7 @@ Keep the fixes local until the loop has settled: one coherent set of commits at 
 
 ## 5. The full run, once
 
-When every `auto` row is green by its own test file and the fixes have settled, take **one** full run: `zuuba checks release`. A sign-off the user asked for rests on the suites, not only on the quick checks a merge takes, so this is the fullest run the testing rulebook has (the testing rulebook, "The three runs").
+When every `auto` row is green by its own test file and the fixes have settled, take **one** full run: `zuuba checks release`. If it answers that the project's run measures from a commit, give it `--base` with the commit production runs now (`release.commands.running` prints it). A sign-off the user asked for rests on the suites, not only on the quick checks a merge takes, so this is the fullest run the testing rulebook has (the testing rulebook, "The three runs").
 
 - **Red reopens step 4:** fix, run that one test file, then take the full run again on the changed code.
 - **No verdict until it is green.**

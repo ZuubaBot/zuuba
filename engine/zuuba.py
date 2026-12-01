@@ -31,7 +31,7 @@ instead of in a model's judgement:
                        PR, so one run of the checks covers them all
   check-pr PR SHA      is the PR still open, still at the head the batch tested,
                        and reviewed as far as it needs to be
-  checks before-review|merge|release [--force] [--tree PATH]
+  checks before-review|merge|release [--force] [--tree PATH] [--base COMMIT]
                        run the profile's checks for that moment, holding one
                        place in this machine's check queue; a repeat on an
                        unchanged state of the code is not run, and the answer
@@ -236,6 +236,7 @@ def parser():
     ck.add_argument("kind", choices=list(checks.SETTING))
     ck.add_argument("--force", action="store_true", help="a run the user asked for by name: never refused, never recorded")
     ck.add_argument("--tree", help="the tree to check (default: the one this is run in)")
+    ck.add_argument("--base", metavar="COMMIT", help="the commit to measure from, when the project's command has {base}")
     rv = sub.add_parser("review")
     rv.add_argument("action", choices=["size", "needs", "record", "check"])
     rv.add_argument("pr", nargs="?", help="a change: its number, its address or its branch (check: default, the "

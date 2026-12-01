@@ -49,7 +49,7 @@ How a release is started belongs to the project, not to this page. The profile c
 Take the run the testing rulebook, "The three runs", gives for a release. It is taken once, over the whole range.
 
 1. Make a tree at exactly the tip you wrote down, the way the workflow rulebook, "Worktrees", says. Not a fresh pull: that would check changes step 1 never listed.
-2. Run `zuuba checks release` there.
+2. Run `zuuba checks release --base <base>` there, with the base from step 1. A project whose release run covers everything since a commit measures from that one.
 3. **Take the verdict from the command's own exit status,** never from the look of its output, and never through another command that could hide the status.
 4. **Green: the commit you checked is the only commit you may release.** Confirm the tree's head is still the tip you wrote down. If it is not, hard stop.
 5. **Red: first tell a false red from a real one.**

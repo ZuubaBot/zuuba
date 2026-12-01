@@ -34,6 +34,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -178,6 +179,12 @@ def cmd_checks(ctx, args):
              "worktrees", 2)
     checks = ctx.profile["code_home"]["checks"]
     line = merge.command_line(ctx, checks.get(SETTING[kind]) or checks["command"], tree)
+    if "{base}" in line:
+        # A run over everything since some commit: the caller says which.
+        if not args.base:
+            fail("this project's %s run measures from a commit: give it with --base (for a release, the commit "
+                 "production runs now)" % kind, 2)
+        line = line.replace("{base}", shlex.quote(args.base))
     base = {"ok": True, "kind": kind, "tree": tree, "command": line}
 
     state = state_of(tree)

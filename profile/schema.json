@@ -475,7 +475,7 @@
             },
             "release": {
               "$ref": "#/$defs/command",
-              "description": "Optional. What runs once over everything in a release before it goes out: the quick checks and every test suite. Falls back to command."
+              "description": "Optional. What runs once over everything in a release before it goes out: the quick checks and every test suite. {base} stands for the commit production runs now, for a command that checks everything since. Falls back to command."
             }
           }
         },

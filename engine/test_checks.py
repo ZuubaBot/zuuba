@@ -95,6 +95,17 @@ class Holder:
 
 
 class Queue(unittest.TestCase):
+    def test_a_run_that_measures_from_a_commit_is_told_which(self):
+        sb = sandbox(self, **{"code_home.checks.release": "echo since {base} >> {checkout}/../runs.log"})
+        missing = sb.run("checks", "release")
+        self.assertEqual(missing.status, 2)
+        self.assertRegex(missing.json["error"], "give it with --base")
+        r = sb.run("checks", "release", "--base", "abc123")
+        self.assertEqual(r.status, 0, r)
+        self.assertEqual(runs(sb), ["since", "abc123"])
+        # A command that needs no commit is not bothered by one.
+        self.assertEqual(sb.run("checks", "merge", "--base", "abc123").status, 0)
+
     def test_never_more_runs_at_once_than_the_machine_has_places(self):
         sb = sandbox(self, **JOB)   # two places
         # Each run records how many were running when it started.
