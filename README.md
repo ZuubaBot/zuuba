@@ -4,7 +4,7 @@
 
 It is for founders who can describe what they want built but do not know everything a software project needs, in what order, or when it is safe to release.
 
-> **Status: early.** The design is written down and the build has started. There is nothing to install yet. If you want to shape it, this is the best time to join. See [Contributing](#contributing).
+> **Status: early.** Everything described here is built and passes its tests against stand-ins for the real tools. It has not yet run a real project end to end; the first one is switching over now. Expect rough edges, and tell us what you hit. See [Contributing](#contributing).
 
 ## What Zuuba does
 
@@ -33,26 +33,91 @@ You talk to it in chat, from your phone. It reports back in a few plain lines.
 - **It holds a budget.** AI spend has a daily cap and a cap per agent.
 - **It is not tied to one AI tool.** Claude Code is supported first. Other AI coding tools follow.
 
+## What it can do today
+
+- **Take orders by chat.** You message it from your phone (Telegram first). It answers in a few plain lines and keeps quiet during the hours you set.
+- **Run coding agents in parallel.** It splits work into tasks that can land on their own, runs as many agents as each of your machines can take, and keeps two of them out of the same files.
+- **Pick the model for each task.** You say which model does which kind of job; it sizes each task and never spends a stronger model than the task needs.
+- **Hold a budget.** A daily cap on AI spend, a cap for each agent, and a stop when an agent is burning money in a loop.
+- **Land work behind one set of checks.** Finished changes are tested together before any of them merges. A change that needs a reviewer of its own cannot merge without one, and an approval covers exactly the code that was reviewed.
+- **Release in the hours you allow.** It proposes first, and earns the right to release after a heads-up only through clean releases. It never undoes a release without you.
+- **Watch production.** It reads your errors on a schedule and sorts each one: needs you, needs a fix, worth watching, or known noise. A real fault goes through a fixed loop: reproduce it, find the cause, fix it, prove the fix.
+- **Read what customers say and do.** Support tickets, how the product is used, and the cloud bill, each on a schedule, each ending in a proposal you can accept or decline.
+- **Keep itself running.** If the machine it runs on goes quiet, another of your machines takes over and tells you.
+- **Learn a project that already exists.** Setup reads what is there, shows you each answer with where it found it, and asks only for the rest.
+- **Tell you what your project needs next.** A health check places the project on a ladder of eight rungs, from code review to security, and proposes the next one.
+
+What it ships with: the manager and its roles, 15 playbooks for the agents (from a product spec to a release), two rulebooks you can change and always restore, guards that refuse unsafe actions whichever tool tried them, readers for four monitoring tools, and a spec for a support system your agents can build.
+
+## Run it for the first time
+
+**You need:** a Mac; [Claude Code](https://claude.com/claude-code) installed and signed in; git; the GitHub command-line tool, signed in; your project in a GitHub repository; and Telegram on your phone.
+
+1. **Get Zuuba** onto the machine, anywhere outside your project:
+
+   ```
+   git clone https://github.com/ZuubaBot/zuuba.git ~/zuuba
+   ```
+
+2. **See what it would do,** from inside your project's folder. This changes nothing:
+
+   ```
+   ~/zuuba/bin/zuuba up --check
+   ```
+
+3. **Bring the machine up.** Before your project has a profile, this puts the `zuuba` command and the playbooks in place and stops:
+
+   ```
+   ~/zuuba/bin/zuuba up
+   ```
+
+4. **Give your project its profile.** Open a Claude Code session in your project and type `/setup`. On a project that is already running it reads what is there; on a new one it asks. It shows you the proposed profile and opens a pull request. Nothing is in force until you merge it.
+
+5. **Start the manager.** Use the name setup gave this machine in the profile:
+
+   ```
+   zuuba up --name <machine>
+   ```
+
+   It asks you for two things at the terminal, and only there: the token of a Telegram bot you create with BotFather, and the code that bot sends your phone. Neither is ever taken from a message.
+
+6. **Say hello.** Message your bot `status`. From then on, tell it what you want built.
+
+A second machine is the same: clone Zuuba there and run `zuuba up --name <its name>`. Running `zuuba up` again at any time brings a machine up to date. `zuuba --help` lists every command, and `zuuba health` shows where your project stands.
+
 ## How it is built
 
-- **Engine:** a plain program with no AI inside. It answers what must be answered the same way every time: is there capacity, what has been spent, which machine is in charge, what is safe to merge together.
-- **Hats:** the judgement, written as playbooks in plain text.
-- **Profile:** your answers to the setup interview. Nothing about your project is written anywhere else.
+- **Engine:** a plain program with no AI inside. It answers what must be answered the same way every time: is there capacity, what has been spent, which machine is in charge, what is safe to merge together, may a release start.
+- **Hats:** the manager's judgement, one page for each role, in plain text.
+- **Playbooks and rulebooks:** what the coding agents follow, and the workflow and testing rules behind them.
+- **Guards:** checks that refuse an unsafe action, run from git and from your code host first, so they hold whichever tool wrote the code.
+- **Profile:** your answers to setup, one file in your own repository. Nothing about your project is written anywhere else.
 - **Drivers:** the only parts that know a specific AI tool, chat channel or machine type.
-- **Packs:** optional stacks for going live and for monitoring, with one supported choice per slot and written steps for adding another.
+- **Packs:** optional stacks for going live, monitoring and support, with one supported choice per slot and written steps for adding another.
 
-The full reasoning is in [docs/founding.md](docs/founding.md).
+The full reasoning is in [docs/founding.md](docs/founding.md), and every decision since is in [docs/decisions](docs/decisions).
 
-## Roadmap
+## Where it stands
 
-1. The profile format.
-2. The engine, reading the profile, behind its drivers.
-3. The hats.
-4. The default rulebooks, the idea-to-shipped playbooks and the guards.
-5. Setup that learns a project already running, and a first real product running on it.
-6. The setup interview for a new project, the architect hat and a project health check, proven on a new project taken from nothing to live.
+| Part | State |
+|---|---|
+| The profile, the engine and its drivers | Built and tested |
+| The manager's roles, the playbooks, the rulebooks, the guards | Built and tested against stand-ins |
+| Setup and the one-command install | Built and tested against stand-ins |
+| The architect, cost controller and data analyst roles; the health check | Written; their judgement is new and not yet proven on a project |
+| Monitoring readers (Amazon CloudWatch, Sentry, PostHog, the Amazon Web Services bill) | Written; not yet run on a real account |
+| Going live (cloud setup, release tools, mobile release) | Being written |
+| A first real product running on it | Next |
+| A new project taken from nothing to live | After that |
+| A second AI tool, a second chat channel | Later |
 
-After that: packs for going live and monitoring, the cost controller and the data analyst, reading support tickets, a second AI tool, a second chat channel.
+To run the tests, which need only the Python a Mac ships with:
+
+```
+python3 -m unittest discover -s profile -p 'test_*.py'
+python3 -m unittest discover -s engine -p 'test_*.py'
+python3 -m unittest discover -s packs/monitoring -p 'test_*.py'
+```
 
 ## Why I built it
 
