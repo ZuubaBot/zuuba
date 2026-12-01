@@ -18,6 +18,7 @@ Zuuba wears the hats a small company cannot afford to hire for.
 | Senior engineer | Sets the bar for tests and review, and decides which follow-ups matter. |
 | Release manager | Deploys in safe windows after a heads-up, and ships mobile builds. |
 | On call | Reads production errors on a schedule and decides what needs you, what needs a fix, and what is noise. |
+| Cost controller | Reads your cloud bill on a schedule, says what moved and why, and proposes what to cut. |
 
 You talk to it in chat, from your phone. It reports back in a few plain lines.
 
@@ -50,7 +51,7 @@ The full reasoning is in [docs/founding.md](docs/founding.md).
 5. A first real product running on it.
 6. The setup interview, the architect hat and a project health check, proven on a new project taken from nothing to live.
 
-After that: packs for going live and monitoring, a second AI tool, a second chat channel.
+After that: packs for going live and monitoring, the cost controller, a second AI tool, a second chat channel.
 
 ## Contributing
 
