@@ -96,7 +96,8 @@ class Holder:
 
 class Queue(unittest.TestCase):
     def test_a_run_that_measures_from_a_commit_is_told_which(self):
-        sb = sandbox(self, **{"code_home.checks.release": "echo since {base} >> {checkout}/../runs.log"})
+        sb = sandbox(self, **{"code_home.checks.release": "echo since {base} >> {checkout}/../runs.log",
+                              "code_home.checks.command": "true"})
         missing = sb.run("checks", "release")
         self.assertEqual(missing.status, 2)
         self.assertRegex(missing.json["error"], "give it with --base")
