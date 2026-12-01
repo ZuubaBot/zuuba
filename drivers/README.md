@@ -25,13 +25,21 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 | `spend(since)` | `({session_id: totals}, {model: totals})` for everything after `since`. Each totals has `input`, `cache_write`, `cache_read`, `output`, `calls` and `iet`: input-equivalent tokens, each kind of token weighted by its price relative to a fresh input token. A helper a session starts counts against that session. |
 | `playbook_prompt(role)` | The prompt that starts Zuuba's own playbook for `manager` or `relay` in this tool. |
 | `watch_hint(name)` | What a person types to watch a session. |
-| `channel(name)` | `{"state_dir": …}`: where this tool's bridge for that chat channel keeps its state. Raise `RuntimeError` for a channel it cannot bridge. |
+| `channel(name)` | `{"state_dir": …, "needs": […]}`: where this tool's bridge for that chat channel keeps its state, and the programs the bridge needs on the machine, each as `{"program", "packages"}` with the package that provides it in each package manager. Raise `RuntimeError` for a channel it cannot bridge. |
+| `ready()` | Is the tool installed on this machine, and signed in? Rows (below). |
+| `update(check=False)` | Bring the tool to its latest version. Rows. A failure is a `warn`, never a stop. |
+| `install_skills(skills, check=False)` | Make each of Zuuba's skills (`{name: folder}`: the manager's and every shipped playbook) one this tool offers on this machine, in every project and every worktree, without copying it. Never replace a skill of the user's own. Rows. |
+| `install_hooks(check=False)` | Wire the wrappers in `hooks/` into this tool on this machine, leaving every hook that is not Zuuba's as it was. Rows. |
+| `prepare_channel(name, check=False)` | Make the bridge for that chat channel ready, and switched off for every session: the manager's session alone switches it on (`start`), so one session reads the channel and never two. Rows. |
+| `link_machines(check=False)` | Let a session on another of the user's machines message a session on this one. Rows. |
 
 An AI tool driver also has `guide.md` beside it: how the manager does, in that tool, what the hats ask of it in plain words (message a session, sleep until something happens, run something on a schedule, reach the user). The hats never name a tool; this page is where the tool's own names live.
 
 An AI tool driver may also carry `hooks/`: thin wrappers that hand that tool's hook input to a guard. A wrapper holds no rule.
 
 An AI tool driver also carries `DEFAULT_JOBS`: the model for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults.
+
+An AI tool driver also carries `INSTRUCTION_FILES`: the files that tool reads first in a project, in the order it looks. Setup proposes the first one a project has as `rulebooks.project_instructions`.
 
 Sending a message to a live session is not here: the manager does that with the tool's own means, from inside its session. The engine only resumes a stopped one.
 
@@ -45,6 +53,11 @@ Every function takes `state_dir`, the folder the AI tool's bridge reads. The cha
 | `owner(state_dir)` | The id of the user this machine is paired with, or `None`. |
 | `ensure_access(owner_id, state_dir)` | On a machine that never paired, let that one user through. Never widen a list that exists; never re-open a channel the user turned off. Return whether anything changed. |
 | `notify(text, owner_id, state_dir)` | Send a message with no session involved. Best effort; return whether it was taken. |
+| `secret_status(state_dir)` | Does this machine hold a secret the channel accepts? `{"ok", "account", "problem"}`: `ok` is true with the name the channel knows the account by, false when none is saved or the channel refused it, `None` when the channel could not be asked. Never return the secret. |
+| `save_secret(secret, state_dir)` | Keep the secret the user typed, in `state_dir` and nowhere else, readable by the user alone. Raise `ValueError` for something that is not one at all. |
+| `instructions(state_dir, account=None)` | What to tell the user at the machine: `{"secret": how to get the channel's secret, "pair": how to get a pairing code}`. `account` is the name `secret_status` gave. It asks the channel nothing. |
+
+The engine hands `save_secret` and `pair` only what the user typed at the machine's own terminal. A driver must never take either from anywhere else: not from a message on the channel, and not from a file.
 
 ## Machine
 
@@ -54,6 +67,26 @@ Every function takes `state_dir`, the folder the AI tool's bridge reads. The cha
 | `keep_awake(seconds=None, pid=None)` | Keep the machine from sleeping for that long, or while that process lives. Return whether it was asked to. |
 | `python_for_jobs()` | The Python a background job should run on: one that an upgrade of other software will not remove. |
 | `install_job(job, argv, every_minutes, env, log)` | Make `argv` run every `every_minutes` under the name `job`, replacing a job of that name, and not at load. Return `{"ok", "loaded", "path", "error"}`. |
+| `this_machine()` | Is the machine this is running on one of this kind? |
+| `job_status(job)` | `{"installed", "loaded", "path"}` for a job `install_job` made; `loaded` is `None` when that cannot be asked. Changes nothing. |
+| `run_job(job)` | Run the job once, now, the way the machine's own job runner runs it on its schedule, with the job runner's surroundings and not the caller's. Return `{"asked", "error"}`; the caller watches for what the job did. |
+| `put_on_path(name, target, check=False)` | Make `name` a command every shell on the machine finds, as a link to `target`. Never replace a file. Rows; the row also carries `folder`, where the command is. |
+| `install_program(program, packages=None, check=False)` | Make sure a program another driver needs is installed, with the machine's package manager and the package `packages` names for it. With no package manager, installing is the user's. Rows. |
+
+## Rows
+
+The functions `zuuba up` calls answer with rows, one for each thing they looked at: `{"what", "state", "found"}`. `what` names the thing in a few plain words and `found` is one sentence for the user.
+
+| `state` | Meaning |
+|---|---|
+| `ok` | In place already. |
+| `changed` | Put in place now. |
+| `would` | Not in place. A run that may change things would put it in place. |
+| `todo` | Not in place, and only the user can do it. `found` says exactly what. |
+| `warn` | Not in place, and the machine works without it. |
+| `failed` | Tried, and it did not work. |
+
+With `check` a function changes nothing at all: what is missing comes back as `would`. Run twice in a row without `check`, the second run finds everything `ok`.
 
 ## Adding a driver
 
@@ -61,3 +94,4 @@ Every function takes `state_dir`, the folder the AI tool's bridge reads. The cha
 2. Write `drivers/<name>/driver.py`.
 3. Add `<name>` to the matching list of choices in `profile/schema.json`.
 4. Run the engine's tests with a profile that picks it.
+5. Test what `zuuba up` calls with the home folder pointed at a temporary one and the tool itself replaced by a stand-in, as `engine/test_up.py` does. A driver's test must never be able to reach the real home folder or the real tool.

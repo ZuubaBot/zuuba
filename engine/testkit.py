@@ -254,11 +254,15 @@ class Result:
 
 
 class Box:
-    """One machine: a checkout, stand-ins on PATH, a state folder."""
+    """One machine: a checkout, stand-ins on PATH, a state folder, and a home
+    folder of its own, so that nothing a test starts can read or write the
+    real one."""
 
     def __init__(self, dir, repo, name, stub=STUB_AI_NAMED, sessions=()):
         self.dir, self.repo, self.name = dir, repo, name
         self.home = os.path.join(dir, "home")
+        self.user_home = os.path.join(dir, "user-home")
+        os.makedirs(self.user_home, exist_ok=True)
         self.bin = os.path.join(dir, "bin")
         os.makedirs(self.bin, exist_ok=True)
         write_stub(os.path.join(self.bin, "claude"), stub)
@@ -272,7 +276,9 @@ class Box:
             ZUUBA_CHECK_SLOT_DIR=os.path.join(dir, "slots"), ZUUBA_SID_TRIES="2",
             TELEGRAM_STATE_DIR=os.path.join(dir, "telegram"), ZUUBA_NO_NOTIFY="1",
             ZUUBA_LAUNCH_AGENTS_DIR=os.path.join(dir, "LaunchAgents"), ZUUBA_NO_LAUNCHCTL="1",
-            ZUUBA_NO_KEEP_AWAKE="1")
+            ZUUBA_NO_KEEP_AWAKE="1", ZUUBA_NO_UPDATE="1", HOME=self.user_home)
+        # The AI tool's own setting for where its settings are would lead out of that home again.
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
 
     def is_machine(self, name=None):
         """Write the machine file by hand, as `install` would."""

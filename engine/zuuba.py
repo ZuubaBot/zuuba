@@ -74,6 +74,19 @@ instead of in a model's judgement:
                        it on every machine until resume
   install --name NAME  record which of the profile's machines this is, and
                        install its watcher
+  up [--name NAME] [--check] [--no-update]
+                       everything a machine needs before the manager can run
+                       there, in one command that is safe to run again: the
+                       tools, this command on PATH, the skills and hooks where
+                       the AI tool finds them, git's hooks, the chat channel's
+                       bridge, install, one restart, the watcher proven from
+                       the background job runner, and pairing (--check: change
+                       nothing and say what each step finds)
+  setup read | setup check [FILE]
+                       for the setup playbook: every answer a program can read
+                       for a proposed profile, with where it was read; and
+                       whether a proposed profile is valid, written in the
+                       engine's own layout when it is
   rename NAME          give this machine another of the profile's names: the
                        lease and the relay follow, so nothing fails over
 
@@ -81,7 +94,8 @@ Every subcommand prints JSON on stdout. Exit 0 = the answer is in the JSON
 (including "no, at capacity"); exit 2 = bad usage; exit 1 = could not answer.
 The guards (checks, review check, review record, guard) add one more: exit 3 =
 refused, or the checks did not pass. The reason is in the JSON. A hook or a CI
-job can then stop on 3 and tell "no" apart from "could not answer".
+job can then stop on 3 and tell "no" apart from "could not answer". `setup
+check` exits 3 the same way for a proposed profile that is not valid.
 
 Every setting comes from the project's profile (profile/schema.json). The
 project is found from --checkout, else --project, else the working directory
@@ -93,6 +107,7 @@ Settings (environment) are for where things are on this machine, and tests:
   ZUUBA_CHECK_SLOT_DIR  the check queue's folder (default /tmp/zuuba-<project>-check-slots)
   ZUUBA_CHECK_SLOT      set by `checks` for the command it runs: a project's own
                         check script can tell from it that it holds a place
+  ZUUBA_NO_UPDATE       `up` leaves the AI tool and every checkout as they are
 """
 
 import argparse
@@ -108,9 +123,11 @@ import gitguard  # noqa: E402
 import health  # noqa: E402
 import merge  # noqa: E402
 import review  # noqa: E402
+import setup  # noqa: E402
 import shared  # noqa: E402
 import spend  # noqa: E402
 import timing  # noqa: E402
+import up  # noqa: E402
 import workers  # noqa: E402
 import worktrees  # noqa: E402
 from base import fail, out  # noqa: E402
@@ -156,6 +173,9 @@ HANDLERS = {
     "checks": checks.cmd_checks, "review": review.cmd_review, "worktrees": worktrees.cmd_worktrees,
     "guard": gitguard.cmd_guard,
 }
+# Commands that run before the project has a profile at all. Each finds the
+# project itself, and is handed only what was typed.
+WITHOUT_PROFILE = {"up": up.cmd_up, "setup": setup.cmd_setup}
 # What git sets for a hook it runs. They pin every git command to the tree the
 # hook was started in; the engine looks at other trees too, so they are taken
 # out of the environment and handed to the one guard that needs them.
@@ -249,6 +269,17 @@ def parser():
     wt.add_argument("action", choices=["clean"])
     wt.add_argument("--dry-run", action="store_true", help="say what would go and why each of the rest stays")
     wt.add_argument("--if-older-than", type=int, metavar="MINUTES", help="do nothing if a cleanup ran this lately")
+    bring = sub.add_parser("up")
+    bring.add_argument("--name", help="which of the profile's machines this is (needed the first time)")
+    bring.add_argument("--check", action="store_true", help="change nothing; say what each step finds")
+    bring.add_argument("--no-update", action="store_true",
+                       help="leave the AI tool, Zuuba's own checkout and the project's as they are")
+    bring.add_argument("--tool", help="before the project has a profile: the AI tool this machine uses")
+    bring.add_argument("--updated-from", help=argparse.SUPPRESS)   # set by `up` when it starts itself again
+    su = sub.add_parser("setup")
+    su.add_argument("action", choices=["read", "check"])
+    su.add_argument("file", nargs="?", help="check: the proposed profile (default: the one in the tree this is run in)")
+    su.add_argument("--tool", help="read: the AI tool the project uses, when Zuuba ships more than one")
     gd = sub.add_parser("guard")
     gd.add_argument("action", choices=["commit-subject", "push"])
     gd.add_argument("target", help="commit-subject: the file holding the message; push: the remote's name")
@@ -259,7 +290,11 @@ def parser():
 def main(argv):
     args = parser().parse_args(argv)
     args.git_pins = {name: os.environ.pop(name) for name in GIT_PINS if name in os.environ}
+    args.argv = list(argv)
     try:
+        if args.cmd in WITHOUT_PROFILE:
+            WITHOUT_PROFILE[args.cmd](args)
+            return
         ctx = Context(args.checkout, args.project, need_machine=args.cmd not in NO_MACHINE)
         HANDLERS[args.cmd](ctx, args)
     except RuntimeError as e:

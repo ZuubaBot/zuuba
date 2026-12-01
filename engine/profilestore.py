@@ -78,7 +78,8 @@ def _last_valid(home):
     return read_json(os.path.join(home, "profile.json")) if home else {}
 
 
-def _default_branch(checkout):
+def default_branch(checkout):
+    """What origin calls its default branch, as this checkout last heard it; None when it does not say."""
     p = sh(["git", "-C", checkout, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], check=False)
     return p.stdout.strip().split("/", 1)[-1] if p.returncode == 0 and p.stdout.strip() else None
 
@@ -100,7 +101,7 @@ def in_force(checkout, home=None):
     # Which branch is the main one is itself an answer in the profile: take it
     # from the checkout's copy, else the last valid one, else origin's default
     # (a checkout that has an old branch open has no copy of its own).
-    branch = _main_branch(working_data, _last_valid(home)) or _default_branch(checkout)
+    branch = _main_branch(working_data, _last_valid(home)) or default_branch(checkout)
     main = _on_main(checkout, branch) if branch else None
     if main is not None:
         source = "main branch"

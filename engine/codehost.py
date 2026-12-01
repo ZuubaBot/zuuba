@@ -100,3 +100,60 @@ def changes_holding(ctx, commit):
     "merged_at"}]."""
     return [{"number": p.get("number"), "open": p.get("state") == "open", "merged_at": p.get("merged_at")}
             for p in _listing(ctx, "commits/%s/pulls" % commit) if isinstance(p, dict)]
+
+
+# --- before a project has a profile: what setup and the installer ask -----------
+
+# An address of a repository on the code host, as git writes one: over the web,
+# or over a secure shell in either of its two forms.
+ORIGIN = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)github\.com[:/]+"
+                    r"([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$", re.I)
+
+
+def ready(folder):
+    """(True, None) when the code host's tool is installed and signed in;
+    otherwise (False, what to do about it)."""
+    try:
+        p = sh(["gh", "auth", "status"], cwd=folder, check=False)
+    except OSError:
+        return False, "the code host's tool (gh) is not installed: install it, then run this again"
+    if p.returncode != 0:
+        return False, "the code host's tool is not signed in: run gh auth login, then run this again"
+    return True, None
+
+
+def origin(checkout):
+    """Where the checkout's origin is: {"address", "host", "repository"}.
+    `host` and `repository` are None for an origin that is not on the code
+    host; the whole answer is None for a checkout with no origin."""
+    p = sh(["git", "-C", checkout, "remote", "get-url", "origin"], check=False)
+    address = p.stdout.strip()
+    if p.returncode != 0 or not address:
+        return None
+    m = ORIGIN.match(address)
+    return {"address": address, "host": "github" if m else None,
+            "repository": "%s/%s" % (m.group(1), m.group(2)) if m else None}
+
+
+def about(checkout, repository):
+    """What the code host says of the repository itself: {"main_branch",
+    "merge_methods", "delete_branch"}, each None when the host did not say.
+    `merge_methods` are the ways it lets a change merge, in the profile's
+    words. Raises RuntimeError when the code host cannot answer."""
+    try:
+        p = sh(["gh", "api", "repos/" + repository], cwd=checkout, check=False)
+    except OSError as e:
+        raise RuntimeError("the code host's tool cannot be run: %s" % e)
+    if p.returncode != 0:
+        raise RuntimeError("the code host did not answer: %s" % (" ".join(p.stderr.split())[:300] or "no reason given"))
+    try:
+        info = json.loads(p.stdout)
+    except ValueError:
+        raise RuntimeError("the code host's answer could not be read")
+    if not isinstance(info, dict):
+        raise RuntimeError("the code host's answer could not be read")
+    allowed = [(word, info.get(key)) for word, key in (("squash", "allow_squash_merge"), ("merge", "allow_merge_commit"),
+                                                       ("rebase", "allow_rebase_merge"))]
+    return {"main_branch": info.get("default_branch") or None,
+            "merge_methods": None if all(v is None for _w, v in allowed) else [w for w, v in allowed if v],
+            "delete_branch": info.get("delete_branch_on_merge")}

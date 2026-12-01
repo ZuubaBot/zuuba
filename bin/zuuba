@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """zuuba: run the engine (engine/zuuba.py) from anywhere.
 
-Put this folder on PATH, or link to this file from a folder that is. The
-engine's header lists every command: `zuuba --help`.
+`up` puts it on PATH: run this file once by its full path, inside the
+project's checkout, as `python3 <where Zuuba is>/bin/zuuba up`. It links this
+file from a folder every shell finds, and from then on the command is `zuuba`.
+The engine's header lists every command: `zuuba --help`.
 """
 import os
 import runpy

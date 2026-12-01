@@ -14,8 +14,11 @@ Both fail open: a command they cannot read, a project that is not Zuuba's, a gua
 
 ## Wiring them
 
-1. Copy the `hooks` entries from `settings.json` in this folder into `~/.claude/settings.json` on each machine.
-2. Replace `/path/to/zuuba` with where Zuuba is checked out on that machine.
+`zuuba up` wires them on each machine it brings up: it adds the `hooks` entries from `settings.json` in this folder to `~/.claude/settings.json`, with `/path/to/zuuba` replaced by where Zuuba is checked out there. `zuuba up --check` says whether they are wired and changes nothing.
+
+- **Every hook that is not Zuuba's is left exactly as it was.** A hook of Zuuba's wired from a checkout that has since moved is replaced, not doubled.
+- **A settings file that is not valid JSON is never written over.** The run says so and stops at that step.
+- **By hand, it is the same two steps:** copy the entries, replace the path.
 
 The user's own settings file is the right place, because the path differs from machine to machine and a worktree does not carry a project's local settings file. In a project that is not Zuuba's the hooks do nothing.
 

@@ -278,38 +278,45 @@ def joined(ctx, rows):
     return " and ".join("%s %s" % (label(ctx, s["name"]), workers.short_id(s)) for s in rows)
 
 
-def cmd_restart(ctx, args):
-    me = ctx.name
+def running_here(ctx):
+    """The Zuuba sessions this machine runs now: the manager, its relay, or both."""
     names = (ctx.manager, ctx.relay())
+    return [s for s in ctx.ai.sessions() if s["name"] in names and live(s)]
 
-    def mine():
-        return [s for s in ctx.ai.sessions() if s["name"] in names and live(s)]
-    if args.dry_run:
-        old = mine()
-        msg = ("Would stop %s and start a fresh one" % joined(ctx, old)) if old else "No Zuuba is running; would start one"
-        out(ctx.answer({"ok": True, "dry_run": True, "machine": me, "message": msg,
-                        "would_stop": [{"name": s["name"], "id": workers.short_id(s)} for s in old]}))
-        return
+
+def restart_plan(ctx):
+    """What a restart would do, changing nothing."""
+    old = running_here(ctx)
+    msg = ("Would stop %s and start a fresh one" % joined(ctx, old)) if old else "No Zuuba is running; would start one"
+    return {"ok": True, "dry_run": True, "machine": ctx.name, "message": msg,
+            "would_stop": [{"name": s["name"], "id": workers.short_id(s)} for s in old]}
+
+
+def restart(ctx):
+    """Replace whatever Zuuba session this machine runs with a fresh one,
+    never two: the answer, with "restarted" and one line in "message". "ok"
+    is False when a session should be running here now and is not. Raises
+    RuntimeError when the running Zuuba was left alone."""
     # As the background watch does: a fresh session can take seconds to be
     # listed, and one never listed is stopped again as unlisted.
     os.environ.setdefault("ZUUBA_SID_TRIES", "30")
     lock = watch_lock(ctx, float(env_int("ZUUBA_LOCK_WAIT_S", 120)))
     if lock is None:
-        fail("a watch is running on this machine and still holds its lock; left the running Zuuba alone, "
-             "try again in a minute")
+        raise RuntimeError("a watch is running on this machine and still holds its lock; left the running Zuuba "
+                           "alone, try again in a minute")
     try:
         # Stopping the manager while blind to the lease could leave none
         # anywhere (the watch pass then starts nothing): check origin answers first.
         try:
             refs.read(ctx.checkout, refs.LEASE)
         except RuntimeError as e:
-            fail("left the running Zuuba alone: %s" % e)
-        old = mine()
+            raise RuntimeError("left the running Zuuba alone: %s" % e)
+        old = running_here(ctx)
         for s in old:
             if not workers.stop_and_wait(ctx, s):
                 # Never start beside a session that may still read the chat channel.
-                fail("could not stop %s %s (by name or id): it is still listed; started nothing"
-                     % (label(ctx, s["name"]), workers.short_id(s)))
+                raise RuntimeError("could not stop %s %s (by name or id): it is still listed; started nothing"
+                                   % (label(ctx, s["name"]), workers.short_id(s)))
         result = watch_once(ctx)
     finally:
         lock.close()
@@ -331,10 +338,7 @@ def cmd_restart(ctx, args):
             msg = "%sthe lease moved while restarting; the next watch settles which machine runs Zuuba" % stopped
         else:
             msg = "%sstarted nothing: %s" % (stopped, why)
-        out(ctx.answer(dict(result, ok=action in expected, restarted=False, stopped=stopped_ids, message=msg)))
-        if action not in expected:
-            raise SystemExit(1)
-        return
+        return dict(result, ok=action in expected, restarted=False, stopped=stopped_ids, message=msg)
     nid = workers.short_id(new)
     if not old:
         msg = "No %s was running, started %s" % (label(ctx, new_name), nid)
@@ -342,8 +346,17 @@ def cmd_restart(ctx, args):
         msg = "Stopped old %s, started new %s" % (joined(ctx, old), nid)
     else:
         msg = "Stopped old %s, started %s %s" % (joined(ctx, old), label(ctx, new_name), nid)
-    out(ctx.answer(dict(result, ok=True, restarted=True, stopped=stopped_ids, new_id=nid, new_name=new_name,
-                        message=msg)))
+    return dict(result, ok=True, restarted=True, stopped=stopped_ids, new_id=nid, new_name=new_name, message=msg)
+
+
+def cmd_restart(ctx, args):
+    if args.dry_run:
+        out(ctx.answer(restart_plan(ctx)))
+        return
+    answer = restart(ctx)
+    out(ctx.answer(answer))
+    if not answer["ok"]:
+        raise SystemExit(1)
 
 
 # --- names --------------------------------------------------------------------------
@@ -463,18 +476,26 @@ def cmd_lease(ctx, args):
 
 # --- install: this machine joins the project -------------------------------------------
 
-def cmd_install(ctx, args):
-    """Record which of the profile's machines this is, and make `watch` run
-    every few minutes here (idempotent)."""
+class Refused(Exception):
+    """This machine cannot join as asked; `code` is the exit status to give."""
+
+    def __init__(self, message, code=1):
+        super().__init__(message)
+        self.code = code
+
+
+def which_machine(ctx, name=None):
+    """The name this machine may join under: the one given, or the one it
+    already has. Changes nothing. Raises Refused."""
     names = machine_names(ctx)
     known = ctx.machine.get("name")
-    name = re.sub(r"[^a-z0-9-]", "-", args.name.lower()) if args.name else known
+    name = re.sub(r"[^a-z0-9-]", "-", name.lower()) if name else known
     if not name:
-        fail("say which machine this is: --name, one of %s" % ", ".join(names), 2)
+        raise Refused("say which machine this is: --name, one of %s" % ", ".join(names), 2)
     if name not in names:
-        fail("%s is not in the profile's machines list (%s)" % (name, ", ".join(names)), 2)
+        raise Refused("%s is not in the profile's machines list (%s)" % (name, ", ".join(names)), 2)
     if known and known != name:
-        fail("this machine is already installed as %s; use rename to change that" % known, 2)
+        raise Refused("this machine is already installed as %s; use rename to change that" % known, 2)
     if not known:
         # A machine installing for the first time can't already hold the lease.
         # If the lease names it, another machine has the same name and both
@@ -484,8 +505,17 @@ def cmd_install(ctx, args):
         except RuntimeError:
             lease = None
         if lease and lease.get("holder") == name and lease_age_s(lease, now_utc()) < ctx.stale_s:
-            fail("another machine already runs Zuuba under the name %r: this one needs a name of its own in the "
-                 "profile" % name)
+            raise Refused("another machine already runs Zuuba under the name %r: this one needs a name of its own in "
+                          "the profile" % name)
+    return name
+
+
+def join(ctx, name=None, also_on_path=None):
+    """Record which of the profile's machines this is, and make `watch` run
+    every few minutes here (idempotent). `also_on_path` is a folder the
+    watcher's sessions must find commands in beside this run's own PATH.
+    Raises Refused."""
+    name = which_machine(ctx, name)
     set_machine(ctx, name)
     state = ctx.state()
     if not state.get("install_id"):
@@ -493,11 +523,20 @@ def cmd_install(ctx, args):
         ctx.save_state(state)
     # A background job starts with a bare PATH; carry the one this run has, so
     # the AI tool, git and the code host's tool resolve the same way.
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.path.expanduser("~"),
-           "ZUUBA_HOME": ctx.home, "ZUUBA_SID_TRIES": "30"}
+    path = os.environ.get("PATH", "/usr/bin:/bin")
+    if also_on_path and also_on_path not in path.split(os.pathsep):
+        path = also_on_path + os.pathsep + path
+    env = {"PATH": path, "HOME": os.path.expanduser("~"), "ZUUBA_HOME": ctx.home, "ZUUBA_SID_TRIES": "30"}
     job = ctx.mach.install_job(ctx.watch_job, [ctx.mach.python_for_jobs(), os.path.join(ROOT, "engine", "zuuba.py"), "watch"],
                                ctx.profile["machines"]["watch_minutes"], env, ctx.path("watch.out"))
     if not job["ok"]:
-        fail("this machine did not load the watcher (%s); without it this machine never renews or takes over"
-             % job["error"])
-    out(ctx.answer({"ok": True, "machine": name, "role": ctx.role, "job": job["path"], "loaded": job["loaded"]}))
+        raise Refused("this machine did not load the watcher (%s); without it this machine never renews or takes over"
+                      % job["error"])
+    return {"ok": True, "machine": name, "role": ctx.role, "job": job["path"], "loaded": job["loaded"]}
+
+
+def cmd_install(ctx, args):
+    try:
+        out(ctx.answer(join(ctx, args.name)))
+    except Refused as e:
+        fail(str(e), e.code)
