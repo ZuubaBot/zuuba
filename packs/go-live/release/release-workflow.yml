@@ -1,0 +1,86 @@
+# Release: the code host runs the release.
+#
+# A template. Copy it to .github/workflows/release.yml in the project, and name
+# that file as `workflow` in the release section of .zuuba/go-live.json. It is
+# for a project that wants its releases built on the code host's machines
+# instead of on one of its own.
+#
+# What it runs is the pack's own release tool, the same file a machine would
+# run, so the two ways of releasing cannot drift apart. The steps, their order
+# and every refusal are in that file (packs/go-live/release/README.md).
+#
+# Four things to know:
+#   * It starts only when asked (workflow_dispatch). Moving the release branch
+#     releases nothing. The release tool on a machine asks for the run, waits
+#     for it, and then reads what production runs: a green run alone is never
+#     taken for a release that landed.
+#   * It runs on the release branch, and the code host takes the commit from
+#     that branch. The tool refuses when the branch is not at the commit it
+#     was asked to release.
+#   * One release at a time. A second request waits; a third replaces the one
+#     waiting. The release tool refuses to ask while a run is under way, so
+#     that queue stays empty.
+#   * The two inputs reach the command through the environment, never written
+#     into the command line: text put straight into a script is run as script.
+#
+# Set two repository variables: GO_LIVE_ROLE (the full name of the role in the
+# cloud account that this repository may take on, set up for the code host's
+# short-lived sign-in, with no stored key) and GO_LIVE_REGION. Neither is a
+# secret; both are the project's own, so they are not in this file.
+#
+# The four actions are named by their major version. Pin each to a full commit
+# id once the project has chosen the versions it trusts.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "The commit to release: the head of the release branch this run is started on."
+        required: true
+        type: string
+      base:
+        description: "The commit production runs now."
+        required: true
+        type: string
+
+# id-token lets the job sign in to the cloud without a stored key; contents
+# lets it read the repository. Everything not listed is refused.
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: The project, with its history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Sign in to the cloud
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.GO_LIVE_ROLE }}
+          aws-region: ${{ vars.GO_LIVE_REGION }}
+
+      # The hosted machines are not the kind the images are built for.
+      - name: Build for another kind of machine
+        uses: docker/setup-qemu-action@v4
+
+      - name: The image builder
+        uses: docker/setup-buildx-action@v4
+
+      - name: Release
+        env:
+          COMMIT: ${{ inputs.commit }}
+          BASE: ${{ inputs.base }}
+        run: python3 .zuuba/go-live/release.py start --commit "$COMMIT" --base "$BASE" --on-runner
