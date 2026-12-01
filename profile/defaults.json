@@ -42,6 +42,14 @@
       "batch_worktree": ".zuuba/worktrees/merge",
       "guards": []
     },
+    "review": {
+      "own_reviewer_over_lines": 300,
+      "own_reviewer_from_files": 4,
+      "risk_paths": [],
+      "not_code": ["*.md", "**/*.md", "docs/**", "*.lock", "**/*.lock", "**/package-lock.json", "**/*.png", "**/*.jpg", "**/*.svg", "**/*.pdf"],
+      "large_change_lines": 1000,
+      "largest_change_lines": 1500
+    },
     "ledger": {"label": "zuuba"}
   },
   "rulebooks": {
@@ -51,7 +59,7 @@
   "routing": {
     "orders": {
       "prod_bug": "prod-bug-loop",
-      "idea": "prd",
+      "idea": "product-spec",
       "small_change": "ship",
       "spec": "spec-to-ship",
       "ux_complaint": "ux-review",

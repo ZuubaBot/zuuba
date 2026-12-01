@@ -76,6 +76,7 @@ class ShippedFiles(unittest.TestCase):
         defaults = check.load_json(os.path.join(HERE, "defaults.json"))
         for place in ("project", "reach.timezone", "machines.in_charge", "machines.list[].name", "ai_tool",
                       "code_home.repository", "code_home.main_branch", "code_home.checks", "domain.market",
+                      "code_home.review.risk_paths.[]",
                       "domain.competitors", "domain.rules", "cloud", "budget.cloud_bill"):
             self.assertFalse(present(defaults, place), "%s is an answer, not a default" % place)
 
@@ -180,6 +181,8 @@ class SchemaPass(unittest.TestCase):
             p["monitoring"].pop("baseline")
             p["domain"].pop("roadmap")
             p["code_home"]["merge"].pop("prepare_command")
+            p["code_home"]["checks"].pop("before_review")
+            p["code_home"]["checks"].pop("release")
             for job in ("plan", "build_small", "build_hard", "review", "relay", "research"):
                 p["ai_tool"]["jobs"].pop(job)
         self.assertEqual(broken(strip), [])

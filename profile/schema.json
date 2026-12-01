@@ -292,7 +292,7 @@
       "type": "object",
       "description": "Code home: where the code lives, how work lands in it, and where the list of work is kept.",
       "additionalProperties": false,
-      "required": ["host", "repository", "main_branch", "merge", "checks", "ledger"],
+      "required": ["host", "repository", "main_branch", "merge", "checks", "review", "ledger"],
       "properties": {
         "host": {
           "enum": ["github"],
@@ -359,13 +359,62 @@
         },
         "checks": {
           "type": "object",
-          "description": "The one set of checks every batch must pass before anything lands.",
+          "description": "The project's checks, and the three moments they run: once on a change before its first review, once over each batch before it lands, once over everything in a release.",
           "additionalProperties": false,
           "required": ["command"],
           "properties": {
             "command": {
               "$ref": "#/$defs/command",
-              "description": "The checks. They pass by exiting 0."
+              "description": "The run every batch must pass before anything lands: the quick checks that name the change that broke them. It passes by exiting 0."
+            },
+            "before_review": {
+              "$ref": "#/$defs/command",
+              "description": "Optional. What a worker runs once on its own change before the first review: the quick checks and the tests that touch what it changed. Falls back to command."
+            },
+            "release": {
+              "$ref": "#/$defs/command",
+              "description": "Optional. What runs once over everything in a release before it goes out: the quick checks and every test suite. Falls back to command."
+            }
+          }
+        },
+        "review": {
+          "type": "object",
+          "description": "When a change gets a reviewer of its own instead of its author's read, and how big one change may be. A change is measured in lines of code added and removed.",
+          "additionalProperties": false,
+          "required": ["own_reviewer_over_lines", "own_reviewer_from_files", "risk_paths", "not_code",
+                       "large_change_lines", "largest_change_lines"],
+          "properties": {
+            "own_reviewer_over_lines": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A change of more lines of code than this gets a reviewer of its own."
+            },
+            "own_reviewer_from_files": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "So does a change that touches this many code files or more."
+            },
+            "risk_paths": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/pattern"},
+              "description": "Where any change, however small, gets a reviewer of its own: stored data, signing in and permissions, money."
+            },
+            "not_code": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/pattern"},
+              "description": "What is left out when a change is measured: documents, generated files, images."
+            },
+            "large_change_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Past this many lines of code, the author is told the change is large and should land as several."
+            },
+            "largest_change_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Past this many, a change is refused unless it says why it is one change, or how it will be split."
             }
           }
         },
@@ -739,6 +788,11 @@
       "type": "string",
       "pattern": "^(?!.*(^|/)\\.\\.(/|$))[^/~\\\\].*$",
       "description": "A file or folder inside the project, written from the top of the repository (for example docs/roadmap.md). Not a path on one machine."
+    },
+    "pattern": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A pattern for paths inside the project, as git writes them: a star stands for anything within one folder name, two stars for any number of folders (for example db/migrations/** or *.md)."
     },
     "command": {
       "type": "string",
