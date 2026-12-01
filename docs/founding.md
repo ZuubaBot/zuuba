@@ -30,13 +30,14 @@ The first group can work in a terminal, a GitHub account and a cloud account. Re
 
 | Hat | What it does |
 |---|---|
-| Product manager | Vets an idea before anything is built: who has the problem, what already covers it, the case for and against, a verdict. |
-| Architect | Recommends the cloud, the database type, caching and the shape of the system for this problem, and says why. |
-| Engineering manager | Frames work, dispatches agents across machines, unsticks them, batches their merges behind one set of checks. |
-| Senior engineer | Reviews: sets the bar for tests and review, and judges each follow-up as do now, batch, skip or ask. |
+| Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Writes the product spec for what is approved. Researches the market and the competition on a schedule. |
+| Architect | Recommends the cloud, the database type, caching and the shape of the system for this problem, and says why. That includes the network (load balancing, addresses, the domain and any forwarding), sending and receiving email, taking payments, and how customers ask for help. It compares the providers and asks the user before choosing anything that costs money. |
+| Engineering manager | Frames work, picks the model and the effort that fit each task, dispatches agents across machines, unsticks them, and takes every change through the workflow: checks, review, QA, then one set of checks over the batch that merges. |
+| Senior engineer | Reviews: sets the bar for tests, review and QA sign-off, and judges each follow-up as do now, batch, skip or ask. |
 | Release manager | Deploys in safe windows with a heads-up, and ships mobile builds. |
-| On call | Reads production errors on a schedule and routes each one: ask, acknowledge, act or watch. |
+| On call | Reads production errors and support tickets on a schedule and routes each one: ask, acknowledge, act or watch. A fault goes through the production bug loop: reproduce it, find the cause, fix it, prove the fix. |
 | Cost controller | Reads the cloud bill on a schedule, says what moved and why, and proposes what to cut. It never changes what runs in the cloud without the user. |
+| Data analyst | Reads how the product is used on a schedule, says where people get stuck or drop off, and proposes improvements for the product manager to vet. |
 
 ## The parts
 
@@ -70,9 +71,10 @@ Not verified yet: what other AI coding tools offer for background sessions, mess
 6. **Rulebooks:** the defaults, or the user's edits.
 7. **Routing:** which playbook handles which kind of order.
 8. **Release:** allowed windows, hours never to deploy in, how often, mobile or not, who may roll back.
-9. **Monitoring:** where errors and usage are read from, how often, and the categories that always go to the user.
+9. **Monitoring:** where errors, usage and support tickets are read from, how often, and the categories that always go to the user.
 10. **Product domain:** the market, competitors, the roadmap, and rules special to the business.
 11. **Marketing:** whether Zuuba drafts announcements, to whom, and who approves.
+12. **Services:** the domain, email in and out, payments and the support channel: what the architect recommended and the user chose.
 
 Chat channels are interactive ones only. Telegram is first. Email is out.
 
@@ -83,11 +85,11 @@ Chat channels are interactive ones only. Telegram is first. Email is out.
 | 0 | This repo and this document | Done 2026-11-30 |
 | 1 | The profile format, and the first project's own profile filled in | Done 2026-11-30 (`docs/decisions/0001-profile-format.md`) |
 | 2 | The engine moves here, reading the profile, behind the three drivers | Done 2026-11-30 (`docs/decisions/0003` to `0005`); tests refuse a tool's name or a project's setting in it |
-| 3 | The manager playbook moves here, split into hats | Same |
-| 4 | The default rulebooks, the idea-to-shipped playbooks and the guards | The first project runs on them with only its own overrides |
+| 3 | The manager playbook moves here, split into hats: product manager, engineering manager, senior engineer, release manager, on call | It holds no project's name or settings |
+| 4 | The default rulebooks, the playbooks (product spec, build, review, QA, the production bug loop, release) and the guards | The first project runs on them with only its own overrides |
 | 5 | The first project installs Zuuba and switches over | A few real features ship through it |
 | 6 | Setup interview, architect hat, health ladder | A new small project goes from nothing to live with Zuuba |
-| Later | Go-live pack, monitoring pack, the cost controller hat, a second AI tool, a second chat channel | |
+| Later | Go-live pack (setting up what the architect recommended), monitoring pack, the cost controller and data analyst hats, reading support tickets, a second AI tool, a second chat channel | |
 
 The **health ladder** is how Zuuba reminds a founder what to do: it checks a project against rungs (code review, tests, automated checks, deploy, monitoring, backups, caching, security) and proposes the next one.
 

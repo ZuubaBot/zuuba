@@ -12,13 +12,14 @@ Zuuba wears the hats a small company cannot afford to hire for.
 
 | Hat | What it does |
 |---|---|
-| Product manager | Vets an idea before anything is built: who has the problem, the case for and against, a verdict. |
-| Architect | Recommends the cloud, the database, caching and the shape of the system for your problem, and says why. |
-| Engineering manager | Frames the work, hands it to coding agents, unsticks them, and merges their work behind one set of checks. |
-| Senior engineer | Sets the bar for tests and review, and decides which follow-ups matter. |
+| Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Then writes the product spec. |
+| Architect | Recommends the cloud, the database, caching and the shape of the system for your problem, and says why. Covers the network and your domain, email in and out, payments and how your customers ask for help, and asks you before choosing anything that costs money. |
+| Engineering manager | Frames the work, picks the model and effort that fit each task, hands it to coding agents, unsticks them, and takes every change through checks, review and QA before it merges. |
+| Senior engineer | Sets the bar for tests, review and QA, and decides which follow-ups matter. |
 | Release manager | Deploys in safe windows after a heads-up, and ships mobile builds. |
-| On call | Reads production errors on a schedule and decides what needs you, what needs a fix, and what is noise. |
+| On call | Reads production errors and support tickets on a schedule and decides what needs you, what needs a fix, and what is noise. A fault is reproduced, traced to its cause, fixed, and the fix proven. |
 | Cost controller | Reads your cloud bill on a schedule, says what moved and why, and proposes what to cut. |
+| Data analyst | Reads how your product is used, says where people get stuck or drop off, and proposes what to improve. |
 
 You talk to it in chat, from your phone. It reports back in a few plain lines.
 
@@ -51,7 +52,7 @@ The full reasoning is in [docs/founding.md](docs/founding.md).
 5. A first real product running on it.
 6. The setup interview, the architect hat and a project health check, proven on a new project taken from nothing to live.
 
-After that: packs for going live and monitoring, the cost controller, a second AI tool, a second chat channel.
+After that: packs for going live and monitoring, the cost controller and the data analyst, reading support tickets, a second AI tool, a second chat channel.
 
 ## Contributing
 
