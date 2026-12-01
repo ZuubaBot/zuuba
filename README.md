@@ -8,6 +8,18 @@ Zuuba is a process as much as a tool: a way to build and shape a product. It alr
 
 > **Status: early.** Everything described here is built and passes its tests against stand-ins for the real tools. It has not yet run a real project end to end; the first one is switching over now. Expect rough edges, and tell us what you hit. See [Contributing](#contributing).
 
+## Get started right away
+
+Open your AI coding tool in your project's folder and give it this:
+
+```
+Read https://github.com/ZuubaBot/zuuba/blob/main/ONBOARDING.md and set Zuuba up for this project.
+```
+
+It gets Zuuba, shows you what it would change before it changes anything, reads your project, proposes its profile and opens a pull request for you to approve. Two things stay yours, at your own terminal, and it will tell you when: the token of the chat bot Zuuba talks through, and the code that bot sends your phone. Zuuba never takes either from a conversation.
+
+What you need first, and the same steps by hand, are under [Run it for the first time](#run-it-for-the-first-time).
+
 ## What Zuuba does
 
 Zuuba wears the hats a small company cannot afford to hire for.
@@ -61,17 +73,7 @@ What it ships with: the manager and its roles, 15 playbooks for the agents (from
 
 **You need:** a Mac; [Claude Code](https://claude.com/claude-code) installed and signed in; git; the GitHub command-line tool, signed in; your project in a GitHub repository; and Telegram on your phone.
 
-### The short way: tell your AI
-
-Open your AI coding tool in your project's folder and give it this:
-
-```
-Read https://github.com/ZuubaBot/zuuba/blob/main/ONBOARDING.md and set Zuuba up for this project.
-```
-
-It gets Zuuba, shows you what it would change before it changes anything, reads your project, proposes its profile and opens a pull request for you to approve. Two things stay yours, at your own terminal, and it will tell you when: the token of the chat bot Zuuba talks through, and the code that bot sends your phone. Zuuba never takes either from a conversation.
-
-### By hand
+The quick way is at the top of this page: [Get started right away](#get-started-right-away). These are the same steps by hand.
 
 1. **Get Zuuba** onto the machine, anywhere outside your project:
 
