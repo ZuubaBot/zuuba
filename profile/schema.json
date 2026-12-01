@@ -328,7 +328,7 @@
             },
             "prepare_command": {
               "$ref": "#/$defs/command",
-              "description": "Optional. Run before the checks to get the batch tree ready, for example installing dependencies."
+              "description": "Optional. Run to get a fresh tree ready, for example installing dependencies: the batch tree before the checks, and a worker's own tree when it is made."
             },
             "guards": {
               "type": "array",
@@ -453,6 +453,21 @@
         "feature_map": {
           "$ref": "#/$defs/path",
           "description": "Optional. A map from each feature to the files that hold it, used to frame an order before any code is read."
+        },
+        "additions": {
+          "type": "object",
+          "description": "Optional. The project's own additions to the rulebooks: facts and steps a rulebook leaves to each project, in files of the project's own. Each is read after its rulebook, whether that is the default or the project's copy. Additions add; they never change a rule.",
+          "additionalProperties": false,
+          "properties": {
+            "workflow": {
+              "$ref": "#/$defs/path",
+              "description": "What is true of this project's workflow only: ports that are spoken for, how its automated checks are set up, a procedure only it has."
+            },
+            "testing": {
+              "$ref": "#/$defs/path",
+              "description": "The project's test map: its suites, the command for one test file, which tests are too slow for one change and which run owns them, and its traps."
+            }
+          }
         },
         "worker_steps": {
           "type": "object",

@@ -41,8 +41,9 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 
 | Rule | Home |
 |---|---|
-| When a change needs a reviewer of its own; how big a change may be; who merges; branches and worktrees; several sessions at once; commits; briefing a helper; which kind of job does what | `rulebooks/workflow.md` |
-| The three runs of the checks and when each is taken; what runs while building; proving a test; test conventions | `rulebooks/testing.md` |
+| When a change needs a reviewer of its own; how big a change may be; who merges; what QA signs off; branches and worktrees; several sessions at once; commits; briefing a helper; which kind of job does what; proving a test; reading before writing; deciding and asking | `rulebooks/workflow.md` |
+| The three runs of the checks and when each is taken; what runs while building; what never runs on one change; test conventions | `rulebooks/testing.md` |
+| A project's own test map, and its other facts that have no setting | The project's additions (`rulebooks.additions`); `rulebooks/README.md` says how |
 | One run of the checks per state of the code; no merge without the review it needs; the size of a change; cleaning up worktrees | A guard (`guards/README.md`), reached as `zuuba checks`, `zuuba review`, `zuuba worktrees` |
 | Capacity, spend, the lease, the merge batch, time and release windows | The engine (`zuuba --help`) |
 | What to build, who builds it, on which model, when to release, what production errors mean | The hats (`hats/zuuba/`) |

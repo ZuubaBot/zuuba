@@ -88,6 +88,8 @@ def cmd_context(ctx, _args):
                     "profile_source": ctx.profile_source, "main_branch": ctx.main,
                     # How the manager does things in this project's AI tool: read it once at the start.
                     "tool_guide": ctx.tool_guide(),
+                    # The rulebooks in force (the shipped default, or the project's copy) and the project's additions.
+                    "rulebooks": ctx.rulebooks(),
                     "names": {"manager": ctx.manager, "relay": ctx.relay() if ctx.name else None,
                               "worker": "%s-w-<issue>-<words>" % ctx.slug}}))
 

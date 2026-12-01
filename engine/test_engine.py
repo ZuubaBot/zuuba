@@ -536,6 +536,13 @@ class Profile(unittest.TestCase):
         answer = json.loads(p.stdout)
         self.assertEqual(answer["tool_guide"], os.path.join(k.ROOT, "drivers", "claude-code", "guide.md"))
         self.assertTrue(os.path.isfile(answer["tool_guide"]))
+        # The rulebooks in force: the shipped default by its full path, the project's own inside its checkout.
+        self.assertEqual(answer["rulebooks"], {
+            "workflow": os.path.join(k.ROOT, "rulebooks", "workflow.md"),
+            "workflow_additions": os.path.join(sb.repo, "docs/workflow-notes.md"),
+            "testing": os.path.join(sb.repo, "docs/testing.md"),
+            "testing_additions": os.path.join(sb.repo, "docs/test-map.md")})
+        self.assertTrue(os.path.isfile(answer["rulebooks"]["workflow"]))
 
     def test_the_project_is_found_from_a_worktree_or_from_its_state_folder(self):
         sb = sandbox(self)

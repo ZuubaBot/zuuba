@@ -151,6 +151,20 @@ class Context:
         """The page that says how the manager does things in the project's AI tool."""
         return os.path.join(ROOT, "drivers", self.profile["ai_tool"]["driver"], "guide.md")
 
+    def rulebooks(self):
+        """Where each rulebook in force is, and each of the project's additions:
+        full paths, so a session can read them from any folder."""
+        books = self.profile["rulebooks"]
+        found = {}
+        for book in ("workflow", "testing"):
+            chosen = books[book]
+            found[book] = (os.path.join(ROOT, "rulebooks", book + ".md") if chosen == "default"
+                           else os.path.join(self.checkout, chosen))
+            added = (books.get("additions") or {}).get(book)
+            if added:
+                found[book + "_additions"] = os.path.join(self.checkout, added)
+        return found
+
     def check_slot_dir(self):
         return os.environ.get("ZUUBA_CHECK_SLOT_DIR") or "/tmp/zuuba-%s-check-slots" % self.slug
 

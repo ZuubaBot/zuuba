@@ -33,6 +33,15 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 - **Show the user how to watch one:** `claude attach <name>`. Its recent output: `claude logs <name>`.
 - **How much of your plan's limit is used** cannot be read from a background session. Say "plan limit: check /usage" rather than guess.
 
+## Worktrees, helpers and long commands
+
+- **A worktree of your own:** the `EnterWorktree` tool. It makes the tree on a new branch cut from the repository's default branch as the code host has it. If the project's main branch is not the default branch, make the worktree with git and enter it by its path.
+- **Leaving it:** `ExitWorktree`, removing the tree once the change has landed and keeping it otherwise. It will not remove a tree with uncommitted files or with commits that are not on the branch it started from. Never discard them to get past that without the user.
+- **Starting a helper:** the `Agent` tool. Give it both a model and an effort, from the profile's entry for the helper's kind of job. A helper given neither may take yours.
+- **A helper in a worktree of its own:** ask for worktree isolation on the same call.
+- **Sending fixes back to the same helper:** `SendMessage` to the name or id it was started under. It carries on with everything it knew.
+- **A long command:** start it in the background and act when it finishes. To wait on a condition, the `Monitor` tool. Never a loop of sleeps.
+
 ## Models
 
 - The profile's model and effort names are Claude Code's own (`opus`, `sonnet`, `haiku`; `low` to `xhigh`). The engine passes them on; you never type them.

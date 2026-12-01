@@ -109,6 +109,10 @@
     "testing": "docs/testing.md",
     "project_instructions": "AGENTS.md",
     "feature_map": "docs/feature-map.md",
+    "additions": {
+      "workflow": "docs/workflow-notes.md",
+      "testing": "docs/test-map.md"
+    },
     "worker_steps": {
       "before_ready": ["Update the changelog entry for this change."],
       "after_landed": ["Close the customer request this change answers, if it has one."]

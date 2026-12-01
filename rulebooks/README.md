@@ -11,6 +11,10 @@ They are the rules Zuuba was built with on a live product. They are the default.
 
 The manager's hats decide what gets done. A playbook says how one kind of job is done. A rulebook is what all of those jobs have in common, written once. A hat or a playbook points at a rule by the title of its section (the workflow rulebook, "Who reviews and who merges") and never restates it.
 
+## Finding the ones in force
+
+`zuuba context` prints, under `rulebooks`, the full path of each rulebook in force for the project (the default shipped here, or the project's own copy) and of each of the project's additions. A session reads those paths; it never guesses where a rulebook is.
+
 ## What a default rulebook never holds
 
 A default rulebook holds rules and one line of why for each. It holds nothing that is true of one project. Each kind of project fact has one place:

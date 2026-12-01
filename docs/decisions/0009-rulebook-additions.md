@@ -1,6 +1,6 @@
-# Draft: The default rulebooks, and how a project adds its own facts to one
+# 0009: The default rulebooks, and how a project adds its own facts to one
 
-Drafted 2026-11-30, in step 4 of `docs/founding.md`. To be numbered by the integrator.
+Drafted 2026-11-30, in step 4 of `docs/founding.md`.
 
 ## Decision
 
