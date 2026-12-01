@@ -29,5 +29,6 @@ This is "advise broadly, automate narrowly" (`docs/founding.md`). The architect 
 | Pack | Slot | Supported choice | State |
 |---|---|---|---|
 | `support/` | How customers ask for help | A ticket system inside the product, built from `support/spec.md` | The spec is written. Its reader is not. |
+| `monitoring/` | What the servers logged and the platform counted as failed; errors the apps report; how the product is used; the cloud's bill | Amazon CloudWatch; Sentry; PostHog; Amazon Web Services | Four readers, tested against stand-ins. None has run on a real account yet. |
 
-The go-live and monitoring packs are planned (`docs/founding.md`, "Order of work").
+The go-live pack is planned (`docs/founding.md`, "Order of work").

@@ -84,3 +84,8 @@ No reader has been written or run. This is a seam, not a tested interface.
 - **Where a reader's access is kept** on a machine.
 - **Paid services outside the cloud.** `cloud.provider` names one provider; a project's other bills are not read yet.
 - **An engine command for the limit.** Whether the forecast has passed `budget.cloud_bill.monthly_limit` is arithmetic and belongs in the engine once a reader exists to feed it.
+
+## Changed since
+
+- `0026-owner-answers.md`: a scheduled read may have harmless noise added to the baseline without asking.
+- `0027-first-readers.md`: the bill reader is named for the provider and the bill (`read-aws-bill`), and is given no period: it always reads the month that holds yesterday and the month before. Every reader's script prints one fixed form.

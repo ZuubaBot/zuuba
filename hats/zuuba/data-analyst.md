@@ -22,6 +22,7 @@ Start a worker with `--job research`, always under the same name: your project's
 Two rules for every review:
 
 - **Take every count from the reader.** Never work out a count or a share in your head.
+- **A question a reader cannot answer is said, not skipped.** A reader answers the reads its page lists. If one of the four questions below has no read in the project's reader (the first usage reader has none for who comes back), say in the review which question went unanswered and why.
 - **A review that could not see is not a quiet one.** If `monitoring.usage_from` names no tool, or a tool has no reader or could not be reached, tell the user once and never report "nothing found".
 
 ## The four questions

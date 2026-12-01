@@ -1,6 +1,6 @@
-# Draft: The first readers: one printed form, and where a reader's access is kept
+# 0027: The first readers: one printed form, and where a reader's access is kept
 
-Drafted 2026-11-30 with `packs/monitoring/`. A draft: the integrator numbers it. It fills in what `0010-readers.md` left to later steps: the monitoring pack and its first readers, whether a reader's scripts print one fixed format, where in a pack a reader sits and whether it is prose, a script or both, and where a reader's access is kept.
+Drafted 2026-11-30 with `packs/monitoring/`. It fills in what `0010-readers.md` left to later steps: the monitoring pack and its first readers, whether a reader's scripts print one fixed format, where in a pack a reader sits and whether it is prose, a script or both, and where a reader's access is kept.
 
 ## Decision
 

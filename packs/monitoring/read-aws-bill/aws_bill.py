@@ -39,10 +39,15 @@ CANNOT_TELL = [
 ]
 
 
+# The provider's cost interface has one address, in this one region, for every
+# account, wherever the account's own things run. That is the provider's fact,
+# not a project's, so it is written here and not taken from the profile.
+COST_REGION = "us-east-1"
+
 def parse():
     p = kit.Parser(prog="aws_bill.py")
     p.add_argument("read", choices=["bill"])
-    p.add_argument("--region", default="")
+    p.add_argument("--region", default="")   # only to override COST_REGION
     p.add_argument("--settle-days", type=int, default=2, help="today and the days before it that are not complete yet")
     p.add_argument("--access", default="", metavar="FILE")
     a = p.parse_args()
@@ -191,7 +196,7 @@ def read_bill(a, aws):
                      asked={"first": prev_first.isoformat(), "last": last.isoformat()},
                      covered={"first": prev_first.isoformat(), "last": last.isoformat()})
     doc.update({
-        "looked-at": dict(who, region=a.region or "the client's own", measure="unblended cost"),
+        "looked-at": dict(who, region=a.region or COST_REGION, measure="unblended cost"),
         "complete-through": complete.isoformat(), "currency": currency, "total": totals, "forecast": forecast,
         "whole-bill": {"amount": money(whole), "what": "last month before credits" if total(before, prev) else "this month's forecast before credits"},
         "days": [d.isoformat() for d in days], "days-in-month": in_month,
@@ -263,7 +268,7 @@ def allowances(aws, unread):
 
 def main():
     a = parse()
-    read_bill(a, kit.Aws(a.region or None, a.access or None))
+    read_bill(a, kit.Aws(a.region or COST_REGION, a.access or None))
 
 
 if __name__ == "__main__":

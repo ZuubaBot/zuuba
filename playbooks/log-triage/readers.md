@@ -23,6 +23,8 @@ A reader is a playbook like any other: a folder with a `SKILL.md`, held to the s
 | The accounts to leave out | The identifiers of the accounts that are not customers. The list may be empty. |
 | The read asked for | One of the reads below. |
 
+Reach is asked over whole days, not over the window: a usage tool counts people by the day.
+
 ## What a reader returns
 
 | Read | Asked of | Returns |
@@ -56,6 +58,8 @@ last       last seen inside the window
 born       when the tool first ever saw it, if the tool knows
 sample     one whole message, or a link to it
 ```
+
+A reader's script prints its answer in one form, the same for every tool: the monitoring pack's page says what that form is (`packs/monitoring/README.md`, "What every reader prints"). It adds two fields to a row, `crash` and `by`.
 
 ## Rules every reader keeps
 

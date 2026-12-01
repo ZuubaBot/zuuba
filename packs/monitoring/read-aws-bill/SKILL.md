@@ -15,7 +15,7 @@ All of it is done by the script `aws_bill.py` beside this page. **Every figure c
 
 | From | Argument | What it is |
 |---|---|---|
-| `cloud.region` | `--region` | Passed on to the provider's client. See "What is not settled" below. |
+| Nothing | `--region` | Leave it out. The provider's cost interface has one address, in one region, for every account, and the script asks there. It is not the region the product runs in (`cloud.region`). |
 | The machine | `--access` | The machine's access file, if it has one (the pack's `README.md`, "Where access is kept"). |
 
 There is no period to give. The script reads the month that holds yesterday and the whole month before it, which is what the cost controller asks for. On the first day of a month, that is the month just ended and the one before.
@@ -23,7 +23,7 @@ There is no period to give. The script reads the month that holds yesterday and 
 ## The read
 
 ```
-python3 aws_bill.py bill --region <region>
+python3 aws_bill.py bill
 ```
 
 It asks the provider's cost interface three or four times, and each request is charged: `cost` says how many and what that came to. **Run it once for a review, and work from its answer.** Do not run it again to look at one line.
@@ -105,7 +105,7 @@ The script runs Amazon's command-line client and never opens the client's files.
 
 ## What is not settled
 
-- **The region.** The provider's documentation gives its cost interface one address, in one region, for every account. It does not say whether its client finds that address when it is given another region. The script passes on the region it is given and sets none of its own. If the first real read is refused for the region, the script needs that one region written into it.
+- **The region.** The provider's documentation gives its cost interface one address, in one region, for every account. The script asks that region. Whether the questions about credits and free allowances are answered from the same region is not in the documentation: the first real read will show.
 - **The sign of a credit.** The documentation says a refund is a negative amount and does not say it of a credit. The script takes no view: the bill after credits is every kind of charge added up as the provider gave it.
 
 ## Checked against the provider's documentation

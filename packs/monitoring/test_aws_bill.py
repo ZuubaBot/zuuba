@@ -176,8 +176,9 @@ class Bill(unittest.TestCase):
         # Three questions about costs and one forecast, at the provider's price for each.
         self.assertEqual((r.json["cost"]["requests"], r.json["cost"]["amount"], r.json["cost"]["currency"]), (4, 0.04, "USD"))
         self.assertEqual({self.box.option(c, "--region") for c in self.box.calls()}, {"eu-west-1"})
+        # Asked nothing, the script asks the one region the provider's cost interface lives in.
         self.read()
-        self.assertTrue(all("--region" not in c["args"] for c in self.box.calls()))
+        self.assertEqual(self.box.option(self.box.calls()[-1], "--region"), "us-east-1")
 
     def test_the_credits_left_and_the_day_they_end(self):
         r = self.read()
