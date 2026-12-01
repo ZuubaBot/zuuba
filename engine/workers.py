@@ -1,0 +1,277 @@
+"""workers: the sessions Zuuba runs, and the ones waiting on somebody.
+
+Three kinds of session are Zuuba's: the manager (one, on the machine in
+charge), a relay (on each other machine; it only passes messages on) and
+workers (they build). All are started, listed and stopped through the AI tool
+driver.
+"""
+
+import datetime as dt
+import os
+import shutil
+import time
+
+import capacity
+import spend
+from base import env_int, fail, out, read_json, write_json
+from capacity import live
+
+
+# --- the registry: every session Zuuba started here, by name -----------------------
+
+def load_registry(ctx):
+    return read_json(ctx.path("workers.json"))
+
+
+def record_session(ctx, name, extra):
+    """Find the live session called `name` (it can take a moment to be listed)
+    and record its id. Returns the id, or None."""
+    sid = None
+    for _attempt in range(env_int("ZUUBA_SID_TRIES", 10)):
+        rows = [s for s in ctx.ai.sessions() if s["name"] == name and live(s) and s["session_id"]]
+        if rows:
+            sid = rows[-1]["session_id"]
+            break
+        time.sleep(0.5)
+    if sid:
+        registry = load_registry(ctx)
+        # Every session ever run under this name stays listed, so a re-spawn or
+        # a restart of the manager never drops the earlier run's spend out of
+        # the budget.
+        earlier = (registry.get(name) or {}).get("sessions") or []
+        registry[name] = dict(extra, session_id=sid, sessions=sorted(set(earlier) | {sid}),
+                              spawned_at=dt.datetime.now(dt.timezone.utc).isoformat())
+        write_json(ctx.path("workers.json"), registry)
+    return sid
+
+
+def live_session(ctx, name):
+    for s in ctx.ai.sessions():
+        if s["name"] == name and live(s):
+            return s
+    return None
+
+
+# --- spawn and resume -------------------------------------------------------------
+
+def cmd_spawn(ctx, args):
+    name = args.name
+    if not ctx.worker_re.match(name):
+        fail("worker names look like %s-w-<issue>-<words>: lowercase, digits, dashes (got %r)" % (ctx.slug, name), 2)
+    if not os.path.isfile(args.brief):
+        fail("brief file not found: %s" % args.brief, 2)
+    if any(s["name"] == name and live(s) for s in ctx.ai.sessions()):
+        out(ctx.answer({"ok": False, "spawned": False, "error": "a live session is already named %s" % name}))
+        return
+    if not args.force:
+        load = capacity.machine_load(ctx)
+        if not load["can_dispatch"]:
+            out(ctx.answer({"ok": False, "spawned": False, "error": "at capacity: " + "; ".join(load["why_not"])}))
+            return
+    # The budget is NOT bypassed by --force: only the user raises it.
+    budget = spend.budget_report(ctx)
+    if not budget["dispatch_allowed"]:
+        out(ctx.answer({"ok": False, "spawned": False,
+                        "error": "today's AI budget is spent (%sM of %sM input-equivalent tokens)"
+                                 % (budget["day_used_m"], budget["day_budget_m"])}))
+        return
+    os.makedirs(ctx.path("briefs"), exist_ok=True)
+    brief_path = ctx.path("briefs", name + ".md")
+    shutil.copyfile(args.brief, brief_path)
+    prompt = ("You are a Zuuba worker named %s. Read your brief at %s and carry it out. "
+              "The brief overrides any playbook step it names." % (name, brief_path))
+    job = ctx.job(args.job)
+    cwd = args.cwd or ctx.checkout
+    started = ctx.ai.start(name, prompt, cwd, job["model"], job.get("effort"))
+    if not started["ok"]:
+        out(ctx.answer({"ok": False, "spawned": False, "error": started["error"]}))
+        return
+    # The session id is what `resume` continues and what the budget is charged
+    # to, so a worker without one is reported as a failure, not a success.
+    sid = record_session(ctx, name, {"brief": brief_path, "cwd": cwd})
+    result = {"ok": sid is not None, "spawned": True, "name": name, "id": started["short_id"],
+              "session_id": sid, "brief": brief_path, "job": args.job}
+    if sid is None:
+        result["error"] = ("started, but its session id never appeared in the AI tool's list; "
+                           "resume and the budget cannot see it: stop it and spawn again")
+    out(ctx.answer(result))
+
+
+def cmd_resume(ctx, args):
+    """Deliver a message to a worker whose process has stopped.
+
+    A live worker is messaged by the manager directly; a stopped one has no
+    inbox, so it is continued in the background under the same session id with
+    the message as its next prompt."""
+    entry = load_registry(ctx).get(args.name)
+    sid = (entry or {}).get("session_id")
+    if not sid:
+        out(ctx.answer({"ok": False, "resumed": False, "error": "no session id recorded for %s" % args.name}))
+        return
+    if any(s["session_id"] == sid and live(s) for s in ctx.ai.sessions()):
+        out(ctx.answer({"ok": False, "resumed": False, "error": "%s is still running; message it directly" % args.name}))
+        return
+    r = ctx.ai.resume(sid, args.name, args.message, (entry or {}).get("cwd") or ctx.checkout)
+    if not r["ok"]:
+        out(ctx.answer({"ok": False, "resumed": False, "error": r["error"]}))
+        return
+    out(ctx.answer({"ok": True, "resumed": True, "name": args.name, "session_id": sid}))
+
+
+# --- pending: what is each waiting session asking? --------------------------------
+
+def in_project(ctx, session, trees):
+    """Is this session part of this project? One of Zuuba's by name, or one
+    working inside the project's checkout or a worktree of it. Sessions in
+    other projects on the same machine are not this manager's to read."""
+    if ctx.ours(session["name"]):
+        return True
+    cwd = session.get("cwd")
+    if not cwd:
+        return False
+    cwd = os.path.realpath(cwd)
+    return any(cwd == t or cwd.startswith(t + os.sep) for t in trees)
+
+
+def cmd_pending(ctx, args):
+    """Sessions in this project that need the manager: every one waiting on
+    input (with what it asks), and every one that went idle with a final
+    message not reported before (kind "finished": a report with follow-ups or
+    a question in plain text). Workers and the user's own sessions alike: a
+    session that ends with a question is work waiting on someone.
+
+    Seen messages are remembered, so each finished message is reported once.
+    --peek reports without remembering (a relay uses it: its reply crosses
+    machines and may not arrive); --ack ID=KEY remembers one once the manager
+    has it."""
+    seen_path = ctx.path("seen.json")
+    seen = read_json(seen_path)
+    if args.ack:
+        for pair in args.ack:
+            sid, _, key = pair.partition("=")
+            if sid and key:
+                seen[sid] = key
+        write_json(seen_path, seen)
+        out(ctx.answer({"ok": True, "acked": len(args.ack)}))
+        return
+    trees = capacity.linked_worktrees(ctx.checkout) or [ctx.checkout]
+    rows, newly_seen = [], {}
+    for s in ctx.ai.sessions():
+        if not in_project(ctx, s, trees):
+            continue
+        name, sid = s["name"], s["session_id"] or ""
+        base = {"name": name, "kind": s["kind"], "worker": bool(ctx.worker_re.match(name)),
+                "waiting_for": s["waiting_for"], "cwd": s["cwd"]}
+        if s["state"] == "waiting":
+            rows.append(dict(base, ask=ctx.ai.asking(sid)))
+            continue
+        if s["state"] != "idle" or name == ctx.manager or name.startswith(ctx.relay_prefix):
+            continue
+        key, text = ctx.ai.final_message(sid)
+        if not text or seen.get(sid) == key:
+            continue
+        rows.append(dict(base, session_id=sid, key=key, ask={"kind": "finished", "text": text[-3000:]}))
+        newly_seen[sid] = key
+    if newly_seen and not args.peek:
+        seen.update(newly_seen)
+        write_json(seen_path, seen)
+    out(ctx.answer({"ok": True, "waiting": rows}))
+
+
+# --- the manager and the relay ----------------------------------------------------
+
+def start_manager(ctx, channel=True, allow_sleep=False):
+    """Start the manager here unless one is live. Returns the result dict."""
+    running = live_session(ctx, ctx.manager)
+    if running:
+        return {"ok": True, "started": False, "already_running": True, "pid": running["pid"],
+                "attach": ctx.ai.watch_hint(ctx.manager)}
+    job = ctx.job("manager")
+    started = ctx.ai.start(ctx.manager, ctx.ai.playbook_prompt("manager"), ctx.checkout, job["model"],
+                           job.get("effort"), channel=ctx.channel if channel else None)
+    if not started["ok"]:
+        return {"ok": False, "started": False, "error": started["error"]}
+    sid = record_session(ctx, ctx.manager, {"cwd": ctx.checkout})
+    pid = next((s["pid"] for s in ctx.ai.sessions() if s["name"] == ctx.manager and s["session_id"] == sid), None)
+    # No sleep while on mains power, for as long as the manager lives.
+    awake = bool(pid) and not allow_sleep and ctx.mach.keep_awake(pid=pid)
+    result = {"ok": sid is not None, "started": True, "pid": pid, "session_id": sid,
+              "kept_awake_on_power": awake, "attach": ctx.ai.watch_hint(ctx.manager)}
+    if sid is None:
+        # Don't leave it running unlisted: the next watch would start another,
+        # and each would read the one chat channel.
+        if started["short_id"]:
+            ctx.ai.stop(started["short_id"])
+        result["error"] = ("the AI tool returned, but no live session named %s appeared in its list "
+                           "(stopped it again). Its output: %s" % (ctx.manager, started["output"]))
+    return result
+
+
+def cmd_start(ctx, args):
+    result = start_manager(ctx, not args.no_channel, args.allow_sleep)
+    out(ctx.answer(result))
+    if result.get("error") and not result.get("started"):
+        raise SystemExit(1)
+
+
+def ensure_relay(ctx, want):
+    """The relay runs on a machine that is not in charge, never beside the manager."""
+    name = ctx.relay()
+    relays = [s for s in ctx.ai.sessions() if live(s) and s["name"] == name]
+    if want and not relays:
+        job = ctx.job("relay")
+        ctx.ai.start(name, ctx.ai.playbook_prompt("relay"), ctx.checkout, job["model"], job.get("effort"))
+        record_session(ctx, name, {"cwd": ctx.checkout})
+        return "started"
+    if not want and relays:
+        for s in relays:
+            ctx.ai.stop(s["short_id"] or s["session_id"] or s["name"])
+        return "stopped"
+    return "unchanged"
+
+
+def stop_manager(ctx):
+    s = live_session(ctx, ctx.manager)
+    if s:
+        ctx.ai.stop(s["short_id"] or s["session_id"] or ctx.manager)
+        return True
+    return False
+
+
+def short_id(s):
+    return s["short_id"] or (s["session_id"] or "")[:8] or "?"
+
+
+def gone(ctx, row):
+    key = row["session_id"] or row["short_id"]
+    return not any(live(s) and (s["session_id"] or s["short_id"]) == key for s in ctx.ai.sessions())
+
+
+def stop_and_wait(ctx, row):
+    """Stop `row` by name, else by its short id, until the list no longer shows
+    it. Returns what stopped it, or None.
+
+    The name is tried once: a tool may refuse a name that matches more than
+    one session, which no retry fixes. The id is retried until
+    ZUUBA_STOP_WAIT_S: a stop can also fail for a moment while the tool's
+    background service restarts (right after the tool updates itself). A failed
+    stop whose session is gone anyway counts as stopped."""
+    wait_s = env_int("ZUUBA_STOP_WAIT_S", 30)
+    name, sid = row["name"], row["short_id"] or row["session_id"]
+    tries = ([(name, False)] if name and name != sid else []) + ([(sid, True)] if sid else [])
+    for target, retry in tries:
+        deadline = time.monotonic() + wait_s
+        while True:
+            stopped = ctx.ai.stop(target)
+            if gone(ctx, row):
+                return target
+            if stopped:
+                while time.monotonic() < deadline:  # stopped: wait for the list to drop it
+                    time.sleep(0.5)
+                    if gone(ctx, row):
+                        return target
+                break
+            if not retry or time.monotonic() >= deadline:
+                break
+            time.sleep(1.0)
+    return None

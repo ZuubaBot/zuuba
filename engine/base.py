@@ -1,0 +1,59 @@
+"""base: the small things every engine module uses."""
+
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+
+
+def out(obj):
+    json.dump(obj, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+
+
+def fail(msg, code=1):
+    out({"ok": False, "error": msg})
+    sys.exit(code)
+
+
+def sh(args, cwd=None, check=True, env=None):
+    p = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
+    if check and p.returncode != 0:
+        raise RuntimeError("%s failed (%d): %s" % (" ".join(args[:3]), p.returncode, p.stderr.strip()[:400]))
+    return p
+
+
+def env_int(name, default):
+    raw = os.environ.get(name, "")
+    if raw == "":
+        return default
+    if not raw.isdigit():
+        fail("%s must be a whole number, got %r" % (name, raw), 2)
+    return int(raw)
+
+
+def now_utc():
+    override = os.environ.get("ZUUBA_TEST_NOW")  # tests only
+    if override:
+        return dt.datetime.fromisoformat(override)
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def read_json(path, default=None):
+    """The file as a dict; `default` (or {}) when it is missing or broken."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else ({} if default is None else default)
+    except (OSError, ValueError):
+        return {} if default is None else default
+
+
+def write_json(path, data):
+    """Whole or not at all: a reader never sees half a file."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)

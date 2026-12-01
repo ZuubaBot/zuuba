@@ -82,7 +82,7 @@ Chat channels are interactive ones only. Telegram is first. Email is out.
 |---|---|---|
 | 0 | This repo and this document | Done 2026-11-30 |
 | 1 | The profile format, and the first project's own profile filled in | Done 2026-11-30 (`docs/decisions/0001-profile-format.md`) |
-| 2 | The engine moves here, reading the profile, behind the three drivers | It runs with no project's name or settings inside it |
+| 2 | The engine moves here, reading the profile, behind the three drivers | Done 2026-11-30 (`docs/decisions/0003` to `0005`); tests refuse a tool's name or a project's setting in it |
 | 3 | The manager playbook moves here, split into hats | Same |
 | 4 | The default rulebooks, the idea-to-shipped playbooks and the guards | The first project runs on them with only its own overrides |
 | 5 | The first project installs Zuuba and switches over | A few real features ship through it |

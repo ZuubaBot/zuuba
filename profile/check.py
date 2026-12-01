@@ -45,23 +45,29 @@ class Unreadable(Exception):
     pass
 
 
-def load_json(path):
-    """The file as data. A key written twice in one object is an error: JSON
+def parse_json(text, label):
+    """`text` as data. A key written twice in one object is an error: JSON
     readers keep the last one silently, which hides a hand edit."""
     def pairs(items):
         seen = {}
         for key, value in items:
             if key in seen:
-                raise Unreadable("%s: \"%s\" is written twice in the same block" % (path, key))
+                raise Unreadable("%s: \"%s\" is written twice in the same block" % (label, key))
             seen[key] = value
         return seen
     try:
+        return json.loads(text, object_pairs_hook=pairs)
+    except ValueError as e:
+        raise Unreadable("%s: is not valid JSON (%s)" % (label, e))
+
+
+def load_json(path):
+    try:
         with open(path, encoding="utf-8") as fh:
-            return json.load(fh, object_pairs_hook=pairs)
+            text = fh.read()
     except OSError as e:
         raise Unreadable("%s: cannot be read (%s)" % (path, e.strerror or e))
-    except ValueError as e:
-        raise Unreadable("%s: is not valid JSON (%s)" % (path, e))
+    return parse_json(text, path)
 
 
 def unsupported(schema, where="schema"):

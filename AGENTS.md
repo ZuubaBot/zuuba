@@ -15,13 +15,22 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 - **One home per rule.** A rule is either enforced by a script or check, or written once in one document.
 - **Defaults are restorable.** Users may change any rulebook; the shipped default always stays available to go back to.
 
-## Layout (planned; only `profile/` is partly built)
+## Layout (`engine/`, `drivers/` and `profile/` are built; the rest is planned)
 
-- `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, the work ledger.
-- `drivers/`: one folder per AI tool, chat channel and machine type.
+- `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, the work ledger. Built; `engine/zuuba.py` is the entry and its header lists every command.
+- `drivers/`: one folder per AI tool, chat channel and machine type. Built for Claude Code, Telegram and macOS; `drivers/README.md` is what a driver must provide.
 - `hats/`: the manager's judgement, one playbook per role.
 - `playbooks/`: what workers follow (idea to shipped, review, QA, release, triage).
 - `rulebooks/`: the default workflow and testing rules.
 - `guards/`: checks that refuse unsafe actions, run from git and CI first.
 - `profile/`: the profile format and the setup interview. Built: the format, its defaults and its checker (`profile/README.md`). Not built: the interview.
 - `packs/`: optional stacks (go-live, monitoring), one supported choice per slot.
+
+## Checks
+
+Run both before any commit. They need only the Python a Mac ships with.
+
+```
+python3 -m unittest discover -s profile -p 'test_*.py'
+python3 -m unittest discover -s engine -p 'test_*.py'
+```

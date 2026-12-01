@@ -1,0 +1,168 @@
+"""context: which project this is, on which machine, and what its profile says.
+
+Every command starts here. Nothing else in the engine reads a setting from the
+environment that a profile could hold, and nothing else loads a driver.
+
+How the project is found, first match wins:
+  --checkout PATH / ZUUBA_CHECKOUT   the project's main checkout
+  --project NAME / ZUUBA_HOME        Zuuba's state folder on this machine,
+                                     whose machine file says where the checkout is
+  the working directory              inside the checkout, or any worktree of it
+"""
+
+import importlib.util
+import os
+import re
+
+import profilestore
+from base import read_json, sh, write_json
+from profilestore import ROOT, profile_check
+
+JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay": "procedure"}
+
+
+# What a driver of each kind must provide. What each function must do is in
+# drivers/README.md.
+INTERFACE = {
+    "ai_tool": ("sessions", "start", "resume", "stop", "asking", "final_message", "spend", "playbook_prompt",
+                "watch_hint", "channel"),
+    "chat_channel": ("pair", "owner", "ensure_access", "notify"),
+    "machine": ("free_memory_percent", "keep_awake", "python_for_jobs", "install_job"),
+}
+
+
+def load_driver(name, kind):
+    path = os.path.join(ROOT, "drivers", name, "driver.py")
+    if not os.path.isfile(path):
+        raise RuntimeError("there is no driver for %s (expected %s)" % (name, path))
+    spec = importlib.util.spec_from_file_location("zuuba_driver_" + re.sub(r"[^a-z0-9]", "_", name), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    missing = [f for f in INTERFACE[kind] if not callable(getattr(module, f, None))]
+    if missing:
+        raise RuntimeError("the %s driver does not provide: %s" % (name, ", ".join(missing)))
+    return module
+
+
+def primary_checkout(cwd):
+    """The project's main checkout, from inside it or any worktree of it:
+    the parent of git's common directory. None outside a repository."""
+    # Not --path-format=absolute: older gits echo it back as output. The plain
+    # form is relative to the -C directory.
+    p = sh(["git", "-C", cwd, "rev-parse", "--git-common-dir"], check=False)
+    if p.returncode != 0 or not p.stdout.strip():
+        return None
+    return os.path.dirname(os.path.realpath(os.path.join(cwd, p.stdout.strip())))
+
+
+class Context:
+    def __init__(self, checkout=None, project=None, need_machine=True):
+        checkout = checkout or os.environ.get("ZUUBA_CHECKOUT")
+        project = project or os.environ.get("ZUUBA_PROJECT")
+        home = profilestore.home_for(project)
+        machine = read_json(os.path.join(home, "machine.json")) if home else {}
+        if checkout:
+            checkout = os.path.realpath(checkout)
+        elif machine.get("checkout"):
+            checkout = os.path.realpath(machine["checkout"])
+        elif home and need_machine:
+            raise RuntimeError("this machine is not set up for the project yet (no machine file in %s): run install "
+                               "from the project's checkout" % home)
+        else:
+            checkout = primary_checkout(os.getcwd())
+            if not checkout:
+                raise RuntimeError("run this inside the project's checkout, or name the project with --project")
+        self.checkout = checkout
+        self.profile, self.profile_source, self.profile_problem = profilestore.in_force(checkout, home)
+        self.slug = self.profile["project"]["slug"]
+        self.home = home or profilestore.home_for(self.slug)
+        os.makedirs(self.home, exist_ok=True)
+        if self.profile_source != "last valid copy":
+            profilestore.remember(self.home, self.profile)
+
+        self.machine = read_json(os.path.join(self.home, "machine.json"))
+        self.name = None
+        self.entry = None
+        if self.machine:
+            errors = profile_check.check_machine(self.machine, self.profile)
+            if errors:
+                raise RuntimeError("%s is not right: %s" % (os.path.join(self.home, "machine.json"), "; ".join(errors)))
+            if os.path.realpath(self.machine["checkout"]) != self.checkout:
+                raise RuntimeError("this machine's file says the project is checked out at %s, not %s"
+                                   % (self.machine["checkout"], self.checkout))
+            self.name = self.machine["name"]
+            self.entry = next(m for m in self.profile["machines"]["list"] if m["name"] == self.name)
+        elif need_machine:
+            raise RuntimeError("this machine is not set up for %s yet (no machine file in %s): run install"
+                               % (self.profile["project"]["name"], self.home))
+
+        machines = self.profile["machines"]
+        self.role = "main" if self.name == machines["in_charge"] else "standby"
+        self.stale_s = machines["takeover_minutes"] * 60
+        self.main = self.profile["code_home"]["main_branch"]
+        self.channel = self.profile["reach"]["channel"]
+        self.manager = "zuuba-%s" % self.slug
+        self.relay_prefix = "zuuba-%s-relay-" % self.slug
+        self.worker_re = re.compile(r"^%s-w-[a-z0-9][a-z0-9-]{0,40}$" % re.escape(self.slug))
+        self.watch_job = "zuuba.%s.watch" % self.slug
+        self.merge_tree = os.path.realpath(os.path.join(checkout, self.profile["code_home"]["merge"]["batch_worktree"]))
+        self._drivers = {}
+
+    # --- drivers: the only doors to the AI tool, the chat channel, the machine ---
+
+    def _driver(self, name, kind):
+        if name not in self._drivers:
+            self._drivers[name] = load_driver(name, kind)
+        return self._drivers[name]
+
+    @property
+    def ai(self):
+        return self._driver(self.profile["ai_tool"]["driver"], "ai_tool")
+
+    @property
+    def chat(self):
+        return self._driver(self.channel, "chat_channel")
+
+    @property
+    def mach(self):
+        return self._driver(self.entry["type"], "machine")
+
+    @property
+    def chat_dir(self):
+        """Where the AI tool's bridge keeps this channel's state."""
+        return self.ai.channel(self.channel)["state_dir"]
+
+    # --- names -------------------------------------------------------------------
+
+    def relay(self, machine=None):
+        return self.relay_prefix + (machine or self.name)
+
+    def ours(self, name):
+        """Is a session by this name one Zuuba runs for this project?"""
+        return bool(name) and (name == self.manager or name.startswith(self.relay_prefix)
+                               or bool(self.worker_re.match(name)))
+
+    def job(self, kind):
+        jobs = self.profile["ai_tool"]["jobs"]
+        return jobs.get(kind) or jobs[JOB_FALLBACK[kind]]
+
+    def check_slot_dir(self):
+        return os.environ.get("ZUUBA_CHECK_SLOT_DIR") or "/tmp/zuuba-%s-check-slots" % self.slug
+
+    # --- this machine's own state ------------------------------------------------
+
+    def path(self, *parts):
+        return os.path.join(self.home, *parts)
+
+    def state(self):
+        return read_json(self.path("state.json"))
+
+    def save_state(self, state):
+        write_json(self.path("state.json"), state)
+
+    def answer(self, obj):
+        """Every answer says so when the profile in force is not the one that
+        should be."""
+        if self.profile_problem:
+            obj = dict(obj, profile_problem=self.profile_problem)
+        return obj

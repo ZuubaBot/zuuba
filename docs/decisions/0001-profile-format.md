@@ -22,9 +22,11 @@ Decided 2026-11-30, in step 1 of `docs/founding.md`.
 - **`cloud` was added** because the rule that a project's cloud is never written into a playbook needs somewhere for it to go. The founding list had no place for it.
 - **Jobs, not models, in rulebooks.** A rulebook that names one tool's models cannot be the default for another tool.
 
+## Settled since
+
+- How a change you text to Zuuba reaches the profile, and where the machine file sits: `0003-profile-in-force.md`.
+- Default models for each job are carried by the AI tool's driver, not by `profile/defaults.json`: `0005-engine-and-drivers.md`.
+
 ## Left to later steps
 
-- **How a change you text to Zuuba reaches the profile** (for example a new daily budget): a commit by the engine, or a proposed change you approve. Step 2.
-- **Where the machine file and the engine's state sit on a machine.** Step 2.
-- **Default models for each job** belong to the AI tool's driver, not to `profile/defaults.json`. Step 2.
 - **The names of the playbooks Zuuba ships.** `defaults.json` uses the names they have today. Step 4.
