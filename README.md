@@ -4,6 +4,8 @@
 
 It is for founders who can describe what they want built but do not know everything a software project needs, in what order, or when it is safe to release.
 
+Zuuba is a process as much as a tool: a way to build and shape a product. It already holds the things you would otherwise have to research for yourself: what to set up and in what order, how work is reviewed and tested, when a release is safe, what to watch once customers arrive. It comes from a real AI-native product that was built and tested by AI agents, and it carries what that taught.
+
 > **Status: early.** Everything described here is built and passes its tests against stand-ins for the real tools. It has not yet run a real project end to end; the first one is switching over now. Expect rough edges, and tell us what you hit. See [Contributing](#contributing).
 
 ## What Zuuba does
@@ -49,9 +51,27 @@ You talk to it in chat, from your phone. It reports back in a few plain lines.
 
 What it ships with: the manager and its roles, 15 playbooks for the agents (from a product spec to a release), two rulebooks you can change and always restore, guards that refuse unsafe actions whichever tool tried them, readers for four monitoring tools, a spec for a support system your agents can build, and a pack for going live on one cloud that prints its plan before it makes anything.
 
+## How it works with your AI
+
+- **It adds its skills; it does not make them up as it goes.** Zuuba ships 16 skills ready-made: the manager itself, and 15 playbooks your agents follow, from writing a product spec to releasing. Bringing a machine up puts them where your AI tool looks for skills. Your project can still point at playbooks of its own.
+- **Your agents follow one workflow, and the important parts are enforced.** The workflow and testing rules ship as two rulebooks that every playbook points at. The rules that matter most are checked by a program, not left to an AI to remember: a change that needs a reviewer cannot merge without one, the checks run once for each state of the code, and a change that is too big is refused.
+- **It drives your AI tool from outside and guides it from inside.** From outside, Zuuba's engine starts your AI tool's sessions in the background (one manager, and one worker for each task), picks the model for each, stops them, and reads what each is asking and what it has spent. From inside, each session follows the skill it was started with and asks the engine whenever an answer has to be exact. Your chat bot is connected to the manager's session only, so that is the one you talk to.
+
 ## Run it for the first time
 
 **You need:** a Mac; [Claude Code](https://claude.com/claude-code) installed and signed in; git; the GitHub command-line tool, signed in; your project in a GitHub repository; and Telegram on your phone.
+
+### The short way: tell your AI
+
+Open your AI coding tool in your project's folder and give it this:
+
+```
+Read https://github.com/ZuubaBot/zuuba/blob/main/ONBOARDING.md and set Zuuba up for this project.
+```
+
+It gets Zuuba, shows you what it would change before it changes anything, reads your project, proposes its profile and opens a pull request for you to approve. Two things stay yours, at your own terminal, and it will tell you when: the token of the chat bot Zuuba talks through, and the code that bot sends your phone. Zuuba never takes either from a conversation.
+
+### By hand
 
 1. **Get Zuuba** onto the machine, anywhere outside your project:
 

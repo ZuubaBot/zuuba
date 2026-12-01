@@ -17,6 +17,7 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 
 ## Layout
 
+- `ONBOARDING.md`: what a user's AI coding tool reads to set Zuuba up for their project. It is written for that AI, names no tool, and never has the AI handle a secret.
 - `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, time and release windows, the health check, and the guards' code. `engine/zuuba.py` is the entry and its header lists every command; `bin/zuuba` runs it from anywhere.
 - `drivers/`: one folder per AI tool, chat channel and machine type. Built for Claude Code, Telegram and macOS; `drivers/README.md` is what a driver must provide. An AI tool's own names for things live in its `guide.md`, and its hooks in `hooks/`, never in a hat or a playbook.
 - `hats/`: the manager's judgement, one playbook per role, as one skill, `hats/zuuba/`: `SKILL.md` is the manager and each hat is a file beside it.

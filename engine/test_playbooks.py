@@ -47,6 +47,18 @@ class Playbooks(unittest.TestCase):
     def test_every_rulebook_section_pointed_at_exists(self):
         prose.check_rulebook_sections(self, PAGES + RULEBOOKS)
 
+    def test_the_onboarding_page_an_ai_is_handed_names_only_what_exists(self):
+        page = os.path.join(k.ROOT, "ONBOARDING.md")
+        prose.check_plain_words(self, [page])          # it is for any AI tool, so it names none
+        seen = prose.check_commands(self, [page])
+        prose.check_settings(self, [page])
+        prose.check_keys(self, [page])
+        self.assertLessEqual({"up", "setup", "health"}, seen)
+        # It sends the AI to the setup playbook, which must be there.
+        self.assertTrue(os.path.isfile(os.path.join(k.ROOT, "playbooks", "setup", "SKILL.md")))
+        with open(os.path.join(k.ROOT, "README.md")) as fh:
+            self.assertIn("ONBOARDING.md", fh.read())
+
     def test_every_playbook_the_default_profile_routes_to_is_shipped(self):
         if not PLAYBOOKS:
             self.skipTest("no playbooks yet")
