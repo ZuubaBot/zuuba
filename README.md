@@ -54,6 +54,14 @@ The full reasoning is in [docs/founding.md](docs/founding.md).
 
 After that: packs for going live and monitoring, the cost controller and the data analyst, reading support tickets, a second AI tool, a second chat channel.
 
+## Why I built it
+
+I have spent about 20 years in software, at Meta, Amazon, Zillow and Ernst & Young among others, working in AR and VR, AI, fintech, real-time processing and data pipelines. I have been a software engineer, a consultant, a forward deployed engineer, a product manager, a service delivery manager, a manager and a director. Most of the hats Zuuba wears are jobs I have done for a living.
+
+Then I started my own company, alone. I built the product with AI coding agents and found myself doing all of those jobs again by hand, session after session: deciding what to build, briefing the agents, reviewing their work, releasing it, watching production. Zuuba began as a pet project to do that for me.
+
+The product launched in August 2026 and reached about 300 customers and users in its first two months, with no marketing and no team. Zuuba is how that company is run now, written down so that someone without those 20 years can run theirs the same way.
+
 ## Contributing
 
 Contributions are welcome, from people who write code and from people who do not.
