@@ -1,0 +1,33 @@
+# Packs
+
+A pack is an optional stack on top of Zuuba. The engine, the hats and the playbooks work with no pack at all. A pack adds what Zuuba knows about one outside part of running a product: the cloud it goes live on, the tools it is watched with, the way its customers ask for help.
+
+## Slots
+
+A pack is made of slots. A slot is something a project needs exactly one of: a cloud, an error tracker, a usage tool, a support channel. Each slot has **one supported choice** at launch, and **written steps for adding another**.
+
+This is "advise broadly, automate narrowly" (`docs/founding.md`). The architect hat can recommend any provider. A pack covers only what has been run with Zuuba on a real project.
+
+## What a slot can hold
+
+| Part | What it is |
+|---|---|
+| A spec | For a slot whose default is built inside the user's own project. Workers build from it. Zuuba ships the spec and no code. |
+| A reader | The written steps for reading one named tool: a cloud's bill, a usage tool, a support system. A reader only reads. The hats say what to ask; the reader knows how to ask that one tool. |
+| Setup steps | For a slot Zuuba sets up: what is created, in what order, and how to undo it. |
+| Steps for adding another choice | What a second choice must provide before a hat can use it. |
+
+## Rules
+
+- **A pack may name an outside service.** The hats, the playbooks and the engine never do.
+- **Only what has been run.** A reader or a setup step is written from a real project, never from memory of how a service works. What a service supports is read from its current documentation, and the page says on which day.
+- **No project's facts.** Accounts, regions, names and amounts are in the project's profile.
+- **Zuuba ships no product code.** A spec is prose.
+
+## The packs
+
+| Pack | Slot | Supported choice | State |
+|---|---|---|---|
+| `support/` | How customers ask for help | A ticket system inside the product, built from `support/spec.md` | The spec is written. Its reader is not. |
+
+The go-live and monitoring packs are planned (`docs/founding.md`, "Order of work").
