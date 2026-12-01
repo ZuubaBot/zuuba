@@ -11,10 +11,11 @@ Decided by the owner 2026-11-30, from what the owner does by hand today across t
 5. **The production bug loop ships with Zuuba** as a playbook: reproduce the fault, find the cause, fix it, prove the fix. On call sends faults to it.
 6. **On call also reads support tickets,** on a schedule, and routes each one as it routes an error.
 7. **A new hat, the data analyst,** reads how the product is used, says where people get stuck or drop off, and proposes improvements for the product manager to vet.
+8. **Zuuba ships a spec for a support ticket system,** as the default the architect proposes to a project that has no support channel. It is a spec and nothing more: workers build it inside the user's project, and a project may choose another system instead.
 
 ## What this does not change
 
-- **Zuuba never writes product code.** The architect recommends a support channel, a payment provider or an email service; workers build or connect what the user chooses. No project's own support system, or any other product code, ships inside Zuuba.
+- **Zuuba never writes product code, and ships none.** The architect recommends a support channel, a payment provider or an email service; workers build or connect what the user chooses. The support system the owner built for their own product does not ship; what ships is a spec written from that experience (owner's decision, 2026-11-30).
 - **Advise broadly, automate narrowly.** Setting up what the architect recommended (load balancers, addresses, the domain, email) is the go-live pack, for the one stack Zuuba has been run on.
 - **Money always needs the user.** A payment provider, or any paid service, is the user's choice.
 
@@ -28,4 +29,4 @@ Decided by the owner 2026-11-30, from what the owner does by hand today across t
 
 - **How the manager chooses a model.** Today the profile names one model per kind of job. Step 3 decides how a task's size and risk move that choice, within limits the user sets. Whether an AI tool can pair a cheaper model with a stronger adviser is read from that tool's current documentation then, never recalled.
 - **The profile's settings for each addition** (where tickets are read from, when usage is reviewed, the chosen services) are added to the format when the hat that reads them is built, so that each has a proven default.
-- **When.** Product manager and engineering manager: step 3. The product spec, QA and production bug loop playbooks: step 4. Architect: step 6. Data analyst, reading support tickets, and setting up infrastructure: after that, with the monitoring and go-live packs.
+- **When.** Product manager and engineering manager: step 3. The product spec, QA and production bug loop playbooks: step 4. Architect: step 6. Data analyst, reading support tickets, the support system spec, and setting up infrastructure: after that, with the monitoring and go-live packs.
