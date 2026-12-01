@@ -48,6 +48,8 @@ The command that `zuuba checks` starts has `ZUUBA_CHECK_SLOT` in its environment
 
 ## Putting them in place
 
+`zuuba up` puts git's hooks and the AI tool's layer in place on each machine it brings up. It points the checkout at git's hooks unless the project keeps hooks of its own, and then says which three should call Zuuba's. By hand:
+
 **git's hooks.** Point the project's checkout at them, once for each machine. Worktrees share the setting.
 
 ```

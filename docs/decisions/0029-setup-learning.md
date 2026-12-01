@@ -1,6 +1,6 @@
-# Draft: What setup reads, what it asks, and how a profile lands
+# 0029: What setup reads, what it asks, and how a profile lands
 
-Drafted 2026-11-30, in step 5 of `docs/founding.md`. A draft: the integrator numbers it. It fills in what `0007-setup-on-a-running-project.md` left to this step ("what setup can read, and from where, for each section of the profile").
+Drafted 2026-11-30, in step 5 of `docs/founding.md`. It fills in what `0007-setup-on-a-running-project.md` left to this step ("what setup can read, and from where, for each section of the profile").
 
 ## Decision
 

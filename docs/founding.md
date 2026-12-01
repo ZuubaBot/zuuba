@@ -89,7 +89,7 @@ Setup has two ways in. On a new project it asks and recommends. On a project tha
 | 2 | The engine moves here, reading the profile, behind the three drivers | Done 2026-11-30 (`docs/decisions/0003` to `0005`); tests refuse a tool's name or a project's setting in it |
 | 3 | The manager playbook moves here, split into hats: product manager, engineering manager, senior engineer, release manager, on call | Done 2026-11-30 (`docs/decisions/0008-hats.md`); tests refuse a project's fact or a tool's name in a hat |
 | 4 | The default rulebooks, the playbooks (product spec, build, review, QA, the production bug loop, release) and the guards | Written and tested against stand-ins 2026-11-30 (`docs/decisions/0009` to `0014`, `0021` to `0025`). Done when the first project runs on them with only its own overrides |
-| 5 | Setup learns a running project; the first project installs Zuuba that way and switches over | A few real features ship through it |
+| 5 | Setup learns a running project; the first project installs Zuuba that way and switches over | Setup and the install are written and tested against stand-ins 2026-11-30 (`0028`, `0029`). Done when a few real features ship through it |
 | 6 | Setup interview for a new project, architect hat, health ladder | The architect hat and the health ladder are written (`0018` to `0020`), not yet corrected by the owner. Done when a new small project goes from nothing to live with Zuuba |
 | Later | Go-live pack (setting up what the architect recommended), monitoring pack and its readers, a second AI tool, a second chat channel. Written, unproven and waiting on readers: the cost controller and data analyst hats, reading support tickets, the support system spec (`0015` to `0017`) | |
 
@@ -101,4 +101,5 @@ The first project is a live product that Zuuba already runs. Step 5 switches it 
 
 - Domain (zuuba.ai is the candidate; not checked or bought).
 - How a project installs Zuuba (step 5), for Claude Code first.
+  Settled 2026-11-30 (`docs/decisions/0028-setup-install.md`): a machine gets Zuuba with one command, `zuuba up --name <machine>`, and a project gets its profile through the setup playbook (`0029-setup-learning.md`). Tested against stand-ins only; proven when the first project installs this way.
 - The second test project (step 6).

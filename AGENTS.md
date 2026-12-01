@@ -23,7 +23,7 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 - `playbooks/`: what workers follow, one skill each. `playbooks/README.md` is how one is written and where each rule lives.
 - `rulebooks/`: the default workflow and testing rules. `rulebooks/README.md` says how a project adds its own facts or takes its own copy.
 - `guards/`: checks that refuse unsafe actions, run from git and CI first. `guards/README.md` lists every one; their code is in `engine/` (`checks.py`, `review.py`, `worktrees.py`, `gitguard.py`).
-- `profile/`: the profile format, its defaults and its checker (`profile/README.md`). Not built: the setup interview.
+- `profile/`: the profile format, its defaults and its checker (`profile/README.md`). A project gets its profile through the setup playbook (`playbooks/setup/`), and a machine gets Zuuba with `zuuba up`.
 - `packs/`: optional stacks, one supported choice per slot. Built: the support slot's spec (`packs/support/`) and the monitoring pack's first four readers (`packs/monitoring/`), none yet run on a real account. Not built: go-live.
 
 ## Checks

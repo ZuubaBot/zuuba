@@ -1,6 +1,6 @@
-# Draft: How a machine gets Zuuba, and how a project installs it
+# 0028: How a machine gets Zuuba, and how a project installs it
 
-Drafted 2026-11-30, in step 5 of `docs/founding.md`. A draft: the integrator numbers it. It settles the open question "How a project installs Zuuba (step 5), for Claude Code first", and what `0005`, `0008`, `0009` and `0023` left to this step.
+Drafted 2026-11-30, in step 5 of `docs/founding.md`. It settles the open question "How a project installs Zuuba (step 5), for Claude Code first", and what `0005`, `0008`, `0009` and `0023` left to this step.
 
 ## Decision
 

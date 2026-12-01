@@ -5,7 +5,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 ## Messaging another session
 
 - **Send:** the `SendMessage` tool, to the session's name. `ListAgents` shows the names you can reach.
-- **Another machine's session** is reached the same way, as long as Remote Control is on for that machine. If a message to a relay does not arrive, use the ledger, as the manager's playbook says.
+- **Another machine's session** is reached the same way, as long as Remote Control is on for that machine (`zuuba up` turns it on when the profile lists more than one machine). If a message to a relay does not arrive, use the ledger, as the manager's playbook says.
 - **A worker** answers through `SendMessage` to the manager's name, and ends its turn. Its brief forbids it to open a question for the user: in Claude Code that means it must never call `AskUserQuestion`, which nobody would be there to answer.
 - If a worker shows a question dialog anyway, your message reaches it only at its next step. If nothing moves in ten minutes, message the user to answer it in the Claude app.
 - **A permission prompt cannot be answered by message.** Only the user can allow it, by opening that session in the Claude app.
@@ -55,8 +55,8 @@ Two hooks in `drivers/claude-code/hooks/` carry Zuuba's guards into a session: a
 
 ## Playbooks
 
-A playbook is a skill: a folder with a `SKILL.md`, in the project's `.claude/skills/` or the user's `~/.claude/skills/`. A brief names the playbook; the worker reads its `SKILL.md`.
+A playbook is a skill: a folder with a `SKILL.md`. `zuuba up` links the manager's skill and every shipped playbook into the user's `~/.claude/skills/`, so they are found from any project and any worktree. A personal skill wins over a project skill of the same name: a project's own playbook needs a name of its own, or is named in the profile by its path. A brief names the playbook; the worker reads its `SKILL.md`.
 
 ---
 
-Checked against Claude Code's documentation on 2026-11-30: skills, background sessions, scheduled tasks, messaging between sessions, channels and the advisor. Three things the engine relies on are proven in daily use but not written there: starting a background session on a `/skill` prompt, giving one a permission mode and an effort, and stopping one by name (the engine falls back to its id).
+Checked against Claude Code's documentation on 2026-11-30: skills, background sessions, scheduled tasks, messaging between sessions, channels and the advisor. Three things the engine relies on are proven in daily use but not written there: starting a background session on a `/skill` prompt, giving one a permission mode and an effort, and stopping one by name (the engine falls back to its id). Also checked that day for `zuuba up`: where skills live, that a skill entry may be a link, personal over project, skills in a worktree; the plugin commands; the setting that lets sessions on two machines message each other; how the tool updates itself and says whether it is signed in.

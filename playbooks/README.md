@@ -52,6 +52,8 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 | The three runs of the checks and when each is taken; what runs while building; what never runs on one change; test conventions | `rulebooks/testing.md` |
 | A project's own test map, and its other facts that have no setting | The project's additions (`rulebooks.additions`); `rulebooks/README.md` says how |
 | One run of the checks per state of the code; no merge without the review it needs; the size of a change; cleaning up worktrees; a commit's subject; no large push straight to the main branch | A guard (`guards/README.md`), reached as `zuuba checks`, `zuuba review`, `zuuba worktrees`, `zuuba guard` |
+| How a project gets its profile; where each setting is read from; what a project must supply itself | `playbooks/setup/` |
+| What a machine needs before the manager can run there | The engine (`zuuba up`); `drivers/README.md` |
 | What a reader of production errors must return | `playbooks/log-triage/readers.md` |
 | How an error signature enters and leaves the baseline | `playbooks/log-triage/baseline.md` |
 | What a release touches | `playbooks/deploy-impact/SKILL.md` |
