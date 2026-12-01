@@ -194,6 +194,25 @@ SCANNING_WORDS = {"secret_scanning": "scanning the repository for secrets",
                   "dependabot_security_updates": "updating a dependency that has a known hole"}
 
 
+def guards_here(ctx):
+    """Are Zuuba's guards in place in this machine's checkout? True when the
+    hook git runs before a push hands the push to Zuuba's guard (Zuuba's own
+    hook, or a hook of the project's that calls it)."""
+    p = sh(["git", "-C", ctx.checkout, "rev-parse", "--git-path", "hooks"], check=False)
+    if p.returncode != 0 or not p.stdout.strip():
+        return False
+    hook = os.path.join(os.path.join(ctx.checkout, p.stdout.strip()), "pre-push")
+    try:
+        with open(hook, encoding="utf-8", errors="replace") as fh:
+            return "guard push" in fh.read()
+    except OSError:
+        return False
+
+
+HELD_HERE = ("Zuuba's guards hold this on this machine; the code host does not enforce it, so a change made "
+             "where the guards are not installed is not stopped")
+
+
 # --- the rungs: each answers (status, evidence, missing) -----------------------
 
 def code_review(ctx, _ref, _files, host):
@@ -202,6 +221,9 @@ def code_review(ctx, _ref, _files, host):
                 "its risk paths (%d)" % (review["own_reviewer_over_lines"], review["own_reviewer_from_files"],
                                          len(review["risk_paths"]))]
     rule = "a rule on the code host that the %s branch takes changes only through a pull request" % ctx.main
+    if not host["pull_request"] and guards_here(ctx):
+        # The owner's decision: a project's own guards count, and the answer says who holds the line.
+        return MET, evidence + [HELD_HERE], []
     if host["pull_request"] is None:
         return CANNOT_TELL, evidence + ["the rules on the %s branch could not be read from the code host: %s"
                                         % (ctx.main, "; ".join(host["errors"]) or "it did not say")], []
@@ -227,6 +249,8 @@ def automated_checks(ctx, _ref, _files, host):
     guards = ctx.profile["code_home"]["merge"]["guards"]
     evidence = ["Zuuba runs the profile's checks over every batch it lands (guards among them: %d)" % len(guards)]
     required = host["required_checks"]
+    if not required and guards_here(ctx):
+        return MET, evidence + [HELD_HERE], []
     if required is None:
         return CANNOT_TELL, evidence + ["the checks the %s branch requires could not be read from the code host: %s"
                                         % (ctx.main, "; ".join(host["errors"]) or "it did not say")], []

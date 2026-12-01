@@ -62,8 +62,11 @@ Every entry has `source`, `service`, `match`, `sample`, `seen`, `judged`, `statu
 |---|---|---|
 | The user answers a triage report with `ack <n>` | The session that gave the report, or a worker the manager starts for a small change | `benign`, `tracked` or `watch`, as the user says. Without a word from the user, the one the report suggested. |
 | A production bug is fixed | The worker that fixes it, in the same change as the fix | `fixed`, with `fix` naming that change |
+| A scheduled read finds a new signature that is harmless on its face | A worker the manager starts for a small change, with no word from the user | `benign`, with a `note` that begins "Added by a read, not yet seen by a person:" and gives the read's reason |
 
-- **A read never adds an entry on its own.** Telling new from known is worth something only because a person looked at each known thing once.
+- **A read may propose an entry; it never writes one.** The file changes only through a change of its own.
+- **What "harmless on its face" means,** all of it: a guard refusing what it should refuse, a rejection the product expects, or a retry that then succeeded; no user was affected; it touches no subject in `monitoring.always_ask`; and its history could be measured. Anything short of that is not added without the user.
+- **An entry no person has seen says so,** in its `note`, until the user has answered it. The report lists every such entry the day it is added, so the user can take it out.
 - **A change to the baseline is a change like any other:** a branch and a pull request, by the rules of the workflow rulebook, "Which track a change takes". It touches no code.
 - **Writing a good entry.** For `match`, take the distinctive part of the message, with nothing in it that changes from line to line. Choose the test by the rules above. Put one whole message in `sample`. In `note`, write what a person would need a month from now: what the signal means in this product, what it must not be mistaken for, and what would make it worth another look.
 

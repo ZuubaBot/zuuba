@@ -183,7 +183,7 @@ class SchemaPass(unittest.TestCase):
             p["rulebooks"].pop("test_environment")
             p["rulebooks"].pop("worker_steps")
             p["monitoring"].pop("baseline")
-            for key in ("tickets_from", "usage_review", "test_accounts"):
+            for key in ("tickets_from", "usage_review", "test_accounts", "sign_in_accounts"):
                 p["monitoring"].pop(key)
             for key in ("commands", "surfaces", "stored_data_paths"):
                 p["release"].pop(key)

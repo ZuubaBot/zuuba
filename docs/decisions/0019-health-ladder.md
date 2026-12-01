@@ -30,7 +30,7 @@ Drafted 2026-11-30, in step 6 of `docs/founding.md`. Not yet confirmed by the ow
 ## Why
 
 - **A page of its own, not a section of the architect hat.** The rungs belong to four hats: review and tests to the senior engineer, deploy to the release manager, monitoring to on call, the last three to the architect. The ladder is read at setup, at the morning report and on the user's word, which are not the moments the architect hat is read. A separate page keeps both small.
-- **A rule on the code host for the first and third rungs.** It is the one proof that holds whoever, or whatever tool, made the change. A habit, or a hook on one machine, is not.
+- **(Changed by `0026-owner-answers.md`: Zuuba's own guards count too.) A rule on the code host for the first and third rungs.** It is the one proof that holds whoever, or whatever tool, made the change. A habit, or a hook on one machine, is not.
 - **File names for tests.** It is crude and it is the same answer every time. A project whose language keeps tests inside source files reads as missing, the page says so, and the manager looks before proposing.
 - **A document for backups and security, not a date in the profile.** A date typed into a setting is a claim. A record in the repository is the thing itself, its age comes from git, and writing it is part of doing the work.
 - **"Cannot tell" kept apart.** Telling a founder they have no code review because the host did not answer would be the kind of confident wrong answer that costs trust.

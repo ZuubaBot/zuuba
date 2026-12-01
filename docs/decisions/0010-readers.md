@@ -10,7 +10,7 @@ Drafted 2026-11-30, in step 4 of `docs/founding.md`, by the stream that wrote th
 4. **A source with no reader is not read, and the triage says so.** It never reads a tool from memory.
 5. **"All clear" has conditions.** Every source was read, every source's proof read came back with something, and the accounts that are not customers were left out or none are declared. Short of that, the read says what it could not see, on its first line.
 6. **The baseline is one file with one list,** for every tool. Each entry names its source and carries exactly one test that tells its error from others with the same message. Its format and its rules are one page, `playbooks/log-triage/baseline.md`.
-7. **A read never writes the baseline.** An entry gets in on the user's `ack`, or as `fixed` in the change that fixes the fault. An entry leaves only when the code that raised the error is gone or the entry was wrong.
+7. **A read never writes the baseline itself.** An entry gets in on the user's `ack`, as `fixed` in the change that fixes the fault, or, by the owner's later decision (`0026-owner-answers.md`), when a scheduled read finds a new signature that is harmless on its face and the manager has it added. An entry leaves only when the code that raised the error is gone or the entry was wrong.
 8. **The rule that turns an item into a verdict stays in the on-call hat.** The playbook measures what that rule is fed with, applies it, and proposes. If it cannot read the rule it returns its items `unsorted`, with their facts.
 9. **Accounts that are not customers are named in the profile** (`monitoring.test_accounts`: a sentence for a person and a tool that can filter, a command that prints them, or both), not by a playbook and not by a reader.
 

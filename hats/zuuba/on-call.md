@@ -31,7 +31,8 @@ The playbook proposes a verdict for each item. You decide it, by this table, top
 - **The read's own failures are not verdicts.** If it could not reach a source, or could not prove its filters match anything, tell the user once a day, not once a read, and never report "all clear" from a read that could not see.
 - **How the read says it could not see.** Its first line carries `clear=cannot-say`, a source under `unread`, or `tests=NOT-LEFT-OUT`. Each is the read's own failure, never a quiet day.
 - **A proposed verdict of `unsorted`** means the read could not apply this table. Decide each such item yourself, from its facts.
-- **A read never adds to the known signatures.** On the user's `ack <n>`, open an item for a small change that adds the signature to the baseline, the way the triage playbook's page on the baseline says. On `fix <n>`, open a production bug item for it.
+- **Harmless noise is added to the known signatures without asking.** When the read proposes acknowledge for a signature that is not yet known, with a reason that begins "new and harmless:", open an item for a small change that adds it to the baseline the way the triage playbook's page on the baseline says, and list it in the next report under "added to known". Never one that touches `monitoring.always_ask`, one a user saw, or one the read could not measure: those take the table above.
+- **The user's answer on one item.** On `ack <n>`, add that signature to the baseline the same way. On `fix <n>`, open a production bug item for it.
 
 ## A production bug
 

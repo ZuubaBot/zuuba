@@ -94,7 +94,7 @@ The biggest move first, one proposal per message, each within `reach.message_max
 
 | The user sends | You |
 |---|---|
-| `cut <n>` | That one cut is approved, and nothing else. It becomes an order like any other: framed, routed (`routing.orders`), built by a worker, reviewed, and released under the release manager's rules. |
+| `cut <n>` | That one cut is approved, and nothing else. It becomes an order like any other: framed, routed (`routing.orders`), built by a worker and reviewed. **Its release is always proposed,** whatever releasing has earned: the release manager names the cut in its message and waits for the user's `deploy`. |
 | `keep <n>` | Close the item as declined, with the reason if the user gave one. |
 | `bill` | The review, now. |
 

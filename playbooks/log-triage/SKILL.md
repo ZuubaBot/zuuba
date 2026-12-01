@@ -21,7 +21,7 @@ Everything from "The window" to "Propose a verdict" is the same in both modes.
 ## Two ways this runs
 
 - **In the user's own session,** in full mode. The user can answer the report: `go <n>`, `details`, `ack <n>` ("Full mode").
-- **As a worker under the manager,** in either mode. Nobody answers. Return the lines word for word and end. Never ask the user anything, never write the baseline, and never start work on an item: the manager's on-call hat decides what happens to each.
+- **As a worker under the manager,** in either mode. Nobody answers. Return the lines word for word and end. Never ask the user anything, never write the baseline yourself, and never start work on an item: the manager's on-call hat decides what happens to each.
 
 ## What the profile gives you
 
@@ -133,6 +133,8 @@ The rule that turns an item into a verdict has one home: the manager's on-call h
 | Has it a clear owner area? | Fact 3. Unattributed and with no place in the code: no. |
 | Is the cause known, and the fix plain? | Facts 3 and 4. This decides which kind of order an Act becomes. |
 
+**A new signature that is harmless on its face** may be proposed as acknowledge even though it is not yet known. The test is in [baseline.md](baseline.md), "How an entry gets in", and every part of it must hold. Begin its `reason` with "new and harmless:" and say which kind it is, so that whoever reads the line can add it to the baseline.
+
 If you cannot read that table, do not sort by guesswork: give every item the verdict `unsorted`, with its facts, and say so on the run line.
 
 Every item gets a verdict line, the acknowledged ones too, so that they can be counted.
@@ -186,7 +188,7 @@ As a worker, follow the report with the verdict lines. In the user's own session
 | `go <n>` | Start that item's next step, with the playbook `routing.orders` gives for that kind of order. |
 | `ack <n>` | Add the item to the baseline the way [baseline.md](baseline.md) says, as a change of its own. If the profile names no baseline file, say that the setting comes first. |
 
-Nothing enters the baseline without the user's `ack` for that item.
+In the user's own session nothing enters the baseline without the user's `ack` for that item. Under the manager, the on-call hat may add a new signature that is harmless on its face without asking, and lists it in the report.
 
 ## What this playbook never does
 

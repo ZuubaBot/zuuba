@@ -331,7 +331,10 @@
     "test_accounts": {
       "how": "Accounts whose email ends in @paperboat.example, and the demo studio.",
       "command": "node scripts/test-accounts.mjs"
-    }
+    },
+    "sign_in_accounts": [
+      "the demo studio's owner"
+    ]
   },
   "domain": {
     "market": "Class booking for small yoga and pilates studios.",

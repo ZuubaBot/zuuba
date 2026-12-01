@@ -173,6 +173,27 @@ class CodeHost(unittest.TestCase):
         self.assertRegex(rungs["code_review"]["missing"][0], "main branch takes changes only through a pull request")
         self.assertEqual(status(open_host(sb), "code_review"), "not_met")
 
+    def test_zuubas_own_guards_count_where_the_code_host_enforces_nothing_and_the_answer_says_so(self):
+        sb = sandbox(self)
+        self.assertEqual(status(open_host(sb), "code_review"), "not_met")
+        self.assertEqual(status(open_host(sb), "automated_checks"), "not_met")
+        # The project points git at Zuuba's hooks, as guards/README.md says.
+        k.git(sb.repo, "config", "core.hooksPath", os.path.join(k.ROOT, "guards", "git-hooks"))
+        _answer, rungs = look(open_host(sb))
+        for rung in ("code_review", "automated_checks"):
+            self.assertEqual(rungs[rung]["status"], "met", rung)
+            self.assertRegex(rungs[rung]["evidence"][-1], "guards hold this on this machine; the code host does not enforce it")
+        # A hook of the project's own that does not call the guard is not one of Zuuba's.
+        own = os.path.join(sb.dir, "own-hooks")
+        os.makedirs(own)
+        k.write_stub(os.path.join(own, "pre-push"), "#!/bin/sh\nexit 0\n")
+        k.git(sb.repo, "config", "core.hooksPath", own)
+        self.assertEqual(status(open_host(sb), "code_review"), "not_met")
+        # Where the code host does enforce it, that is what the answer goes by.
+        k.git(sb.repo, "config", "core.hooksPath", os.path.join(k.ROOT, "guards", "git-hooks"))
+        _answer, rungs = look(open_host(sb, rules=[PULL_REQUEST]))
+        self.assertRegex(rungs["code_review"]["evidence"][-1], "only through a pull request")
+
     def test_the_branchs_own_protection_counts_as_much_as_a_rule_set(self):
         sb = sandbox(self)
         guarded = {"protected": True, "protection": {"enabled": True, "required_status_checks": {

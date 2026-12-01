@@ -1008,6 +1008,15 @@
             "minLength": 1
           },
           "description": "Subjects that always come to you, whatever the size or age of the item. An error, or a follow-up from finished work, that touches one is never acknowledged, fixed or skipped without you."
+        },
+        "sign_in_accounts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Optional. Accounts in the live product that a worker may sign in as without asking, to see a fault the way a customer sees it: a demo account, a test account. Signing in as any other account needs your word each time. Left out or empty, it always asks."
         }
       }
     },
