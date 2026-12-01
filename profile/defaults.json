@@ -84,7 +84,8 @@
       "mobile_release": "heads_up",
       "rollback": "propose"
     },
-    "mobile": {"enabled": false}
+    "mobile": {"enabled": false},
+    "tag_prefix": "release/"
   },
   "monitoring": {
     "triage_times": ["07:00", "13:00", "19:00"],

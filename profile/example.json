@@ -8,10 +8,18 @@
   "reach": {
     "channel": "telegram",
     "timezone": "Europe/Lisbon",
-    "quiet_hours": {"from": "22:00", "to": "07:00"},
+    "quiet_hours": {
+      "from": "22:00",
+      "to": "07:00"
+    },
     "digests": {
       "morning": "08:00",
-      "progress": ["11:00", "14:00", "17:00", "20:00"]
+      "progress": [
+        "11:00",
+        "14:00",
+        "17:00",
+        "20:00"
+      ]
     },
     "message_max_lines": 5
   },
@@ -27,7 +35,9 @@
         "max_worktrees": 4,
         "min_free_memory_percent": 15,
         "check_slots": 2,
-        "lanes": ["simulator"]
+        "lanes": [
+          "simulator"
+        ]
       },
       {
         "name": "laptop",
@@ -52,7 +62,13 @@
       "burn_per_hour": 15
     },
     "cloud_bill": {
-      "review": {"days": ["mon", "thu"], "time": "07:30"},
+      "review": {
+        "days": [
+          "mon",
+          "thu"
+        ],
+        "time": "07:30"
+      },
       "monthly_limit": 300,
       "currency": "EUR"
     }
@@ -60,16 +76,46 @@
   "ai_tool": {
     "driver": "claude-code",
     "jobs": {
-      "manager": {"model": "opus", "effort": "medium"},
-      "plan": {"model": "opus", "effort": "xhigh"},
-      "build": {"model": "opus", "effort": "high"},
-      "build_small": {"model": "sonnet", "effort": "high", "advisor": "opus"},
-      "build_hard": {"model": "opus", "effort": "xhigh"},
-      "review": {"model": "opus", "effort": "xhigh"},
-      "procedure": {"model": "sonnet", "effort": "high"},
-      "log_reading": {"model": "haiku", "effort": "low"},
-      "relay": {"model": "sonnet"},
-      "research": {"model": "opus", "effort": "high"}
+      "manager": {
+        "model": "opus",
+        "effort": "medium"
+      },
+      "plan": {
+        "model": "opus",
+        "effort": "xhigh"
+      },
+      "build": {
+        "model": "opus",
+        "effort": "high"
+      },
+      "build_small": {
+        "model": "sonnet",
+        "effort": "high",
+        "advisor": "opus"
+      },
+      "build_hard": {
+        "model": "opus",
+        "effort": "xhigh"
+      },
+      "review": {
+        "model": "opus",
+        "effort": "xhigh"
+      },
+      "procedure": {
+        "model": "sonnet",
+        "effort": "high"
+      },
+      "log_reading": {
+        "model": "haiku",
+        "effort": "low"
+      },
+      "relay": {
+        "model": "sonnet"
+      },
+      "research": {
+        "model": "opus",
+        "effort": "high"
+      }
     }
   },
   "code_home": {
@@ -85,7 +131,9 @@
         {
           "name": "migrations",
           "command": "node scripts/check-migrations.mjs",
-          "paths": ["db/migrations/"]
+          "paths": [
+            "db/migrations/"
+          ]
         }
       ]
     },
@@ -97,12 +145,29 @@
     "review": {
       "own_reviewer_over_lines": 300,
       "own_reviewer_from_files": 4,
-      "risk_paths": ["db/migrations/**", "src/auth/**", "src/billing/**"],
-      "not_code": ["*.md", "**/*.md", "docs/**", "*.lock", "**/*.lock", "**/package-lock.json", "**/*.png", "**/*.jpg", "**/*.svg", "**/*.pdf"],
+      "risk_paths": [
+        "db/migrations/**",
+        "src/auth/**",
+        "src/billing/**"
+      ],
+      "not_code": [
+        "*.md",
+        "**/*.md",
+        "docs/**",
+        "*.lock",
+        "**/*.lock",
+        "**/package-lock.json",
+        "**/*.png",
+        "**/*.jpg",
+        "**/*.svg",
+        "**/*.pdf"
+      ],
       "large_change_lines": 1000,
       "largest_change_lines": 1500
     },
-    "ledger": {"label": "zuuba"}
+    "ledger": {
+      "label": "zuuba"
+    }
   },
   "rulebooks": {
     "workflow": "default",
@@ -114,8 +179,12 @@
       "testing": "docs/test-map.md"
     },
     "worker_steps": {
-      "before_ready": ["Update the changelog entry for this change."],
-      "after_landed": ["Close the customer request this change answers, if it has one."]
+      "before_ready": [
+        "Update the changelog entry for this change."
+      ],
+      "after_landed": [
+        "Close the customer request this change answers, if it has one."
+      ]
     }
   },
   "routing": {
@@ -139,9 +208,18 @@
   },
   "release": {
     "max_per_day": 2,
-    "windows": [{"from": "07:00", "to": "22:00"}],
+    "windows": [
+      {
+        "from": "07:00",
+        "to": "22:00"
+      }
+    ],
     "never": [
-      {"from": "17:00", "to": "20:00", "why": "evening classes, when studios take bookings"}
+      {
+        "from": "17:00",
+        "to": "20:00",
+        "why": "evening classes, when studios take bookings"
+      }
     ],
     "urgent_fix_ignores_windows": true,
     "heads_up_minutes": 15,
@@ -153,26 +231,104 @@
     },
     "mobile": {
       "enabled": true,
-      "platforms": ["ios", "android"],
-      "over_the_air": false
-    }
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "over_the_air": false,
+      "app_paths": [
+        "mobile/**",
+        "shared/**"
+      ],
+      "store_build_paths": [
+        "mobile/ios/**",
+        "mobile/android/**"
+      ]
+    },
+    "commands": {
+      "start": "scripts/release.sh --commit {commit} --since {base}",
+      "running": "scripts/release.sh --running",
+      "health": "scripts/health.sh",
+      "undo": "scripts/release.sh --back-to {commit}"
+    },
+    "surfaces": [
+      {
+        "name": "web",
+        "paths": [
+          "web/**",
+          "shared/**"
+        ]
+      },
+      {
+        "name": "api",
+        "paths": [
+          "api/**",
+          "shared/**"
+        ]
+      }
+    ],
+    "stored_data_paths": [
+      "db/migrations/**"
+    ],
+    "tag_prefix": "release/"
   },
   "monitoring": {
     "errors_from": [
-      {"tool": "sentry", "where": "the web and mobile projects"}
+      {
+        "tool": "sentry",
+        "where": "the web and mobile projects",
+        "reader": "read-sentry"
+      }
     ],
     "usage_from": [
-      {"tool": "posthog"}
+      {
+        "tool": "posthog"
+      }
     ],
-    "triage_times": ["07:00", "13:00", "19:00"],
+    "triage_times": [
+      "07:00",
+      "13:00",
+      "19:00"
+    ],
     "after_deploy_minutes": 30,
     "baseline": "docs/known-errors.json",
-    "always_ask": ["billing", "data loss or corruption", "security or personal data", "rollback"]
+    "always_ask": [
+      "billing",
+      "data loss or corruption",
+      "security or personal data",
+      "rollback"
+    ],
+    "tickets_from": [
+      {
+        "tool": "in-app-support",
+        "where": "the product's own tickets, through its read-only access",
+        "reader": "playbooks/read-support.md"
+      }
+    ],
+    "usage_review": {
+      "days": [
+        "mon"
+      ],
+      "time": "07:30"
+    },
+    "test_accounts": {
+      "how": "Accounts whose email ends in @paperboat.example, and the demo studio.",
+      "command": "node scripts/test-accounts.mjs"
+    }
   },
   "domain": {
     "market": "Class booking for small yoga and pilates studios.",
-    "competitors": ["Studio Ledger", "MatTime"],
-    "research": {"days": ["mon", "thu"], "time": "07:00"},
+    "competitors": [
+      "Studio Ledger",
+      "MatTime"
+    ],
+    "research": {
+      "days": [
+        "mon",
+        "thu"
+      ],
+      "time": "07:00"
+    },
     "roadmap": "docs/roadmap.md",
     "rules": [
       {

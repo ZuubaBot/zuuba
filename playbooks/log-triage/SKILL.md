@@ -30,7 +30,7 @@ Everything from "The window" to "Propose a verdict" is the same in both modes.
 | `monitoring.errors_from` | The tools errors are read from. Each entry has a `tool` and may say `where` inside it to read. |
 | `monitoring.usage_from` | The tools usage is read from, to count how many people an item reaches. |
 | `monitoring.baseline` | The file of signatures already known and judged. Its format and its rules are in [baseline.md](baseline.md). |
-| `monitoring.test_accounts_command` | Prints the accounts that are not customers: tests, demos, the team's own. |
+| `monitoring.test_accounts.command` | Prints the accounts that are not customers: tests, demos, the team's own. |
 | `monitoring.always_ask` | The subjects that always go to the user. |
 | `release.tag_prefix` | What the name of a release record starts with, to tell whether a release brought an error. |
 
@@ -47,7 +47,7 @@ Work out the start and the end of the window before anything else, as exact inst
 
 Tests, demos and the team's own accounts live in production and make real-looking noise that buries what customers hit.
 
-1. Run `monitoring.test_accounts_command` once. It only reads.
+1. Run `monitoring.test_accounts.command` once. It only reads.
 2. Hand its list to every reader, which leaves those accounts out of every read.
 3. **If the command fails or prints nothing, carry on and say so loudly:** the first line of what you return says the accounts were NOT left out. Never say it in a footnote, and never drop the reads.
 4. If the profile has no such command, the project has declared none: say "none declared" and carry on.

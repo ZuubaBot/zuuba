@@ -40,7 +40,9 @@ class Clock(unittest.TestCase):
         by = {}
         for row in rows:
             by.setdefault(row["job"], []).append(row)
-        self.assertEqual(sorted(by), ["cloud_bill_review", "error_triage", "market_research", "morning_report", "progress_report"])
+        self.assertEqual(sorted(by), ["cloud_bill_review", "error_triage", "market_research", "morning_report", "progress_report",
+                                      "usage_review"])
+        self.assertEqual(by["usage_review"][0]["cron"], "30 7 * * 1")
         self.assertEqual(by["morning_report"], [{"job": "morning_report", "at": "08:00", "days": "daily", "cron": "0 8 * * *"}])
         self.assertEqual([r["cron"] for r in by["progress_report"]], ["0 11 * * *", "0 14 * * *", "0 17 * * *", "0 20 * * *"])
         self.assertEqual([r["cron"] for r in by["error_triage"]], ["0 7 * * *", "0 13 * * *", "0 19 * * *"])
@@ -54,7 +56,8 @@ class Clock(unittest.TestCase):
         self.assertEqual((west["market_research"]["at"], west["market_research"]["cron"]), ("07:00", "0 23 * * 0,3"))
 
     def test_a_job_the_profile_turns_off_is_not_scheduled(self):
-        sb = sandbox(self, **{"domain.research.days": [], "budget.cloud_bill": None, "reach.digests.progress": []})
+        sb = sandbox(self, **{"domain.research.days": [], "budget.cloud_bill": None, "reach.digests.progress": [],
+                               "monitoring.usage_review.days": []})
         jobs = {r["job"] for r in sb.run("clock", ZUUBA_TEST_NOW=at("10:00")).json["schedule"]}
         self.assertEqual(jobs, {"morning_report", "error_triage"})
 

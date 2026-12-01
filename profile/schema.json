@@ -274,7 +274,7 @@
             },
             "log_reading": {
               "$ref": "#/$defs/job",
-              "description": "Reading and sorting production errors on a schedule. It never fixes anything."
+              "description": "Reading and sorting production errors and support tickets on a schedule. It never fixes anything and never answers a customer."
             },
             "relay": {
               "$ref": "#/$defs/job",
@@ -540,7 +540,7 @@
       "additionalProperties": false,
       "required": [
         "max_per_day", "windows", "never", "urgent_fix_ignores_windows",
-        "heads_up_minutes", "clean_runs_per_step", "powers", "mobile"
+        "heads_up_minutes", "clean_runs_per_step", "powers", "mobile", "tag_prefix"
       ],
       "properties": {
         "max_per_day": {
@@ -593,6 +593,62 @@
             }
           }
         },
+        "commands": {
+          "type": "object",
+          "description": "Optional. How a release of this project is started and checked. The release playbook is the same for every project; these commands are what differs. Without them Zuuba can say what is waiting to go out, and cannot release it.",
+          "additionalProperties": false,
+          "required": ["start", "running"],
+          "properties": {
+            "start": {
+              "$ref": "#/$defs/project_command",
+              "description": "Starts a release of one commit and returns only when that release has landed or failed. It passes by exiting 0. {commit} stands for the commit to release and {base} for the commit production runs now."
+            },
+            "running": {
+              "$ref": "#/$defs/project_command",
+              "description": "Prints the commit production runs now, and fails when it cannot tell for certain."
+            },
+            "health": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Passes by exiting 0 when production is healthy."
+            },
+            "undo": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Puts production back on {commit}. Run only on your own word."
+            }
+          }
+        },
+        "surfaces": {
+          "type": "array",
+          "description": "Optional. The parts of the product that reach users on their own (a website, a service, the apps), each with the paths that belong to it. Used to say what a release touches.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "paths"],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name",
+                "description": "What the surface is called in reports."
+              },
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"$ref": "#/$defs/pattern"},
+                "description": "The paths that belong to this surface. A path may belong to more than one."
+              }
+            }
+          }
+        },
+        "stored_data_paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/pattern"},
+          "description": "Optional. Paths whose change alters stored data when it is released."
+        },
+        "tag_prefix": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9/._-]{0,30}$",
+          "description": "What the name of a release record starts with. Each release that lands leaves one tag on the commit it put out."
+        },
         "mobile": {
           "type": "object",
           "description": "Whether the project ships mobile apps.",
@@ -612,6 +668,18 @@
             "over_the_air": {
               "type": "boolean",
               "description": "Whether small updates may go straight to installed apps without a store release."
+            },
+            "app_paths": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/pattern"},
+              "description": "Optional. The apps' own code, with any shared code they are built with. A release that touches none of it leaves the apps as they are."
+            },
+            "store_build_paths": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/pattern"},
+              "description": "Optional. Paths whose change only a new build through the stores can deliver."
             }
           }
         }
@@ -619,7 +687,7 @@
     },
     "monitoring": {
       "type": "object",
-      "description": "Monitoring: where production errors and usage are read from, how often, and what always comes to you.",
+      "description": "Monitoring: where production errors, usage and support tickets are read from, how often, and what always comes to you.",
       "additionalProperties": false,
       "required": ["errors_from", "usage_from", "triage_times", "after_deploy_minutes", "always_ask"],
       "properties": {
@@ -632,6 +700,32 @@
           "type": "array",
           "items": {"$ref": "#/$defs/source"},
           "description": "The tools product usage is read from, used to size a problem before deciding what to do about it."
+        },
+        "tickets_from": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/source"},
+          "description": "Optional. The support systems your customers' tickets are read from, at the same times as production errors. Zuuba reads tickets and drafts replies for you; it never answers a customer. Leave it out and no tickets are read."
+        },
+        "usage_review": {
+          "$ref": "#/$defs/schedule",
+          "description": "Optional. When product usage is reviewed: who comes back, where people give up, what nobody uses. An empty days list means only when you ask."
+        },
+        "test_accounts": {
+          "type": "object",
+          "description": "Optional. How to tell your team's own, test and demo accounts from customers'. They are left out of every read of errors, every usage figure and every count of tickets.",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "how": {
+              "type": "string",
+              "minLength": 1,
+              "description": "In a sentence, how to tell them: for a person reading, and for a tool that can filter by what the sentence names."
+            },
+            "command": {
+              "$ref": "#/$defs/project_command",
+              "description": "Prints the accounts that are not customers, one to a line. It only reads."
+            }
+          }
         },
         "triage_times": {
           "type": "array",
@@ -809,6 +903,11 @@
       "minLength": 1,
       "description": "A pattern for paths inside the project, as git writes them: a star stands for anything within one folder name, two stars for any number of folders (for example db/migrations/** or *.md)."
     },
+    "project_command": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A command line of the project's own, run from its main checkout on the machine doing the job. The setting says what its placeholders stand for."
+    },
     "command": {
       "type": "string",
       "minLength": 1,
@@ -865,6 +964,10 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional. What to read inside that tool: the account, the projects, the region."
+        },
+        "reader": {
+          "$ref": "#/$defs/playbook",
+          "description": "Optional. The playbook that knows how to read this tool. Left out, it is the one named read- and the tool's name."
         }
       }
     }

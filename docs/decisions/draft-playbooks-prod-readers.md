@@ -31,4 +31,4 @@ Drafted 2026-11-30, in step 4 of `docs/founding.md`, by the stream that wrote th
 - **Whether a reader's scripts must print one fixed format.** The page fixes the fields of a row, not their encoding. The first two readers will show whether that is enough.
 - **Reading support tickets.** `docs/decisions/0006-wider-hats.md` adds them as a source. They should arrive as a reader with reads of their own; the triage playbook does not cover them yet.
 - **A check that holds a reader to the page.** Readers are playbooks, so `engine/test_playbooks.py` will hold them to the writing rules once they live under a folder it reads. Nothing yet checks that a reader answers all five reads.
-- **The settings.** `reader` on each source, and `monitoring.test_accounts_command`, are proposed and not yet in the profile format.
+- **The settings.** `reader` on each source, and `monitoring.test_accounts.command`, are proposed and not yet in the profile format.

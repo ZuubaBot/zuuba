@@ -54,6 +54,9 @@ def jobs(ctx):
     bill = (p["budget"].get("cloud_bill") or {}).get("review")
     if bill and bill["days"]:
         found.append(("cloud_bill_review", bill["time"], bill["days"]))
+    usage = p["monitoring"].get("usage_review")
+    if usage and usage["days"]:
+        found.append(("usage_review", usage["time"], usage["days"]))
     return found
 
 

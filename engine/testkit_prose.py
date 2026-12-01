@@ -50,15 +50,24 @@ def spans(text):
     return re.findall(r"`([^`\n]+)`", text)
 
 
+def _whole(node):
+    """A node with its reference followed."""
+    while "$ref" in node:
+        node = SCHEMA["$defs"][node["$ref"].rsplit("/", 1)[-1]]
+    return node
+
+
 def in_schema(dotted):
     node = SCHEMA
     for part in dotted.split("."):
-        while "$ref" in node:
-            node = SCHEMA["$defs"][node["$ref"].rsplit("/", 1)[-1]]
+        node = _whole(node)
         if part in node.get("properties", {}):
             node = node["properties"][part]
-        elif isinstance(node.get("items"), dict) and part in node["items"].get("properties", {}):
-            node = node["items"]["properties"][part]
+            continue
+        # A setting of each entry in a list is named through the list.
+        item = _whole(node["items"]) if isinstance(node.get("items"), dict) else {}
+        if part in item.get("properties", {}):
+            node = item["properties"][part]
         else:
             return False
     return True
@@ -174,8 +183,8 @@ def headings(path):
 def check_rulebook_sections(case, paths):
     """`the workflow rulebook, "Title"` must name a section that rulebook has."""
     for path in paths:
-        for book, title in re.findall(r"the (workflow|testing) rulebook, \"([^\"]+)\"", read(path)):
-            rulebook = os.path.join(k.ROOT, "rulebooks", book + ".md")
+        for book, title in re.findall(r"(?i)the (workflow|testing) rulebook, \"([^\"]+)\"", read(path)):
+            rulebook = os.path.join(k.ROOT, "rulebooks", book.lower() + ".md")
             if not os.path.isfile(rulebook):
                 continue   # not written yet
             case.assertIn(title, headings(rulebook), "%s points at a section the %s rulebook does not have: %s"

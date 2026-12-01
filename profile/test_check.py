@@ -180,6 +180,13 @@ class SchemaPass(unittest.TestCase):
             p["rulebooks"].pop("additions")
             p["rulebooks"].pop("worker_steps")
             p["monitoring"].pop("baseline")
+            for key in ("tickets_from", "usage_review", "test_accounts"):
+                p["monitoring"].pop(key)
+            for key in ("commands", "surfaces", "stored_data_paths"):
+                p["release"].pop(key)
+            for key in ("app_paths", "store_build_paths"):
+                p["release"]["mobile"].pop(key)
+            p["monitoring"]["errors_from"][0].pop("reader")
             p["domain"].pop("roadmap")
             p["code_home"]["merge"].pop("prepare_command")
             p["code_home"]["checks"].pop("before_review")
