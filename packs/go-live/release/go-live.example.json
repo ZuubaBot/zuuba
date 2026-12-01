@@ -1,0 +1,149 @@
+{
+  "$comment": "The go-live pack's configuration for an invented project. It lives in the project's repository as .zuuba/go-live.json. It holds names, never a secret.",
+  "go_live_version": 1,
+  "project": "paperboat",
+  "release": {
+    "region": "eu-west-1",
+    "main_branch": "main",
+    "branch": "production",
+    "via": "machine",
+    "workflow": "release.yml",
+    "cluster": "paperboat-production",
+    "image_tag_prefix": "prod-",
+    "image_platform": "linux/arm64",
+    "minutes": {
+      "rollout": 20,
+      "data_change": 30,
+      "function": 10,
+      "run": 90
+    },
+    "settings": {
+      "names_file": ".env.example",
+      "parameter_path": "/paperboat/production/",
+      "kept_elsewhere": [
+        "PORT",
+        "NODE_ENV"
+      ]
+    },
+    "health": {
+      "urls": [
+        "https://api.paperboat.example/health"
+      ]
+    },
+    "parts": [
+      {
+        "name": "api",
+        "kind": "service",
+        "paths": [
+          "api/**",
+          "shared/**",
+          "package.json",
+          "package-lock.json",
+          "deploy/api-task.json",
+          "deploy/api-migrate-task.json"
+        ],
+        "service": "paperboat-production-api",
+        "container": "api",
+        "repository": "paperboat-api",
+        "dockerfile": "api/Dockerfile",
+        "context": ".",
+        "task_definition": "deploy/api-task.json",
+        "build_args": {
+          "GIT_COMMIT": "{commit}"
+        },
+        "data_change": {
+          "task_definition": "deploy/api-migrate-task.json",
+          "container": "migrate",
+          "guard": "node scripts/check-migrations.mjs",
+          "capacity_provider": "FARGATE"
+        }
+      },
+      {
+        "name": "web",
+        "kind": "service",
+        "paths": [
+          "web/**",
+          "shared/**",
+          "package.json",
+          "package-lock.json",
+          "deploy/web-task.json"
+        ],
+        "service": "paperboat-production-web",
+        "container": "web",
+        "repository": "paperboat-web",
+        "dockerfile": "web/Dockerfile",
+        "context": ".",
+        "task_definition": "deploy/web-task.json",
+        "after": [
+          "api"
+        ],
+        "build_args": {
+          "PUBLIC_API_ADDRESS": "https://api.paperboat.example",
+          "PUBLIC_GIT_COMMIT": "{commit}"
+        },
+        "build_args_from_parameters": {
+          "PUBLIC_SIGN_IN_ID": "/paperboat/production/SIGN_IN_ID"
+        },
+        "optional_build_args_from_parameters": {
+          "PUBLIC_USAGE_KEY": "/paperboat/production/USAGE_KEY"
+        }
+      },
+      {
+        "name": "jobs",
+        "kind": "functions",
+        "paths": [
+          "functions/**"
+        ],
+        "after": [
+          "api"
+        ],
+        "functions": [
+          {
+            "name": "paperboat-production-nightly",
+            "package": "sh functions/package.sh nightly {out}"
+          }
+        ]
+      }
+    ]
+  },
+  "mobile": {
+    "app_dir": "mobile",
+    "profiles": {
+      "store": "production",
+      "simulator": "production-simulator",
+      "submit": "production"
+    },
+    "ios": {
+      "app_id": "1000000001",
+      "bundle_id": "example.paperboat.app",
+      "locale": "en-US",
+      "build_on": "expo"
+    },
+    "android": {
+      "package": "example.paperboat.app",
+      "locale": "en-US",
+      "track": "production",
+      "activity": ".MainActivity",
+      "emulator": "release-check"
+    },
+    "launch_check": {
+      "seconds": 25,
+      "ready_line": "app.first_screen_shown"
+    },
+    "update": {
+      "branch": "production",
+      "staging_branch": "production-staged",
+      "channel": "production",
+      "environment": "production",
+      "address": "https://u.expo.dev/your-project-id",
+      "export": "npx expo export --platform all --output-dir dist",
+      "dist": "dist",
+      "required_variables": [
+        "EXPO_PUBLIC_API_ADDRESS"
+      ],
+      "manifest_must_hold": [
+        "https://api.paperboat.example"
+      ]
+    }
+  }
+}
