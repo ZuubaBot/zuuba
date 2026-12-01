@@ -18,7 +18,8 @@ import profilestore
 from base import read_json, sh, write_json
 from profilestore import ROOT, profile_check
 
-JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay": "procedure"}
+JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay": "procedure",
+                "build_small": "build", "build_hard": "build"}
 
 
 # What a driver of each kind must provide. What each function must do is in
@@ -145,6 +146,10 @@ class Context:
     def job(self, kind):
         jobs = self.profile["ai_tool"]["jobs"]
         return jobs.get(kind) or jobs[JOB_FALLBACK[kind]]
+
+    def tool_guide(self):
+        """The page that says how the manager does things in the project's AI tool."""
+        return os.path.join(ROOT, "drivers", self.profile["ai_tool"]["driver"], "guide.md")
 
     def check_slot_dir(self):
         return os.environ.get("ZUUBA_CHECK_SLOT_DIR") or "/tmp/zuuba-%s-check-slots" % self.slug

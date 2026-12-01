@@ -60,6 +60,8 @@ def cmd_spawn(ctx, args):
         fail("worker names look like %s-w-<issue>-<words>: lowercase, digits, dashes (got %r)" % (ctx.slug, name), 2)
     if not os.path.isfile(args.brief):
         fail("brief file not found: %s" % args.brief, 2)
+    if args.size != "standard" and args.job != "build":
+        fail("--size is for a building job; %s has one model" % args.job, 2)
     if any(s["name"] == name and live(s) for s in ctx.ai.sessions()):
         out(ctx.answer({"ok": False, "spawned": False, "error": "a live session is already named %s" % name}))
         return
@@ -80,9 +82,10 @@ def cmd_spawn(ctx, args):
     shutil.copyfile(args.brief, brief_path)
     prompt = ("You are a Zuuba worker named %s. Read your brief at %s and carry it out. "
               "The brief overrides any playbook step it names." % (name, brief_path))
-    job = ctx.job(args.job)
+    kind = args.job if args.size == "standard" else "build_" + args.size
+    job = ctx.job(kind)
     cwd = args.cwd or ctx.checkout
-    started = ctx.ai.start(name, prompt, cwd, job["model"], job.get("effort"))
+    started = ctx.ai.start(name, prompt, cwd, job["model"], job.get("effort"), advisor=job.get("advisor"))
     if not started["ok"]:
         out(ctx.answer({"ok": False, "spawned": False, "error": started["error"]}))
         return
@@ -90,7 +93,8 @@ def cmd_spawn(ctx, args):
     # to, so a worker without one is reported as a failure, not a success.
     sid = record_session(ctx, name, {"brief": brief_path, "cwd": cwd})
     result = {"ok": sid is not None, "spawned": True, "name": name, "id": started["short_id"],
-              "session_id": sid, "brief": brief_path, "job": args.job}
+              "session_id": sid, "brief": brief_path, "job": kind, "model": job["model"],
+              "effort": job.get("effort"), "advisor": job.get("advisor")}
     if sid is None:
         result["error"] = ("started, but its session id never appeared in the AI tool's list; "
                            "resume and the budget cannot see it: stop it and spawn again")
@@ -116,6 +120,24 @@ def cmd_resume(ctx, args):
         out(ctx.answer({"ok": False, "resumed": False, "error": r["error"]}))
         return
     out(ctx.answer({"ok": True, "resumed": True, "name": args.name, "session_id": sid}))
+
+
+def cmd_stop(ctx, args):
+    """Stop one of this project's workers and wait until it is gone. The
+    manager and its relays are not stopped this way: the lease decides where
+    they run."""
+    if not ctx.worker_re.match(args.name):
+        fail("stop is for one of this project's workers (%s-w-...); the manager and relays are stopped "
+             "through the lease" % ctx.slug, 2)
+    row = live_session(ctx, args.name)
+    if not row:
+        out(ctx.answer({"ok": True, "stopped": False, "name": args.name, "note": "no live session by that name"}))
+        return
+    stopped = stop_and_wait(ctx, row)
+    result = {"ok": bool(stopped), "stopped": bool(stopped), "name": args.name}
+    if not stopped:
+        result["error"] = "could not stop %s: it is still listed" % args.name
+    out(ctx.answer(result))
 
 
 # --- pending: what is each waiting session asking? --------------------------------
@@ -188,7 +210,7 @@ def start_manager(ctx, channel=True, allow_sleep=False):
                 "attach": ctx.ai.watch_hint(ctx.manager)}
     job = ctx.job("manager")
     started = ctx.ai.start(ctx.manager, ctx.ai.playbook_prompt("manager"), ctx.checkout, job["model"],
-                           job.get("effort"), channel=ctx.channel if channel else None)
+                           job.get("effort"), channel=ctx.channel if channel else None, advisor=job.get("advisor"))
     if not started["ok"]:
         return {"ok": False, "started": False, "error": started["error"]}
     sid = record_session(ctx, ctx.manager, {"cwd": ctx.checkout})
@@ -220,7 +242,8 @@ def ensure_relay(ctx, want):
     relays = [s for s in ctx.ai.sessions() if live(s) and s["name"] == name]
     if want and not relays:
         job = ctx.job("relay")
-        ctx.ai.start(name, ctx.ai.playbook_prompt("relay"), ctx.checkout, job["model"], job.get("effort"))
+        ctx.ai.start(name, ctx.ai.playbook_prompt("relay"), ctx.checkout, job["model"], job.get("effort"),
+                     advisor=job.get("advisor"))
         record_session(ctx, name, {"cwd": ctx.checkout})
         return "started"
     if not want and relays:

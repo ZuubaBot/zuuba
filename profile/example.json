@@ -63,6 +63,8 @@
       "manager": {"model": "opus", "effort": "medium"},
       "plan": {"model": "opus", "effort": "xhigh"},
       "build": {"model": "opus", "effort": "high"},
+      "build_small": {"model": "sonnet", "effort": "high", "advisor": "opus"},
+      "build_hard": {"model": "opus", "effort": "xhigh"},
       "review": {"model": "opus", "effort": "xhigh"},
       "procedure": {"model": "sonnet", "effort": "high"},
       "log_reading": {"model": "haiku", "effort": "low"},

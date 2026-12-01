@@ -87,7 +87,7 @@ Setup has two ways in. On a new project it asks and recommends. On a project tha
 | 0 | This repo and this document | Done 2026-11-30 |
 | 1 | The profile format, and the first project's own profile filled in | Done 2026-11-30 (`docs/decisions/0001-profile-format.md`) |
 | 2 | The engine moves here, reading the profile, behind the three drivers | Done 2026-11-30 (`docs/decisions/0003` to `0005`); tests refuse a tool's name or a project's setting in it |
-| 3 | The manager playbook moves here, split into hats: product manager, engineering manager, senior engineer, release manager, on call | It holds no project's name or settings |
+| 3 | The manager playbook moves here, split into hats: product manager, engineering manager, senior engineer, release manager, on call | Done 2026-11-30 (`docs/decisions/0008-hats.md`); tests refuse a project's fact or a tool's name in a hat |
 | 4 | The default rulebooks, the playbooks (product spec, build, review, QA, the production bug loop, release) and the guards | The first project runs on them with only its own overrides |
 | 5 | Setup learns a running project; the first project installs Zuuba that way and switches over | A few real features ship through it |
 | 6 | Setup interview for a new project, architect hat, health ladder | A new small project goes from nothing to live with Zuuba |

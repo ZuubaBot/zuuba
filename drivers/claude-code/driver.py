@@ -104,11 +104,16 @@ def sessions():
     return found
 
 
-def start(name, prompt, cwd, model, effort=None, channel=None):
-    """Start a background session. `channel` bridges a chat channel into it."""
+def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
+    """Start a background session. `channel` bridges a chat channel into it;
+    `advisor` is a stronger model the session may consult."""
     cmd = ["--bg", "--name", name, "--permission-mode", "auto", "--model", model]
     if effort:
         cmd += ["--effort", effort]
+    if advisor:
+        # For this one session, not saved. A session that cannot attach its
+        # advisor starts without it rather than failing.
+        cmd += ["--advisor", advisor]
     if channel:
         plugin = CHANNEL_PLUGINS[channel]
         # The plugin is installed but switched OFF in user settings: enabled, its

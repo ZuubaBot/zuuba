@@ -538,6 +538,25 @@ class Restart(unittest.TestCase):
         self.assertEqual(a.at(plus(4), "restart", "--dry-run").json["message"], "No Zuuba is running; would start one")
 
 
+class StopWorker(unittest.TestCase):
+    def test_a_worker_is_stopped_by_name_else_by_id_and_only_a_worker(self):
+        w = World(self)
+        a = w.machine("maca")
+        a.run("spawn", "demo-w-1-loop", "--brief", a.brief())
+        a.run("spawn", "demo-w-2-fine", "--brief", a.brief())
+        r = a.run("stop", "demo-w-1-loop", STUB_STOP_NAME_FAILS="1")
+        self.assertEqual((r.status, r.json["stopped"]), (0, True))
+        self.assertEqual(a.stops(), [["stop", "demo-w-1-loop"], ["stop", "abcd0001"]])
+        self.assertEqual(a.names(), ["demo-w-2-fine"])
+        gone = a.run("stop", "demo-w-1-loop")
+        self.assertEqual((gone.json["ok"], gone.json["stopped"]), (True, False))
+        stuck = a.run("stop", "demo-w-2-fine", STUB_STOP_LINGER="1000", ZUUBA_STOP_WAIT_S="1")
+        self.assertEqual((stuck.json["ok"], stuck.json["stopped"]), (False, False))
+        a.at(T0)                                                              # the manager is running now
+        self.assertEqual(a.run("stop", "zuuba-demo").status, 2)
+        self.assertIn("zuuba-demo", a.names())
+
+
 class Rename(unittest.TestCase):
     def test_on_the_holder_the_lease_moves_with_it_and_nothing_fails_over(self):
         w = World(self)

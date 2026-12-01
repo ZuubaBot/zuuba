@@ -28,6 +28,6 @@ Decided by the owner 2026-11-30, from what the owner does by hand today across t
 
 ## Left to later steps
 
-- **How the manager chooses a model.** Today the profile names one model per kind of job. Step 3 decides how a task's size and risk move that choice, within limits the user sets. Whether an AI tool can pair a cheaper model with a stronger adviser is read from that tool's current documentation then, never recalled.
+- **How the manager chooses a model.** Today the profile names one model per kind of job. Step 3 decides how a task's size and risk move that choice, within limits the user sets. Whether an AI tool can pair a cheaper model with a stronger advisor is read from that tool's current documentation then, never recalled. (Settled in `0008-hats.md`.)
 - **The profile's settings for each addition** (where tickets are read from, when usage is reviewed, the chosen services) are added to the format when the hat that reads them is built, so that each has a proven default.
 - **When.** Product manager and engineering manager: step 3. The product spec, QA and production bug loop playbooks: step 4. Architect: step 6. Data analyst, reading support tickets, the support system spec, and setting up infrastructure: after that, with the monitoring and go-live packs.

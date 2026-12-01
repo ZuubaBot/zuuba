@@ -254,7 +254,15 @@
             },
             "build": {
               "$ref": "#/$defs/job",
-              "description": "Building, and every round of fixes."
+              "description": "Building, and every round of fixes. The manager sizes each task; this is the model for one of ordinary size."
+            },
+            "build_small": {
+              "$ref": "#/$defs/job",
+              "description": "Building a small task with nothing at risk: a wording change, a setting, one or two files. Falls back to build."
+            },
+            "build_hard": {
+              "$ref": "#/$defs/job",
+              "description": "Building a task that is large, risky, or that a worker has already failed at. Falls back to build."
             },
             "review": {
               "$ref": "#/$defs/job",
@@ -756,6 +764,11 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional. How hard the model should think, by the name the AI tool gives that setting."
+        },
+        "advisor": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. A stronger model this one may consult when it is unsure, by the name the AI tool gives it. For AI tools that can pair two models; a way to do most of the work on a cheaper one."
         }
       }
     },

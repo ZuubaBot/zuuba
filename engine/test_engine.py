@@ -125,6 +125,24 @@ class Spawn(unittest.TestCase):
         sb.run("spawn", "demo-w-3-look", "--brief", sb.brief(), "--job", "research")
         self.assertEqual(sb.bg_calls()[2][5:8], ["--model", "big", "--"])
 
+    def test_the_size_of_a_building_task_picks_a_lighter_or_a_heavier_model(self):
+        sb = sandbox(self, **{"ai_tool.jobs.build_small": {"model": "small", "advisor": "big"},
+                              "ai_tool.jobs.build_hard": {"model": "big", "effort": "max"}})
+        small = sb.run("spawn", "demo-w-1-typo", "--brief", sb.brief(), "--size", "small")
+        self.assertEqual((small.json["job"], small.json["model"], small.json["advisor"]), ("build_small", "small", "big"))
+        hard = sb.run("spawn", "demo-w-2-auth", "--brief", sb.brief(), "--size", "hard")
+        self.assertEqual((hard.json["model"], hard.json["effort"]), ("big", "max"))
+        a, b = sb.bg_calls()
+        self.assertEqual(a[5:9], ["--model", "small", "--advisor", "big"])   # consults the stronger model
+        self.assertEqual(b[5:9], ["--model", "big", "--effort", "max"])
+        self.assertNotIn("--advisor", b)
+        # A size the profile does not price falls back to the ordinary building model.
+        sb = sandbox(self)
+        plain = sb.run("spawn", "demo-w-3-copy", "--brief", sb.brief(), "--size", "small")
+        self.assertEqual((plain.json["job"], plain.json["model"]), ("build_small", "opus"))
+        # Only building is sized.
+        self.assertEqual(sb.run("spawn", "demo-w-4-x", "--brief", sb.brief(), "--job", "research", "--size", "hard").status, 2)
+
     def test_refuses_a_duplicate_live_name_a_full_machine_and_a_malformed_name(self):
         sb = sandbox(self, [session("demo-w-1-a")], **{"machines.list.0.max_workers": 1})
         dup = sb.run("spawn", "demo-w-1-a", "--brief", sb.brief())
@@ -509,6 +527,15 @@ class Profile(unittest.TestCase):
         k.write_profile(other, k.profile())
         r = sb.is_machine("maca").run("--checkout", other, "load")
         self.assertRegex(r.json["error"], "says the project is checked out at")
+
+    def test_context_points_the_manager_at_its_tools_guide_and_the_launcher_runs_from_anywhere(self):
+        sb = sandbox(self)
+        link = os.path.join(sb.bin, "zuuba")
+        os.symlink(os.path.join(k.ROOT, "bin", "zuuba"), link)
+        p = subprocess.run(["zuuba", "context"], cwd=sb.repo, env=sb.env, capture_output=True, text=True)
+        answer = json.loads(p.stdout)
+        self.assertEqual(answer["tool_guide"], os.path.join(k.ROOT, "drivers", "claude-code", "guide.md"))
+        self.assertTrue(os.path.isfile(answer["tool_guide"]))
 
     def test_the_project_is_found_from_a_worktree_or_from_its_state_folder(self):
         sb = sandbox(self)

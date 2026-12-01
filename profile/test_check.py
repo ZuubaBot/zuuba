@@ -180,7 +180,7 @@ class SchemaPass(unittest.TestCase):
             p["monitoring"].pop("baseline")
             p["domain"].pop("roadmap")
             p["code_home"]["merge"].pop("prepare_command")
-            for job in ("plan", "review", "relay", "research"):
+            for job in ("plan", "build_small", "build_hard", "review", "relay", "research"):
                 p["ai_tool"]["jobs"].pop(job)
         self.assertEqual(broken(strip), [])
 

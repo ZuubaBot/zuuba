@@ -1,0 +1,47 @@
+# The manager's guide to Claude Code
+
+Zuuba's hats say what to do in plain words and never name a tool. This page says how each of those things is done when the manager, a relay or a worker is a Claude Code session. Read it once when you start.
+
+## Messaging another session
+
+- **Send:** the `SendMessage` tool, to the session's name. `ListAgents` shows the names you can reach.
+- **Another machine's session** is reached the same way, as long as Remote Control is on for that machine. If a message to a relay does not arrive, use the ledger, as the manager's playbook says.
+- **A worker** answers through `SendMessage` to the manager's name, and ends its turn. Its brief forbids it to open a question for the user: in Claude Code that means it must never call `AskUserQuestion`, which nobody would be there to answer.
+- If a worker shows a question dialog anyway, your message reaches it only at its next step. If nothing moves in ten minutes, message the user to answer it in the Claude app.
+- **A permission prompt cannot be answered by message.** Only the user can allow it, by opening that session in the Claude app.
+- The user's own interactive session may hold your message until they approve it.
+
+## Sleeping until the next wake
+
+- `ScheduleWakeup`, with the number of seconds: 600 to 900 while workers are running or a batch is waiting, 1800 when nothing is. One hour is the longest it takes.
+- **Never end a turn without one pending.** A background session with nothing scheduled may be stopped as idle. A relay keeps one of 1800 pending.
+
+## Running something on a schedule
+
+- `CronCreate`, one job for each row of the `schedule` in `zuuba clock`, using that row's `cron` line as it is: it is already in this machine's own time. The job's prompt is the row's `job` name.
+- `CronList` each wake; put back whatever is missing.
+- A recurring job expires 30 days after it was made, and jobs fire only while this session is running and idle. That is why the schedule is checked every wake and not set once.
+
+## Reaching the user
+
+- **The chat channel:** the channel plugin's `reply` tool, to the chat the user's own messages arrive from (the `chat_id` on them). Attach a file with the same tool.
+- **If the channel is down:** `PushNotification`, and keep the text on the ledger.
+
+## Sessions
+
+- **Stop a worker:** `zuuba stop <name>`, never the tool's own command, so that the engine sees it go.
+- **Show the user how to watch one:** `claude attach <name>`. Its recent output: `claude logs <name>`.
+- **How much of your plan's limit is used** cannot be read from a background session. Say "plan limit: check /usage" rather than guess.
+
+## Models
+
+- The profile's model and effort names are Claude Code's own (`opus`, `sonnet`, `haiku`; `low` to `xhigh`). The engine passes them on; you never type them.
+- **An advisor** on a job means the worker runs on its own model and may consult the stronger one. A worker's helpers inherit it. It is an experimental feature of Claude Code: a session that cannot attach its advisor starts without it, so do not count on it for work that needs the stronger model. Size that work `hard` instead.
+
+## Playbooks
+
+A playbook is a skill: a folder with a `SKILL.md`, in the project's `.claude/skills/` or the user's `~/.claude/skills/`. A brief names the playbook; the worker reads its `SKILL.md`.
+
+---
+
+Checked against Claude Code's documentation on 2026-11-30: skills, background sessions, scheduled tasks, messaging between sessions, channels and the advisor. Three things the engine relies on are proven in daily use but not written there: starting a background session on a `/skill` prompt, giving one a permission mode and an effort, and stopping one by name (the engine falls back to its id).

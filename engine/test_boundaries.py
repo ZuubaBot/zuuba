@@ -93,7 +93,11 @@ class Boundaries(unittest.TestCase):
         driver = context.load_driver("claude-code", "ai_tool")
         p = k.profile(**{"ai_tool.jobs": driver.DEFAULT_JOBS})
         self.assertEqual(context.profile_check.check_profile(p), [])
-        self.assertEqual(sorted(driver.DEFAULT_JOBS), sorted(set(context.JOB_FALLBACK) | {"manager", "build", "procedure", "log_reading"}))
+        needed = {"manager", "build", "procedure", "log_reading"}
+        self.assertLessEqual(needed, set(driver.DEFAULT_JOBS))
+        self.assertLessEqual(set(driver.DEFAULT_JOBS), needed | set(context.JOB_FALLBACK))
+        # One model builds, whatever the size, until a project says otherwise: that is what was proven.
+        self.assertFalse({"build_small", "build_hard"} & set(driver.DEFAULT_JOBS))
 
     def test_a_driver_missing_a_function_is_refused_by_name(self):
         with self.assertRaisesRegex(RuntimeError, "telegram driver does not provide: sessions, start"):

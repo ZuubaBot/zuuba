@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""zuuba: run the engine (engine/zuuba.py) from anywhere.
+
+Put this folder on PATH, or link to this file from a folder that is. The
+engine's header lists every command: `zuuba --help`.
+"""
+import os
+import runpy
+import sys
+
+ENGINE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "engine", "zuuba.py")
+sys.argv[0] = ENGINE
+runpy.run_path(ENGINE, run_name="__main__")

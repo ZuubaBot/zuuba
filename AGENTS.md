@@ -15,11 +15,11 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 - **One home per rule.** A rule is either enforced by a script or check, or written once in one document.
 - **Defaults are restorable.** Users may change any rulebook; the shipped default always stays available to go back to.
 
-## Layout (`engine/`, `drivers/` and `profile/` are built; the rest is planned)
+## Layout (`engine/`, `drivers/`, `hats/` and `profile/` are built; the rest is planned)
 
-- `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, the work ledger. Built; `engine/zuuba.py` is the entry and its header lists every command.
-- `drivers/`: one folder per AI tool, chat channel and machine type. Built for Claude Code, Telegram and macOS; `drivers/README.md` is what a driver must provide.
-- `hats/`: the manager's judgement, one playbook per role.
+- `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, the work ledger. Built; `engine/zuuba.py` is the entry and its header lists every command. `bin/zuuba` runs it from anywhere.
+- `drivers/`: one folder per AI tool, chat channel and machine type. Built for Claude Code, Telegram and macOS; `drivers/README.md` is what a driver must provide. An AI tool's own names for things live in its `guide.md`, never in a hat.
+- `hats/`: the manager's judgement, one playbook per role. Built for five roles as one skill, `hats/zuuba/`: `SKILL.md` is the manager, each hat is a file beside it.
 - `playbooks/`: what workers follow (idea to shipped, review, QA, release, triage).
 - `rulebooks/`: the default workflow and testing rules.
 - `guards/`: checks that refuse unsafe actions, run from git and CI first.
