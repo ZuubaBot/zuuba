@@ -201,6 +201,7 @@ Close the ledger item only when that change has landed.
 Each chosen service is an order like any other: frame it and dispatch it under the engineering manager's hat. Anything that touches money, signing in or stored data is sized `hard`.
 
 - **What Zuuba sets up, and what it does not.** The go-live pack sets up the stacks Zuuba has been run on, and no others. Anything else is set up by a worker following the provider's own current instructions, with the user doing every step that needs an account, a card or proof of who they are. Say which it will be in the recommendation. It is a cost in the comparison, never a reason to hide the better fit.
+- **A plan before anything is made.** For a stack the go-live pack sets up, a worker prints the pack's plan and you bring it to the user: what will be made, what bills while idle, what cannot be undone. Changes are made only on the user's word for that plan, with the account the user named.
 - **What waits on what.** Dispatch in this order, and start the first line the day the choice is made:
 
 | Order | What | Why then |

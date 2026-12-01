@@ -5,7 +5,7 @@ stand-in on PATH that logs every call and answers from a list of rules, the way
 testkit.py stands in for the AI tool and the code host. Two accounts are played:
 an empty one, and one where everything the pack makes is already there.
 
-  python3 -m unittest discover -s engine -p 'test_*.py'
+  python3 -m unittest discover -s packs/go-live/cloud -p 'test_*.py'
 """
 
 import glob
@@ -16,7 +16,7 @@ import subprocess
 import sys
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "engine"))
 import testkit as k  # noqa: E402
 import testkit_prose as prose  # noqa: E402
 
@@ -829,6 +829,8 @@ class Written(unittest.TestCase):
 
     def test_the_code_holds_no_region_no_size_and_no_address_of_its_own(self):
         for path in glob.glob(os.path.join(PACK, "*.py")):
+            if os.path.basename(path).startswith("test_"):
+                continue   # a test's own stand-in values are not the tools'
             with open(path) as fh:
                 text = fh.read()
             for pattern in (r"\b[a-z]{2}-(north|south|east|west|central)[a-z]*-\d\b", r"\b(db|cache)\.[a-z0-9]+\.[a-z0-9]+\b",

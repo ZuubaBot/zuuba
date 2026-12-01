@@ -1,4 +1,4 @@
-# Draft: The go-live pack's cloud setup
+# 0030: The go-live pack's cloud setup
 
 Drafted 2026-11-30 by the stream that wrote `packs/go-live/cloud/`. Not yet confirmed by the owner. The integrator numbers it.
 
