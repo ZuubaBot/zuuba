@@ -9,10 +9,12 @@ This is "advise broadly, automate narrowly" (`docs/founding.md`). The architect'
 | Slot | Supported choice | Where | State |
 |---|---|---|---|
 | Cloud setup | Amazon Web Services: a private network, a managed database, a cache, containers behind a load balancer, functions, file storage, the settings store, incoming mail, the domain's records and certificate, separate environments | `cloud/` | Written and tested against a stand-in. Never run against a real account |
-| Release | The commands the release playbook calls for this stack | `release/` | Its own page says |
-| Mobile release | Sending builds to the app stores, and updates straight to installed apps | `mobile/` | Its own page says |
+| Release | How a server-side release is carried out on this stack: container services, a one-off task for stored data, functions, settings kept in the cloud's store; from a machine or through the code host | `release/` | Written and tested against stand-ins. Never run on a real account. |
+| Mobile release | How the apps reach users: Expo's build, submission and update services, for the App Store and Google Play | `mobile/` | Written and tested against stand-ins. Never run on a real store. |
 
 `cloud/README.md` is how a project uses the first slot. `cloud/rules.md` is why it is built the way it is.
+
+The release and mobile halves read one configuration file in the project, `.zuuba/go-live.json`; cloud setup has a file of its own for each environment.
 
 ## What the smallest version costs to run
 

@@ -71,6 +71,24 @@ A finding has five parts. With one missing it is not ready.
 
 **Figures, never people.** No name, contact detail or account goes into a message or onto the ledger. "Three accounts stopped at this step", never which three.
 
+## Reading a test
+
+The product manager's hat decides whether a change is tried on part of the users first. You say whether there are enough users for it, and you read the result. The tool is the one in `monitoring.experiments_with`, read through its reader.
+
+**Before it starts,** answer two things for the product manager:
+
+- **How many users reach this part of the product in a week,** by the same count the test will use.
+- **Whether that is enough.** Each group needs at least the size "Before believing a figure" asks for before any rate is quoted, and far more to see a small difference. If the plan's smallest difference worth acting on could not be seen with the users there are in about a month, say that the test cannot answer, plainly.
+
+**When it has run its time,** and not before:
+
+- **Read it once, at the end the plan set.** Looking every day and stopping when it looks good finds differences that are not there.
+- **Report counts for each group,** then the rate: how many were shown each version, how many did the thing. Leave out the accounts "Accounts to leave out" names.
+- **Check the two groups are the size the split intended.** A split meant to be even that came out lopsided means the test itself is broken; say so and give no verdict.
+- **Check the number that was not meant to move,** too: a change that lifts sign-ups and doubles support tickets has not won.
+- **Give one of three answers:** the new version did better by at least the difference the plan asked for; it did not; or it could not tell. "Could not tell" is an answer, and the usual one for a small product. Never dress it as a win.
+- **Say how sure,** with the table under "A finding".
+
 ## Where a finding goes
 
 Put on the product manager's hat and review what came back, the way that hat reviews research: cut what the figures do not carry, and fold in what is already shipped or already on the roadmap.

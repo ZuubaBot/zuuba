@@ -12,7 +12,7 @@ Zuuba wears the hats a small company cannot afford to hire for.
 
 | Hat | What it does |
 |---|---|
-| Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Then writes the product spec. |
+| Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Then writes the product spec, and says when a change is worth testing on part of your users first. |
 | Architect | Recommends the cloud, the database, caching and the shape of the system for your problem, and says why. Covers the network and your domain, email in and out, payments and how your customers ask for help, and asks you before choosing anything that costs money. |
 | Engineering manager | Frames the work, picks the model and effort that fit each task, hands it to coding agents working in parallel, unsticks them, and takes every change through checks, review and QA before it merges. |
 | Senior engineer | Sets the bar for tests, review and QA, and decides which follow-ups matter. |
@@ -47,7 +47,7 @@ You talk to it in chat, from your phone. It reports back in a few plain lines.
 - **Learn a project that already exists.** Setup reads what is there, shows you each answer with where it found it, and asks only for the rest.
 - **Tell you what your project needs next.** A health check places the project on a ladder of eight rungs, from code review to security, and proposes the next one.
 
-What it ships with: the manager and its roles, 15 playbooks for the agents (from a product spec to a release), two rulebooks you can change and always restore, guards that refuse unsafe actions whichever tool tried them, readers for four monitoring tools, and a spec for a support system your agents can build.
+What it ships with: the manager and its roles, 15 playbooks for the agents (from a product spec to a release), two rulebooks you can change and always restore, guards that refuse unsafe actions whichever tool tried them, readers for four monitoring tools, a spec for a support system your agents can build, and a pack for going live on one cloud that prints its plan before it makes anything.
 
 ## Run it for the first time
 
@@ -106,7 +106,7 @@ The full reasoning is in [docs/founding.md](docs/founding.md), and every decisio
 | Setup and the one-command install | Built and tested against stand-ins |
 | The architect, cost controller and data analyst roles; the health check | Written; their judgement is new and not yet proven on a project |
 | Monitoring readers (Amazon CloudWatch, Sentry, PostHog, the Amazon Web Services bill) | Written; not yet run on a real account |
-| Going live (cloud setup, release tools, mobile release) | Being written |
+| Going live on Amazon Web Services, with mobile apps through Expo (cloud setup, release tools, mobile release) | Written; never run on a real account or store |
 | A first real product running on it | Next |
 | A new project taken from nothing to live | After that |
 | A second AI tool, a second chat channel | Later |
@@ -118,6 +118,8 @@ python3 -m unittest discover -s profile -p 'test_*.py'
 python3 -m unittest discover -s engine -p 'test_*.py'
 python3 -m unittest discover -s packs/monitoring -p 'test_*.py'
 ```
+
+The go-live pack's tools have tests beside them, run the same way from each of its folders.
 
 ## Why I built it
 

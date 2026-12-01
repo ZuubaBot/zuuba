@@ -21,6 +21,28 @@ An idea is not an order to build. Route it to the playbook `routing.orders` give
 
 Message the user the verdict and your recommendation. Only on the user's `approve spec <n>` does the playbook go on to write the product spec, and only a written spec is built.
 
+## Trying a change on part of the users first
+
+A test shows a change to some users and not to others, and compares what the two groups do. It answers one question: did this change make the number we care about better or worse? Decide whether a test is worth it for every approved idea, and for any change that touches how people sign up, pay or come back. Say which way you decided in the spec, with one line of why.
+
+**Recommend a test only when all of these hold:**
+
+| Ask | A test is worth it when |
+|---|---|
+| Is there one number the change is meant to move? | Yes, and it can be counted: people who finish signing up, who pay, who come back. "People will like it" is not a number. |
+| Could the change make that number worse? | Yes. A change that can only help, or that fixes something broken, needs no test. |
+| Would the answer change what we do? | Yes: there are two real designs, or a real choice between shipping and dropping. If it ships either way, do not test. |
+| Are there enough users to tell? | Ask the data analyst's hat how many users reach this part of the product in a week. If each group would not reach the size that hat asks for within about a month, a test cannot answer. |
+| Can the product show two versions? | The profile names a tool for it (`monitoring.experiments_with`). |
+
+- **When there are too few users, say so and propose the next best thing:** switch the change on for everyone in steps, behind a switch that can be turned off, and compare before with after. Call it what it is. It is weaker than a test, because other things changed in the same weeks.
+- **Never test these on part of the users without the user's own word:** a price, anything in `monitoring.always_ask`, and anything a rule in `domain.rules` forbids showing to some customers and not others.
+- **Never test a fix, a legal or safety change, or something customers were promised.** Those ship to everyone.
+- **A test is the user's decision.** Message the recommendation: the one question, the number, how many users and how long, what happens to the losing version. Wait for `approve test <n>`. A bare "yes" approves no test.
+- **Write the plan before it starts, in the spec:** the question, the number, the smallest difference worth acting on, how long it runs, and what is done for each outcome. A plan written after the result is in proves nothing.
+- **One test at a time on the same screen or the same number.** Two at once cannot be told apart.
+- **Every test ends.** When it has run its time, the data analyst's hat reads it and you bring the user one of three answers: keep the new version, keep the old one, or it could not tell. Then the losing version and the switch are removed, as an order like any other. A test left running is a product with two versions for ever.
+
 ## Market and competition research
 
 At each `market_research` time in `zuuba clock`, and when the user sends `research`, start a `--job research` worker. Its brief:

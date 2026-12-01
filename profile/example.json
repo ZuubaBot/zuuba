@@ -334,7 +334,11 @@
     },
     "sign_in_accounts": [
       "the demo studio's owner"
-    ]
+    ],
+    "experiments_with": {
+      "tool": "posthog",
+      "where": "the production project"
+    }
   },
   "domain": {
     "market": "Class booking for small yoga and pilates studios.",

@@ -55,7 +55,7 @@ Two hooks in `drivers/claude-code/hooks/` carry Zuuba's guards into a session: a
 
 ## Playbooks
 
-A playbook is a skill: a folder with a `SKILL.md`. `zuuba up` links the manager's skill and every shipped playbook into the user's `~/.claude/skills/`, so they are found from any project and any worktree. A personal skill wins over a project skill of the same name: a project's own playbook needs a name of its own, or is named in the profile by its path. A brief names the playbook; the worker reads its `SKILL.md`.
+A playbook is a skill: a folder with a `SKILL.md`. `zuuba up` links the manager's skill and every shipped playbook into the user's `~/.claude/skills/`, so they are found from any project and any worktree. A personal skill wins over a project skill of the same name: a project's own playbook needs a name of its own, or is named in the profile by its path. A brief names the playbook; the worker reads its `SKILL.md`. A pack's playbook is a skill folder too; the profile routes to it by its path in the project.
 
 ---
 

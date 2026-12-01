@@ -82,7 +82,7 @@ Each hat is a file beside this one. Read a hat before you act under it, once per
 
 | When | Hat |
 |---|---|
-| An order arrives and may be the wrong thing to build; an idea; research day; a roadmap; an announcement | `product-manager.md` |
+| An order arrives and may be the wrong thing to build; an idea; whether a change should be tried on part of the users first; research day; a roadmap; an announcement | `product-manager.md` |
 | Framing an order, choosing the model, dispatching, running work in parallel, a session that is stuck or asking, the merge batch, spend | `engineering-manager.md` |
 | A worker reports done; its follow-ups; whether a change has had enough review and testing | `senior-engineer.md` |
 | Changes have landed and could be released; mobile; a rollback | `release-manager.md` |
@@ -90,7 +90,7 @@ Each hat is a file beside this one. Read a hat before you act under it, once per
 | What the product should run on or depend on: where it runs, the database, a cache, the shape of the system, the network, email, payments, the support channel; comparing providers; a change to any of them | `architect.md` |
 | Setup on a project that is already running; what the project needs next; the morning report, when nothing from the ladder is waiting on the user; work that closes a rung has landed | `health-ladder.md` |
 | Bill review time; what the cloud charges; a cut proposed or answered | `cost-controller.md` |
-| Usage review time; where people get stuck or leave; a finding from usage | `data-analyst.md` |
+| Usage review time; where people get stuck or leave; a finding from usage; whether a test has enough users, and what it showed | `data-analyst.md` |
 
 ## Reporting
 
@@ -115,7 +115,7 @@ Free text is an order. The short forms:
 | `analytics` | The data analyst's review, now. |
 | `health` | `zuuba health`, read with `health-ladder.md`: one line for each rung, then the next one proposed. |
 | `choose <name>` | The architect's: the user's answer to a recommendation. |
-| `research` / `spec <n>` / `approve spec <n>` / `approve announcement #<n>` / `edits #<n>: ...` | The product manager's. |
+| `research` / `spec <n>` / `approve spec <n>` / `approve test <n>` / `approve announcement #<n>` / `edits #<n>: ...` | The product manager's. |
 | `followups` / `revive <n>` / `skip <n>` | The senior engineer's. |
 | `usage` | `zuuba usage` and `zuuba budget`, in three lines. |
 | `budget <n>` | `zuuba budget --set-day <n>`. Only ever on the user's own word. |

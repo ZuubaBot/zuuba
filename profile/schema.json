@@ -1017,6 +1017,10 @@
             "minLength": 1
           },
           "description": "Optional. Accounts in the live product that a worker may sign in as without asking, to see a fault the way a customer sees it: a demo account, a test account. Signing in as any other account needs your word each time. Left out or empty, it always asks."
+        },
+        "experiments_with": {
+          "$ref": "#/$defs/source",
+          "description": "Optional. The tool that can show a change to part of your users and count what each part does. Left out, Zuuba never proposes a test on part of your users: it proposes switching a change on for everyone in steps, and comparing before with after."
         }
       }
     },

@@ -15,6 +15,8 @@ This is "advise broadly, automate narrowly" (`docs/founding.md`). The architect 
 | A spec | For a slot whose default is built inside the user's own project. Workers build from it. Zuuba ships the spec and no code. |
 | A reader | The written steps for reading one named tool: a cloud's bill, a usage tool, a support system. A reader only reads. The hats say what to ask; the reader knows how to ask that one tool. |
 | Setup steps | For a slot Zuuba sets up: what is created, in what order, and how to undo it. |
+| Tools | Programs a project copies and names in its profile. Each has a mode that changes nothing and says what it would do. |
+| A playbook | For a job tied to one stack, in the open skill format, with its tools beside it. |
 | Steps for adding another choice | What a second choice must provide before a hat can use it. |
 
 ## Rules
@@ -32,3 +34,5 @@ This is "advise broadly, automate narrowly" (`docs/founding.md`). The architect 
 | `monitoring/` | What the servers logged and the platform counted as failed; errors the apps report; how the product is used; the cloud's bill | Amazon CloudWatch; Sentry; PostHog; Amazon Web Services | Four readers, tested against stand-ins. None has run on a real account yet. |
 
 | `go-live/` | Cloud setup | Amazon Web Services, one architecture (`go-live/cloud/`) | Written and tested against a stand-in. Never run against a real account. |
+| `go-live/` | A server-side release | The same stack, from a machine or through the code host (`go-live/release/`) | Written and tested against stand-ins. Never run on a real account. |
+| `go-live/` | A mobile release | Expo's services, for the App Store and Google Play (`go-live/mobile/`) | Written and tested against stand-ins. Never run on a real store. |

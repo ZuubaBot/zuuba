@@ -64,13 +64,5 @@ class GoLiveRelease(unittest.TestCase):
                     self.assertTrue(found, "%s points at %s, which is not in the pack" % (prose.name_of(path), span))
 
 
-def load_tests(loader, tests, _pattern):
-    """The tools' own tests ride along with the engine's."""
-    for folder, module in TOOL_TESTS:
-        sys.path.insert(0, os.path.join(PACK, folder))
-        tests.addTests(loader.loadTestsFromModule(importlib.import_module(module)))
-    return tests
-
-
 if __name__ == "__main__":
     unittest.main()

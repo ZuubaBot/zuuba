@@ -1,4 +1,4 @@
-# Draft: The four release commands for the first supported stack
+# 0031: The four release commands for the first supported stack
 
 Drafted 2026-11-30 by the stream that built the release half of the go-live pack. It fills in what `0011-release-seam.md` left to the go-live pack. Nothing in it has been run against a real account.
 

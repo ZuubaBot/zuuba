@@ -24,7 +24,7 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 - `rulebooks/`: the default workflow and testing rules. `rulebooks/README.md` says how a project adds its own facts or takes its own copy.
 - `guards/`: checks that refuse unsafe actions, run from git and CI first. `guards/README.md` lists every one; their code is in `engine/` (`checks.py`, `review.py`, `worktrees.py`, `gitguard.py`).
 - `profile/`: the profile format, its defaults and its checker (`profile/README.md`). A project gets its profile through the setup playbook (`playbooks/setup/`), and a machine gets Zuuba with `zuuba up`.
-- `packs/`: optional stacks, one supported choice per slot. Built: the support slot's spec (`packs/support/`) and the monitoring pack's first four readers (`packs/monitoring/`), none yet run on a real account; and the go-live pack's cloud setup (`packs/go-live/cloud/`), never run against a real account.
+- `packs/`: optional stacks, one supported choice per slot. Built: the support slot's spec (`packs/support/`) and the monitoring pack's first four readers (`packs/monitoring/`), none yet run on a real account; and the go-live pack (`packs/go-live/`: cloud setup, release tools, mobile release), never run against a real account or store.
 
 ## Checks
 
@@ -35,4 +35,6 @@ python3 -m unittest discover -s profile -p 'test_*.py'
 python3 -m unittest discover -s engine -p 'test_*.py'
 python3 -m unittest discover -s packs/monitoring -p 'test_*.py'
 python3 -m unittest discover -s packs/go-live/cloud -p 'test_*.py'
+python3 -m unittest discover -s packs/go-live/release -p 'test_*.py'
+python3 -m unittest discover -s packs/go-live/mobile -p 'test_*.py'
 ```

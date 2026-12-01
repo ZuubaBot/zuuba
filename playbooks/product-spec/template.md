@@ -73,6 +73,7 @@
 - **Who benefits:** <kinds of user>
 - **The win:** <tied to a figure the product already measures>
 - **How we will know it worked:** <the figure that should move, and where it is read>
+- **Tried on part of the users first?** <yes, no, or switched on in steps, with one line of why. If yes: the one question, the figure, the smallest difference worth acting on, how long it runs, and what is done for each outcome>
 
 ## 12. Risks, assumptions and open questions
 

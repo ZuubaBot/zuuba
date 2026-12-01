@@ -1,4 +1,4 @@
-# Draft: The mobile release for the first supported toolchain
+# 0032: The mobile release for the first supported toolchain
 
 Drafted 2026-11-30 by the stream that built the release half of the go-live pack. It fills in what `0011-release-seam.md` and `0012-stack-bound-playbooks.md` left to the go-live pack. Nothing in it has been run against a real store, a real Expo account or a real phone.
 
