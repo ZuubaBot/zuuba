@@ -6,7 +6,7 @@ Started 2026-11-30. This records what was decided before the first line of code,
 
 Zuuba is the CTO you hire. A founder with little technical experience does not know what a software project needs, in what order, or when it is safe to ship. Zuuba knows. It interviews the founder, sets the project up properly, tells them what comes next, runs the AI agents that build, and ships safely.
 
-It is free and open source, under the MIT licence.
+It is free and open source, under the MIT licence. Axiom Ops LLC owns it.
 
 ## Who it is for
 
