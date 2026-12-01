@@ -1,8 +1,9 @@
 """telegram: the chat channel driver for Telegram.
 
 Everything Zuuba knows about Telegram is in this file: how a phone is paired
-with the bot, who may message it, and how to send a message when no session is
-there to do it. The engine calls the functions listed in drivers/README.md and
+with the bot, who may message it, where the bot's token is kept and how to
+tell that it works, and how to send a message when no session is there to do
+it. The engine calls the functions listed in drivers/README.md and
 nothing else.
 
 The bot's token and the list of who may message it are in a state folder the
@@ -11,7 +12,7 @@ driver where that folder is and passes it in as `state_dir`. Neither file is
 ever copied into a profile or a repository.
 
 Settings (environment):
-  ZUUBA_NO_NOTIFY      send nothing (tests)
+  ZUUBA_NO_NOTIFY      send nothing, and never call Telegram at all (tests)
   ZUUBA_TELEGRAM_API   the Bot API's address (tests)
 """
 
@@ -19,6 +20,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -104,19 +106,83 @@ def ensure_access(owner_id, state_dir):
     return True
 
 
+def _token(state_dir):
+    try:
+        with open(os.path.join(state_dir, ".env")) as fh:
+            return next((line.split("=", 1)[1].strip() for line in fh if line.startswith("TELEGRAM_BOT_TOKEN=")), "")
+    except OSError:
+        return ""
+
+
+def _api():
+    return os.environ.get("ZUUBA_TELEGRAM_API") or "https://api.telegram.org"
+
+
+def secret_status(state_dir):
+    """Does this machine hold a bot token that Telegram accepts? Returns
+    {"ok", "account", "problem"}: ok True with the bot's name, False when no
+    token is saved or Telegram refused it, None when Telegram could not be
+    asked. The token itself is never returned."""
+    token = _token(state_dir)
+    if not token:
+        return {"ok": False, "account": None, "problem": "no bot token is saved on this machine"}
+    if os.environ.get("ZUUBA_NO_NOTIFY"):
+        return {"ok": True, "account": None, "problem": None}
+    try:
+        with urllib.request.urlopen(_api() + "/bot%s/getMe" % token, timeout=10) as r:
+            answer = json.load(r)
+        name = (answer.get("result") or {}).get("username") if answer.get("ok") else None
+    except urllib.error.HTTPError:
+        name = None   # Telegram answered, and the answer was no
+    except (OSError, ValueError):
+        return {"ok": None, "account": None, "problem": "Telegram could not be reached to check the bot token"}
+    if not name:
+        return {"ok": False, "account": None, "problem": "Telegram refused the bot token saved on this machine"}
+    return {"ok": True, "account": "@" + name, "problem": None}
+
+
+def save_secret(secret, state_dir):
+    """Keep the bot token the user typed, in the bridge's own folder and
+    nowhere else, readable by the user alone. Raises ValueError for something
+    that is not a token at all."""
+    secret = secret.strip()
+    if not re.match(r"^[0-9]+:[A-Za-z0-9_-]+$", secret):
+        raise ValueError("a bot token is a number, a colon, then letters and digits, all on one line")
+    os.makedirs(state_dir, exist_ok=True)
+    path = os.path.join(state_dir, ".env")
+    try:
+        with open(path) as fh:
+            kept = [line for line in fh.read().splitlines() if not line.startswith("TELEGRAM_BOT_TOKEN=")]
+    except OSError:
+        kept = []
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write("\n".join(kept + ["TELEGRAM_BOT_TOKEN=" + secret]) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def instructions(state_dir, account=None):
+    """What to tell the user at the machine: {"secret": how to get the bot
+    token, "pair": how to get a pairing code}. `account` is the bot's name,
+    when the caller has it from secret_status."""
+    return {"secret": "In Telegram, open a chat with @BotFather and send /newbot. It replies with a token: a number, "
+                      "a colon, then letters. If another of your machines already runs Zuuba, use the same token as "
+                      "that machine.",
+            "pair": "On your phone, open Telegram and send %s any message. It replies with a 6-character code."
+                    % (account or "your bot")}
+
+
 def notify(text, owner_id, state_dir):
     """Best effort, straight to the Bot API, with no session involved. True
     when Telegram took the message."""
     if os.environ.get("ZUUBA_NO_NOTIFY"):
         return False
-    try:
-        with open(os.path.join(state_dir, ".env")) as fh:
-            token = next((line.split("=", 1)[1].strip() for line in fh if line.startswith("TELEGRAM_BOT_TOKEN=")), "")
-    except OSError:
-        token = ""
+    token = _token(state_dir)
     if not (owner_id and token):
         return False
-    base = os.environ.get("ZUUBA_TELEGRAM_API") or "https://api.telegram.org"
+    base = _api()
     data = urllib.parse.urlencode({"chat_id": owner_id, "text": text}).encode()
     try:
         with urllib.request.urlopen(base + "/bot%s/sendMessage" % token, data=data, timeout=10) as r:

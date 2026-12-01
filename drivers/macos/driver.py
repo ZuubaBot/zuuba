@@ -1,8 +1,9 @@
 """macos: the machine driver for a Mac.
 
 Everything Zuuba knows about macOS is in this file: how free memory is read,
-how the machine is kept awake, and how a job is made to run every few minutes
-(launchd). The engine calls the functions listed in drivers/README.md and
+how the machine is kept awake, how a job is made to run every few minutes
+(launchd), where a command goes so that every shell finds it, and how a
+missing program is installed (Homebrew). The engine calls the functions listed in drivers/README.md and
 nothing else.
 
 Settings (environment):
@@ -109,3 +110,112 @@ def install_job(job, argv, every_minutes, env, log):
         err = (p.stderr or p.stdout).strip()[:200]
         time.sleep(1.0)
     return {"ok": False, "loaded": False, "path": plist, "error": err}
+
+
+# --- what the machine needs before Zuuba can run on it -------------------------
+#
+# Rows as the other drivers give them: {"what", "state", "found"}, the state
+# being ok, changed, would (a run that may change things would do it), todo
+# (only the user can), warn or failed. With `check` nothing is changed.
+
+def _row(what, state, found):
+    return {"what": what, "state": state, "found": found}
+
+
+def this_machine():
+    """Is the machine this is running on a Mac?"""
+    return sys.platform == "darwin"
+
+
+def _job_file(job):
+    agents_dir = os.environ.get("ZUUBA_LAUNCH_AGENTS_DIR") or os.path.expanduser("~/Library/LaunchAgents")
+    return os.path.join(agents_dir, job + ".plist")
+
+
+def job_status(job):
+    """{"installed", "loaded", "path"}: is the job's file there, and does
+    launchd know the job? `loaded` is None when that cannot be asked."""
+    path = _job_file(job)
+    loaded = None
+    if not os.environ.get("ZUUBA_NO_LAUNCHCTL"):
+        launchctl = os.environ.get("ZUUBA_LAUNCHCTL") or "launchctl"
+        try:
+            loaded = _run([launchctl, "print", "gui/%d/%s" % (os.getuid(), job)]).returncode == 0
+        except OSError:
+            loaded = None
+    return {"installed": os.path.isfile(path), "loaded": loaded, "path": path}
+
+
+def run_job(job):
+    """Run the job once, now, the way launchd runs it on its schedule: with
+    launchd's own environment, not this shell's. Returns {"asked", "error"};
+    asked is None when loading jobs is switched off. The caller watches for
+    what the job did: launchd also says no when a scheduled run is already
+    under way, and that run counts."""
+    if os.environ.get("ZUUBA_NO_LAUNCHCTL"):
+        return {"asked": None, "error": None}
+    launchctl = os.environ.get("ZUUBA_LAUNCHCTL") or "launchctl"
+    try:
+        p = _run([launchctl, "kickstart", "gui/%d/%s" % (os.getuid(), job)])
+    except OSError as e:
+        return {"asked": False, "error": str(e)}
+    return {"asked": True, "error": None if p.returncode == 0 else (p.stderr or p.stdout).strip()[:200] or None}
+
+
+def put_on_path(name, target, check=False):
+    """Make `name` a command every shell on this machine finds, as a link to
+    `target`. Only a link is ever made or moved, never a file replaced. The
+    row also carries "folder": where the command is, or would be."""
+    what = "the %s command" % name
+    here = shutil.which(name)
+    if here and os.path.realpath(here) == os.path.realpath(target):
+        return [dict(_row(what, "ok", "%s is on PATH (%s)" % (name, here)), folder=os.path.dirname(here))]
+    # A link to another checkout of Zuuba (it moved) is ours to repoint; anything else is not.
+    if here and not (os.path.islink(here) and os.path.realpath(here).endswith(os.path.join(os.sep, "bin", name))):
+        return [dict(_row(what, "todo", "another program named %s is first on PATH (%s): move it aside, then run this "
+                                        "again" % (name, here)), folder=None)]
+    on_path = [os.path.realpath(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    home = os.path.expanduser("~")
+    # The user's own folders first: they need no leave, and one that is on PATH but not made yet can be made.
+    own = [os.path.join(home, ".local", "bin"), os.path.join(home, "bin")]
+    wanted = [d for d in own if os.path.realpath(d) in on_path and (os.access(d, os.W_OK) or not os.path.lexists(d))]
+    wanted += [d for d in ("/usr/local/bin", "/opt/homebrew/bin")
+               if os.path.realpath(d) in on_path and os.path.isdir(d) and os.access(d, os.W_OK)]
+    folder = os.path.dirname(here) if here else (wanted[0] if wanted else None)
+    reachable = folder is not None
+    folder = folder or own[0]
+    link = os.path.join(folder, name)
+    if check:
+        return [dict(_row(what, "would", "%s is not on PATH (would link it at %s)" % (name, link)), folder=folder)]
+    os.makedirs(folder, exist_ok=True)
+    if os.path.islink(link):
+        os.unlink(link)   # a link to a checkout of Zuuba that has moved
+    os.symlink(target, link)
+    if not reachable:
+        return [dict(_row(what, "todo", "linked %s, but %s is not on your PATH. Add this line to your shell's profile "
+                                        "(~/.zprofile), then open a new terminal: export PATH=\"%s:$PATH\""
+                          % (link, folder, folder)), folder=folder)]
+    return [dict(_row(what, "changed", "linked %s" % link), folder=folder)]
+
+
+def install_program(program, packages=None, check=False):
+    """Make sure a program a driver needs is installed, with Homebrew when
+    it is not. `packages` names the package that provides it in each package
+    manager ({"homebrew": ...}). Nothing is installed any other way: with no
+    Homebrew, or no package named for it, installing is the user's."""
+    what = "the program %s" % program
+    if shutil.which(program):
+        return [_row(what, "ok", "%s is installed" % program)]
+    package, brew = (packages or {}).get("homebrew"), shutil.which("brew")
+    if not (package and brew):
+        return [_row(what, "todo", "%s is missing, and %s: install %s, then run this again"
+                     % (program, "Homebrew is not installed to get it with" if package else
+                        "Zuuba does not know a Homebrew package for it", program))]
+    if check:
+        return [_row(what, "would", "%s is missing (would install %s with Homebrew)" % (program, package))]
+    p = _run([brew, "install", "-q", package])
+    if p.returncode != 0 or not shutil.which(program):
+        return [_row(what, "failed", "Homebrew could not install %s: %s"
+                     % (package, (p.stderr or p.stdout).strip().splitlines()[-1][:200] if (p.stderr or p.stdout).strip()
+                        else "it gave no reason"))]
+    return [_row(what, "changed", "installed %s with Homebrew" % package)]

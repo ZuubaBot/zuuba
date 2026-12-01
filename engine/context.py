@@ -26,9 +26,13 @@ JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay"
 # drivers/README.md.
 INTERFACE = {
     "ai_tool": ("sessions", "start", "resume", "stop", "asking", "final_message", "spend", "playbook_prompt",
-                "watch_hint", "channel"),
-    "chat_channel": ("pair", "owner", "ensure_access", "notify"),
-    "machine": ("free_memory_percent", "keep_awake", "python_for_jobs", "install_job"),
+                "watch_hint", "channel",
+                # what a machine needs before a session there can be Zuuba's (up.py)
+                "ready", "update", "install_skills", "install_hooks", "prepare_channel", "link_machines"),
+    "chat_channel": ("pair", "owner", "ensure_access", "notify",
+                     "secret_status", "save_secret", "instructions"),
+    "machine": ("free_memory_percent", "keep_awake", "python_for_jobs", "install_job",
+                "this_machine", "job_status", "run_job", "put_on_path", "install_program"),
 }
 
 
@@ -45,6 +49,21 @@ def load_driver(name, kind):
     return module
 
 
+def shipped(kind):
+    """The names of the drivers of one kind that Zuuba ships: every folder in
+    drivers/ whose driver provides what that kind must."""
+    found = []
+    folder = os.path.join(ROOT, "drivers")
+    for name in sorted(os.listdir(folder)):
+        if os.path.isfile(os.path.join(folder, name, "driver.py")):
+            try:
+                load_driver(name, kind)
+            except RuntimeError:
+                continue
+            found.append(name)
+    return found
+
+
 def primary_checkout(cwd):
     """The project's main checkout, from inside it or any worktree of it:
     the parent of git's common directory. None outside a repository."""
@@ -57,7 +76,9 @@ def primary_checkout(cwd):
 
 
 class Context:
-    def __init__(self, checkout=None, project=None, need_machine=True):
+    def __init__(self, checkout=None, project=None, need_machine=True, leave_no_trace=False):
+        """`leave_no_trace` is for a run that must change nothing at all: the
+        state folder is not made and the profile read is not remembered."""
         checkout = checkout or os.environ.get("ZUUBA_CHECKOUT")
         project = project or os.environ.get("ZUUBA_PROJECT")
         home = profilestore.home_for(project)
@@ -77,9 +98,10 @@ class Context:
         self.profile, self.profile_source, self.profile_problem = profilestore.in_force(checkout, home)
         self.slug = self.profile["project"]["slug"]
         self.home = home or profilestore.home_for(self.slug)
-        os.makedirs(self.home, exist_ok=True)
-        if self.profile_source != "last valid copy":
-            profilestore.remember(self.home, self.profile)
+        if not leave_no_trace:
+            os.makedirs(self.home, exist_ok=True)
+            if self.profile_source != "last valid copy":
+                profilestore.remember(self.home, self.profile)
 
         self.machine = read_json(os.path.join(self.home, "machine.json"))
         self.name = None

@@ -66,7 +66,10 @@ class Boundaries(unittest.TestCase):
         # what it starts, so nothing queues twice.
         allowed = {"ZUUBA_HOME", "ZUUBA_CHECKOUT", "ZUUBA_PROJECT", "ZUUBA_CHECK_SLOT_DIR", "ZUUBA_SID_TRIES",
                    "ZUUBA_STOP_WAIT_S", "ZUUBA_LOCK_WAIT_S", "ZUUBA_START_FAILURES", "ZUUBA_TEST_NOW",
-                   "ZUUBA_TEST_DAY_START", "PATH", "ZUUBA_CHECK_SLOT", "ZUUBA_CHECK_WAIT_S"}
+                   "ZUUBA_TEST_DAY_START", "PATH", "ZUUBA_CHECK_SLOT", "ZUUBA_CHECK_WAIT_S",
+                   # `up`: leave every checkout as it is (a test never pulls one), and how long
+                   # to wait for the background job runner.
+                   "ZUUBA_NO_UPDATE", "ZUUBA_JOB_WAIT_S"}
         for path in ENGINE:
             with open(path) as fh:
                 text = fh.read()

@@ -3,8 +3,10 @@
 Everything Zuuba knows about Claude Code is in this file: how its
 command-line tool starts, lists, resumes and stops background sessions, where
 it keeps transcripts and what a row in one looks like, what its tokens cost
-relative to each other, and how its chat plugins are switched on. The engine
-calls the functions listed in drivers/README.md and nothing else.
+relative to each other, how its chat plugins are switched on, and what a
+machine needs before a session there can be Zuuba's (skills, hooks, the chat
+plugin, messages between machines). The engine calls the functions listed in
+drivers/README.md and nothing else.
 
 Settings (environment):
   ZUUBA_CLAUDE        the claude binary (default: Claude Code's app bundle when
@@ -12,6 +14,8 @@ Settings (environment):
                       on PATH)
   ZUUBA_TRANSCRIPTS   where transcripts are (default ~/.claude/projects)
   TELEGRAM_STATE_DIR  the Telegram plugin's own setting for its state folder
+  CLAUDE_CONFIG_DIR   Claude Code's own setting for where its settings and the
+                      user's skills are (default ~/.claude)
 """
 
 import datetime as dt
@@ -39,6 +43,17 @@ ENDED = ("exited", "stopped", "done")
 
 # The chat channels this tool can bridge into a session, as its plugins.
 CHANNEL_PLUGINS = {"telegram": "telegram@claude-plugins-official"}
+# Where a plugin's marketplace is fetched from. Claude Code adds the official
+# one by itself the first time a person opens a session; a machine where nobody
+# has yet needs it added before the plugin can be installed.
+MARKETPLACES = {"claude-plugins-official": "anthropics/claude-plugins-official"}
+# What a channel's plugin needs on the machine to run at all: the program, and
+# the package that provides it in each package manager a machine driver may use.
+CHANNEL_NEEDS = {"telegram": [{"program": "bun", "packages": {"homebrew": "oven-sh/bun/bun"}}]}
+# The files Claude Code reads first in a project, in the order it looks:
+# AGENTS.md only when there is no CLAUDE.md. Setup proposes the first one it
+# finds as the project's instructions.
+INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md")
 
 # The model for each kind of job that setup proposes for this tool: the ones
 # Zuuba was built with. A project's profile holds its own answers.
@@ -155,11 +170,268 @@ def watch_hint(name):
 
 
 def channel(name):
-    """Where this tool's bridge for a chat channel keeps its state."""
+    """Where this tool's bridge for a chat channel keeps its state, and what
+    the bridge needs on the machine to run."""
     if name not in CHANNEL_PLUGINS:
         raise RuntimeError("Claude Code has no bridge for the %s channel" % name)
-    return {"plugin": CHANNEL_PLUGINS[name],
+    return {"plugin": CHANNEL_PLUGINS[name], "needs": CHANNEL_NEEDS.get(name, []),
             "state_dir": os.environ.get("TELEGRAM_STATE_DIR") or os.path.expanduser("~/.claude/channels/" + name)}
+
+
+# --- what a machine needs before a session there can be Zuuba's -----------------
+#
+# Each function answers with rows, {"what", "state", "found"}, one for each
+# thing it looked at. `state` is one of:
+#   ok       in place already
+#   changed  put in place now
+#   would    not in place; a run that may change things would put it in place
+#   todo     not in place, and only the user can do it
+#   warn     not in place, and the machine works without it
+#   failed   tried, and it did not work
+# With `check` nothing is changed: what is missing comes back as "would".
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ZUUBA_ROOT = os.path.dirname(os.path.dirname(HERE))
+# A hook of Zuuba's in a settings file, wherever Zuuba was checked out when it was wired.
+OUR_HOOK = re.compile(r"/drivers/claude-code/hooks/[a-z_]+\.py")
+
+
+def _row(what, state, found):
+    return {"what": what, "state": state, "found": found}
+
+
+def _config_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
+def _settings():
+    """(path, data) of the user's own settings file; data is {} when there is
+    none yet and None when the file is not valid JSON, which is never written
+    over."""
+    path = os.path.join(_config_dir(), "settings.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError:
+        return path, {}
+    except ValueError:
+        return path, None
+    return path, data if isinstance(data, dict) else None
+
+
+def _save_settings(path, data):
+    """Whole or not at all, keeping every setting that is not Zuuba's as it was."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.zuuba-%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    if os.path.exists(path):
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+def _last_line(p):
+    lines = [line.strip() for line in ((p.stdout or "") + "\n" + (p.stderr or "")).splitlines() if line.strip()]
+    return lines[-1][:200] if lines else "it said nothing"
+
+
+def ready():
+    """Is Claude Code installed, and signed in?"""
+    try:
+        version = _run(["--version"])
+    except OSError:
+        return [_row("the AI tool", "todo", "Claude Code is not installed (no claude on PATH): install it, then run "
+                                            "this again")]
+    if version.returncode != 0:
+        return [_row("the AI tool", "failed", "Claude Code is installed but will not start: " + _last_line(version))]
+    # Exits 0 when signed in and 1 when not.
+    if _run(["auth", "status"]).returncode != 0:
+        return [_row("the AI tool", "todo", "Claude Code %s is not signed in: run claude auth login, then run this "
+                                            "again" % version.stdout.strip())]
+    return [_row("the AI tool", "ok", "Claude Code %s, signed in" % version.stdout.strip())]
+
+
+def update(check=False):
+    """Bring Claude Code to its latest version. A session started afterwards
+    runs it; the ones already running keep the version they started on."""
+    what = "the AI tool's version"
+    if check:
+        return [_row(what, "ok", "Claude Code %s (not updated: check only)" % _run(["--version"]).stdout.strip())]
+    p = _run(["update"])
+    if p.returncode != 0:
+        return [_row(what, "warn", "Claude Code did not update (%s); carried on with the version installed"
+                     % _last_line(p))]
+    return [_row(what, "ok", _last_line(p))]
+
+
+def install_skills(skills, check=False):
+    """Make each of Zuuba's skills ({name: folder}) one this tool offers on
+    this machine: a link in the user's own skills folder, pointing into
+    Zuuba's checkout, so a session in any project and any worktree finds it
+    and an update of Zuuba reaches it at once.
+
+    Only a link is ever made, moved or removed, and only one that points into
+    a checkout of Zuuba. A skill of the user's own by the same name is left
+    alone and reported."""
+    folder = os.path.join(_config_dir(), "skills")
+    rows, linked, made, taken = [], 0, [], []
+    for name, source in sorted(skills.items()):
+        link, source = os.path.join(folder, name), os.path.realpath(source)
+        if os.path.islink(link):
+            target = os.path.realpath(link)
+            if target == source:
+                linked += 1
+                continue
+            # A link into another checkout of Zuuba (it moved) is ours to repoint.
+            if not re.search(r"/(hats|playbooks)/%s$" % re.escape(name), target):
+                taken.append(name)
+                continue
+        elif os.path.lexists(link):
+            taken.append(name)
+            continue
+        made.append(name)
+        if not check:
+            os.makedirs(folder, exist_ok=True)
+            if os.path.islink(link):
+                os.unlink(link)
+            os.symlink(source, link)
+    # A link of ours to a skill Zuuba no longer ships would offer a skill that is gone.
+    stale = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        link = os.path.join(folder, name)
+        if name not in skills and os.path.islink(link) and \
+                os.path.realpath(link).startswith((os.path.join(ZUUBA_ROOT, "hats") + os.sep,
+                                                   os.path.join(ZUUBA_ROOT, "playbooks") + os.sep)):
+            stale.append(name)
+            if not check:
+                os.unlink(link)
+    what = "the manager's skill and the playbooks"
+    if made or stale:
+        said = ", ".join(x for x in ("%s %d in %s" % ("would link" if check else "linked", len(made), folder) if made else "",
+                                     "%s %d that Zuuba no longer ships (%s)"
+                                     % ("would remove" if check else "removed", len(stale), ", ".join(stale))
+                                     if stale else "") if x)
+        rows.append(_row(what, "would" if check else "changed", "%s; %d were in place" % (said, linked)))
+    else:
+        rows.append(_row(what, "ok", "%d linked in %s" % (linked, folder)))
+    if taken:
+        rows.append(_row("skills by the same name", "todo",
+                         "%s already holds a skill of your own named %s: Zuuba's was not linked. Rename yours, or "
+                         "remove it, then run this again" % (folder, ", ".join(taken))))
+    return rows
+
+
+def install_hooks(check=False):
+    """Wire the hooks beside this driver (hooks/README.md) into the user's own
+    settings file, with the path of this checkout filled in. Every hook that
+    is not Zuuba's stays exactly as it was; a hook of Zuuba's wired from
+    another checkout is replaced."""
+    what = "the AI tool's hooks"
+    with open(os.path.join(HERE, "hooks", "settings.json"), encoding="utf-8") as fh:
+        wanted = json.load(fh)["hooks"]
+    for groups in wanted.values():
+        for group in groups:
+            for hook in group["hooks"]:
+                hook["command"] = hook["command"].replace("/path/to/zuuba", ZUUBA_ROOT)
+    path, settings = _settings()
+    if settings is None:
+        return [_row(what, "failed", "%s is not valid JSON; left alone. Mend it, then run this again" % path)]
+    have = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
+    wired = {(event, hook.get("command")) for event, groups in have.items() if isinstance(groups, list)
+             for group in groups if isinstance(group, dict) for hook in group.get("hooks") or [] if isinstance(hook, dict)}
+    needed = {(event, hook["command"]) for event, groups in wanted.items() for group in groups for hook in group["hooks"]}
+    stale = {pair for pair in wired if pair[1] and OUR_HOOK.search(pair[1])} - needed
+    if needed <= wired and not stale:
+        return [_row(what, "ok", "wired in %s" % path)]
+    if check:
+        return [_row(what, "would", "not wired in %s (would add %d and leave every other hook as it is)"
+                     % (path, len(needed - wired)))]
+    merged = {}
+    for event, groups in have.items():
+        if not isinstance(groups, list):
+            merged[event] = groups
+            continue
+        kept = []
+        for group in groups:
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                hooks = [h for h in group["hooks"]
+                         if not (isinstance(h, dict) and OUR_HOOK.search(str(h.get("command") or "")))]
+                if not hooks and group["hooks"]:
+                    continue   # a group that held only Zuuba's hooks
+                group = dict(group, hooks=hooks)
+            kept.append(group)
+        if kept or not groups:
+            merged[event] = kept
+    for event, groups in wanted.items():
+        merged[event] = list(merged.get(event) or []) + groups
+    settings["hooks"] = merged
+    _save_settings(path, settings)
+    return [_row(what, "changed", "wired in %s (every other hook left as it was)" % path)]
+
+
+def prepare_channel(name, check=False):
+    """Make this tool's bridge for a chat channel ready: its plugin installed,
+    and switched OFF for every session. The manager's session alone switches
+    it on when it starts (see start), so one session reads the channel and
+    never two."""
+    if name not in CHANNEL_PLUGINS:
+        raise RuntimeError("Claude Code has no bridge for the %s channel" % name)
+    plugin = CHANNEL_PLUGINS[name]
+    rows = []
+    installed = plugin in (_run(["plugin", "list"]).stdout or "")
+    if installed:
+        rows.append(_row("the chat bridge", "ok", "the %s plugin is installed" % plugin))
+    elif check:
+        rows.append(_row("the chat bridge", "would", "the %s plugin is not installed (would install it)" % plugin))
+    else:
+        p = _run(["plugin", "install", plugin])
+        source = MARKETPLACES.get(plugin.split("@", 1)[-1])
+        if p.returncode != 0 and source:
+            _run(["plugin", "marketplace", "add", source])
+            p = _run(["plugin", "install", plugin])
+        if p.returncode != 0:
+            return rows + [_row("the chat bridge", "failed", "the %s plugin could not be installed: %s"
+                                % (plugin, _last_line(p)))]
+        installed = True
+        rows.append(_row("the chat bridge", "changed", "installed the %s plugin" % plugin))
+
+    def off():
+        _path, settings = _settings()
+        return isinstance(settings, dict) and isinstance(settings.get("enabledPlugins"), dict) \
+            and settings["enabledPlugins"].get(plugin) is False
+    what = "the bridge in other sessions"
+    if off():
+        rows.append(_row(what, "ok", "the plugin is off for every session but the manager's"))
+    elif check or not installed:
+        rows.append(_row(what, "would", "the plugin is not switched off for other sessions (would switch it off; the "
+                                        "manager turns it on for itself)"))
+    else:
+        p = _run(["plugin", "disable", plugin])
+        if off():
+            rows.append(_row(what, "changed", "switched the plugin off for every session but the manager's"))
+        else:
+            rows.append(_row(what, "failed", "the plugin could not be switched off for other sessions (%s): every "
+                                             "session would read the channel" % _last_line(p)))
+    return rows
+
+
+def link_machines(check=False):
+    """Let a session on another of the user's machines message a session
+    here: Remote Control on for every session, in the user's own settings."""
+    what = "messages between machines"
+    path, settings = _settings()
+    if settings is None:
+        return [_row(what, "failed", "%s is not valid JSON; left alone. Mend it, or turn Remote Control on for all "
+                                     "sessions in the tool's own /config" % path)]
+    if settings.get("remoteControlAtStartup") is True:
+        return [_row(what, "ok", "Remote Control is on for every session")]
+    if check:
+        return [_row(what, "would", "Remote Control is off (would turn it on for every session)")]
+    settings["remoteControlAtStartup"] = True
+    _save_settings(path, settings)
+    return [_row(what, "changed", "turned Remote Control on for every session, so the other machine's sessions can "
+                                  "message this one's")]
 
 
 # --- what a session is asking ---------------------------------------------------
