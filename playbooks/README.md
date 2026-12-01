@@ -56,7 +56,7 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 | How an error signature enters and leaves the baseline | `playbooks/log-triage/baseline.md` |
 | What a release touches | `playbooks/deploy-impact/SKILL.md` |
 | Capacity, spend, the lease, the merge batch, time and release windows | The engine (`zuuba --help`) |
-| What to build, who builds it, on which model, when to release, what production errors mean | The hats (`hats/zuuba/`) |
+| What to build, who builds it, on which model, when to release, what production errors mean, what the product runs on and depends on, what a project needs next | The hats (`hats/zuuba/`) |
 
 ## Checking
 

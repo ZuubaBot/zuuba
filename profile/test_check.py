@@ -173,8 +173,10 @@ class SchemaPass(unittest.TestCase):
 
     def test_optional_parts_may_be_left_out(self):
         def strip(p):
-            for key in ("$schema", "cloud"):
+            for key in ("$schema", "cloud", "services"):
                 p.pop(key)
+            for key in ("decisions", "system_map"):
+                p["rulebooks"].pop(key)
             p["budget"].pop("cloud_bill")
             p["rulebooks"].pop("feature_map")
             p["rulebooks"].pop("additions")

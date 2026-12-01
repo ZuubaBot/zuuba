@@ -1,4 +1,4 @@
-# Draft (architect stream): the health ladder
+# 0019: The health ladder
 
 Drafted 2026-11-30, in step 6 of `docs/founding.md`. Not yet confirmed by the owner.
 

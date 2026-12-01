@@ -81,7 +81,8 @@
   },
   "rulebooks": {
     "workflow": "default",
-    "testing": "default"
+    "testing": "default",
+    "decisions": "docs/decisions"
   },
   "routing": {
     "orders": {

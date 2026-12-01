@@ -450,5 +450,16 @@ class Records(unittest.TestCase):
                          ("cannot_tell", "not_met", "not_met"))
 
 
+class CommandLine(unittest.TestCase):
+    def test_the_health_check_runs_from_the_command_line_before_a_machine_is_installed(self):
+        sb = k.sandbox(self)
+        os.unlink(os.path.join(sb.home, "machine.json"))
+        r = sb.run("health")
+        self.assertEqual(r.status, 0, r)
+        self.assertTrue(r.json["ok"])
+        self.assertTrue(r.json["rungs"])
+        self.assertTrue(all(rung["status"] in ("met", "not_met", "cannot_tell") for rung in r.json["rungs"]))
+
+
 if __name__ == "__main__":
     unittest.main()

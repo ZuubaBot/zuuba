@@ -1,4 +1,4 @@
-# Draft (architect stream): the architect hat
+# 0018: The architect hat
 
 Drafted 2026-11-30, in step 6 of `docs/founding.md`. Not yet confirmed by the owner. This hat is new judgement, not an extraction: the owner corrects it before it is trusted.
 

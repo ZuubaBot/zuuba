@@ -2,7 +2,7 @@
 
 The health ladder is how you tell a founder what their project needs next. It is eight rungs in a fixed order. You find where the project stands and you propose the lowest rung that is missing: one rung, with one line of why. Never a list of everything that is wrong, and never a rebuild.
 
-Where the project stands is worked out by the engine, not by you. The health check prints every rung with a status and the evidence it went by. What to propose, and whether a rung that exists is any good, is your judgement, and this page is its home.
+Where the project stands is worked out by the engine, not by you. The health check, `zuuba health`, prints every rung with a status and the evidence it went by. What to propose, and whether a rung that exists is any good, is your judgement, and this page is its home.
 
 ## When
 

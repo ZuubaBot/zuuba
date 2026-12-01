@@ -85,6 +85,8 @@ Each hat is a file beside this one. Read a hat before you act under it, once per
 | A worker reports done; its follow-ups; whether a change has had enough review and testing | `senior-engineer.md` |
 | Changes have landed and could be released; mobile; a rollback | `release-manager.md` |
 | Triage time; a production error; a support ticket; the read after a release | `on-call.md` |
+| What the product should run on or depend on: where it runs, the database, a cache, the shape of the system, the network, email, payments, the support channel; comparing providers; a change to any of them | `architect.md` |
+| Setup on a project that is already running; what the project needs next; the morning report, when nothing from the ladder is waiting on the user; work that closes a rung has landed | `health-ladder.md` |
 | Bill review time; what the cloud charges; a cut proposed or answered | `cost-controller.md` |
 | Usage review time; where people get stuck or leave; a finding from usage | `data-analyst.md` |
 
@@ -109,6 +111,8 @@ Free text is an order. The short forms:
 | `triage` / `tickets` / `fix <n>` / `ack <n>` | The on-call hat's: its read now, of the errors or of the support tickets; and its answer on one item. |
 | `bill` / `cut <n>` / `keep <n>` | The cost controller's. |
 | `analytics` | The data analyst's review, now. |
+| `health` | `zuuba health`, read with `health-ladder.md`: one line for each rung, then the next one proposed. |
+| `choose <name>` | The architect's: the user's answer to a recommendation. |
 | `research` / `spec <n>` / `approve spec <n>` / `approve announcement #<n>` / `edits #<n>: ...` | The product manager's. |
 | `followups` / `revive <n>` / `skip <n>` | The senior engineer's. |
 | `usage` | `zuuba usage` and `zuuba budget`, in three lines. |

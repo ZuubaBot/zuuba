@@ -1,6 +1,6 @@
-# Draft (architect stream): where the architect's choices are kept in the profile
+# 0020: Where the architect's choices are kept in the profile
 
-Drafted 2026-11-30, in step 6 of `docs/founding.md`. Not yet confirmed by the owner. The profile format belongs to the integrator: this file proposes, it changes nothing in `profile/`.
+Drafted 2026-11-30, in step 6 of `docs/founding.md`. Not yet confirmed by the owner.
 
 ## Decision
 
@@ -34,7 +34,7 @@ Only one has an answer that suits any project: `rulebooks.decisions`, `docs/deci
 - **`services` as the founding document lists it.** The five things in it are bought from outside and can each be changed without moving the product. What the product runs on is `cloud`, which the format already has.
 - **`database`, `cache` and `backups` under `cloud`, not under `services`.** They are where the product runs, they are usually the same provider's, and the health ladder reads them together.
 - **A name and a pointer, nothing more.** The profile is what the engine and the hats read. The reasoning, the comparison and the price are in the decision record, where a person reads them. A provider's account number, plan or secret is never a setting.
-- **A document, not a date, for backups and the security review.** See the health ladder's draft decision.
+- **A document, not a date, for backups and the security review.** See `0019-health-ladder.md`.
 - **`none` as a word, not a switch.** It reads plainly in the file, it is one shape for every choice, and the format already does the same with `default` for a rulebook.
 - **Pointers under `rulebooks`.** That section already holds the project's own documents that every worker is pointed at: its instructions and its feature map.
 

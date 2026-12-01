@@ -192,7 +192,9 @@
         "Close the customer request this change answers, if it has one."
       ]
     },
-    "test_environment": "docs/test-environment.md"
+    "test_environment": "docs/test-environment.md",
+    "decisions": "docs/decisions",
+    "system_map": "docs/system.md"
   },
   "routing": {
     "orders": {
@@ -355,6 +357,38 @@
   },
   "cloud": {
     "provider": "aws",
-    "region": "eu-west-1"
+    "region": "eu-west-1",
+    "database": {
+      "choice": "managed PostgreSQL",
+      "decision": "docs/decisions/0002-database.md"
+    },
+    "cache": {
+      "choice": "none",
+      "decision": "docs/decisions/0005-no-cache-yet.md"
+    },
+    "backups": {
+      "keeps_days": 14,
+      "restore_record": "docs/restore-tests.md"
+    },
+    "security_review": "docs/security-review.md"
+  },
+  "services": {
+    "domain": {
+      "choice": "the founder's own registrar account; records kept with the cloud provider"
+    },
+    "email_out": {
+      "choice": "a transactional email service",
+      "decision": "docs/decisions/0003-email.md"
+    },
+    "email_in": {
+      "choice": "none"
+    },
+    "payments": {
+      "choice": "a merchant of record",
+      "decision": "docs/decisions/0004-payments.md"
+    },
+    "support": {
+      "choice": "built from Zuuba's support spec"
+    }
   }
 }

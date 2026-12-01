@@ -24,6 +24,8 @@ Decided 2026-11-30, in step 1 of `docs/founding.md`.
 
 ## Settled since
 
+- The profile has grown with the hats: where documents go, how a release is started, readers, and a twelfth interview section, services (`0020-services-in-the-profile.md`).
+
 - How a change you text to Zuuba reaches the profile, and where the machine file sits: `0003-profile-in-force.md`.
 - Default models for each job are carried by the AI tool's driver, not by `profile/defaults.json`: `0005-engine-and-drivers.md`.
 

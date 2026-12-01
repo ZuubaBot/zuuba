@@ -11,6 +11,8 @@ instead of in a model's judgement:
   profile              the profile in force, and which copy it came from
   clock                the time in the project's own time zone, whether these are
                        quiet hours, and everything the profile schedules
+  health               where the project stands on the health ladder: each rung met,
+                       not met or cannot tell, with the evidence, and the next one
   load                 this machine's capacity: workers, the check queue, memory
   spawn NAME --brief F [--job KIND] [--size small|standard|hard]
                        start a worker session in the background on the model
@@ -73,6 +75,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import capacity  # noqa: E402
 import failover  # noqa: E402
+import health  # noqa: E402
 import merge  # noqa: E402
 import shared  # noqa: E402
 import spend  # noqa: E402
@@ -110,7 +113,8 @@ def cmd_pair(ctx, args):
 
 
 HANDLERS = {
-    "context": cmd_context, "profile": cmd_profile, "clock": timing.cmd_clock, "load": cmd_load,
+    "context": cmd_context, "profile": cmd_profile, "clock": timing.cmd_clock, "health": health.cmd_health,
+    "load": cmd_load,
     "release": timing.cmd_release, "spawn": workers.cmd_spawn,
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
@@ -119,7 +123,7 @@ HANDLERS = {
     "install": failover.cmd_install, "rename": failover.cmd_rename,
 }
 # Commands a machine can run before it has said which machine it is.
-NO_MACHINE = ("install", "profile", "context", "clock")
+NO_MACHINE = ("install", "profile", "context", "clock", "health")
 
 
 def parser():
@@ -130,6 +134,7 @@ def parser():
     sub.add_parser("context")
     sub.add_parser("profile")
     sub.add_parser("clock")
+    sub.add_parser("health")
     sub.add_parser("load")
     sp = sub.add_parser("spawn")
     sp.add_argument("name")
