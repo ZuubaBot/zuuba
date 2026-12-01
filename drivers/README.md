@@ -29,6 +29,8 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 
 An AI tool driver also has `guide.md` beside it: how the manager does, in that tool, what the hats ask of it in plain words (message a session, sleep until something happens, run something on a schedule, reach the user). The hats never name a tool; this page is where the tool's own names live.
 
+An AI tool driver may also carry `hooks/`: thin wrappers that hand that tool's hook input to a guard. A wrapper holds no rule.
+
 An AI tool driver also carries `DEFAULT_JOBS`: the model for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults.
 
 Sending a message to a live session is not here: the manager does that with the tool's own means, from inside its session. The engine only resumes a stopped one.

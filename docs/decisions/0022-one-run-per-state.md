@@ -1,4 +1,4 @@
-# Draft (guards): One run of the checks per state of the code, through one queue
+# 0022: One run of the checks per state of the code, through one queue
 
 Decided 2026-11-30, in step 4 of `docs/founding.md`. A draft: the integrator numbers it.
 

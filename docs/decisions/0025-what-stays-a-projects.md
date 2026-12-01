@@ -1,4 +1,4 @@
-# Draft (guards): What Zuuba ships as a guard, and what stays a project's own
+# 0025: What Zuuba ships as a guard, and what stays a project's own
 
 Decided 2026-11-30, in step 4 of `docs/founding.md`. A draft: the integrator numbers it.
 

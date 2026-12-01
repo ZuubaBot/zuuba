@@ -1,4 +1,4 @@
-# Draft (guards): Which way each guard fails
+# 0024: Which way each guard fails
 
 Decided 2026-11-30, in step 4 of `docs/founding.md`. A draft: the integrator numbers it.
 

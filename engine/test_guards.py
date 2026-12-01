@@ -34,8 +34,7 @@ GUARDS = os.path.join(k.ROOT, "guards")
 HOOKS = os.path.join(GUARDS, "git-hooks")
 TOOL_HOOKS = os.path.join(k.ROOT, "drivers", "claude-code", "hooks")
 # Settings the guards read with a default of their own until the profile format has them.
-PROPOSED = {"code_home.commits.vague_subject_lines", "code_home.commits.vague_subject_files",
-            "code_home.worktrees.idle_hours", "machines.list.check_wait_minutes"}
+PROPOSED = set()
 
 
 def run_git(box, cwd, *args, stdin=None):

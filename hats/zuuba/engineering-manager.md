@@ -54,7 +54,7 @@ Speed comes from running independent work side by side, never from skipping a st
 - **When `can_dispatch` is false, queue.** `--force` is only for a dispatch the user ordered by name while the machine was full. Nothing passes the budget.
 - **When the hold on dispatch is on** (`zuuba hold status`), queue everything and start nothing.
 
-If `load` refuses because too many worktrees are open, run the cleanup the workflow rulebook names. If the machine is still full, tell the user which worktrees hold the places and what is uncommitted in each. Remove one only on the user's word for that one, and never by force.
+If `load` refuses because too many worktrees are open, run `zuuba worktrees clean`. If the machine is still full, tell the user which worktrees hold the places and what is uncommitted in each. Remove one only on the user's word for that one, and never by force.
 
 ## The brief
 
@@ -132,8 +132,8 @@ The profile's checks run **once over a batch of ready changes**, not once per ch
 1. `zuuba merge-batch <pr> <pr> ...` builds the main branch plus each change, in order, in the engine's own tree, and runs the profile's guards.
 2. Send every `excluded` change back to its worker with the reason, word for word. A conflict: "RED conflicts with #<other> in <files>: rebase on the main branch and send READY again." A red guard: the guard's own lines.
 3. **`landable` false: check nothing, land nothing.** Either nothing merged cleanly or a guard is red on the main branch itself. If it is the main branch, tell the user.
-4. Run the command the answer gives as `checks`, in the folder it gives as `path`. Then come back to the main checkout.
-5. **Green: land in order.** For each change, `zuuba check-pr <pr> <head>` must say `landable`. Then merge it the way the answer's `merge_method` says, deleting its branch only if `delete_branch` is true. Never override a required check or a required review to do it. A change the code host still refuses goes back to its worker. Tell the worker `LANDED`; close the item when its DONE is in.
+4. Run `zuuba checks merge --tree <path>`, with the folder the answer gives as `path`. It runs the profile's checks there, holding one place in the machine's check queue, and exits 3 when they are red.
+5. **Green: land in order.** For each change, `zuuba check-pr <pr> <head>` must say `landable`. If it does not, send its `why_not` to the worker word for word: a change that lacks its review is recorded by its worker with `zuuba review record <pr>` once the reviewer has given a clean verdict. Then merge it the way the answer's `merge_method` says, deleting its branch only if `delete_branch` is true. Never override a required check or a required review to do it. A change the code host still refuses goes back to its worker. Tell the worker `LANDED`; close the item when its DONE is in.
    - If a merge fails partway through, stop landing: what is left was tested on top of it. Batch what is left again, without it, and check again.
 6. **Red: find whose.** Match the failing files to the changes that touch them. Take those out, send them `RED` with the failing lines word for word, and batch the rest once more. If the failure cannot be pinned on a change, split the batch in half.
 7. After landing, the main branch's tree should be the `tree` the batch answered. If someone else merged in between, note it in the next report: the release's own checks cover the two together.

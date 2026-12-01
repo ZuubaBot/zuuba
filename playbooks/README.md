@@ -51,7 +51,7 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 | When a change needs a reviewer of its own; how big a change may be; who merges; what QA signs off; branches and worktrees; several sessions at once; commits; briefing a helper; which kind of job does what; proving a test; reading before writing; deciding and asking | `rulebooks/workflow.md` |
 | The three runs of the checks and when each is taken; what runs while building; what never runs on one change; test conventions | `rulebooks/testing.md` |
 | A project's own test map, and its other facts that have no setting | The project's additions (`rulebooks.additions`); `rulebooks/README.md` says how |
-| One run of the checks per state of the code; no merge without the review it needs; the size of a change; cleaning up worktrees | A guard (`guards/README.md`), reached as `zuuba checks`, `zuuba review`, `zuuba worktrees` |
+| One run of the checks per state of the code; no merge without the review it needs; the size of a change; cleaning up worktrees; a commit's subject; no large push straight to the main branch | A guard (`guards/README.md`), reached as `zuuba checks`, `zuuba review`, `zuuba worktrees`, `zuuba guard` |
 | What a reader of production errors must return | `playbooks/log-triage/readers.md` |
 | How an error signature enters and leaves the baseline | `playbooks/log-triage/baseline.md` |
 | What a release touches | `playbooks/deploy-impact/SKILL.md` |

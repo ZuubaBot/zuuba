@@ -1,4 +1,4 @@
-# Draft (guards): A guard is an engine command; hooks only carry the question
+# 0023: A guard is an engine command; hooks only carry the question
 
 Decided 2026-11-30, in step 4 of `docs/founding.md`. A draft: the integrator numbers it.
 

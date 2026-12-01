@@ -15,16 +15,16 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 - **One home per rule.** A rule is either enforced by a script or check, or written once in one document.
 - **Defaults are restorable.** Users may change any rulebook; the shipped default always stays available to go back to.
 
-## Layout (`engine/`, `drivers/`, `hats/` and `profile/` are built; the rest is planned)
+## Layout
 
-- `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, the work ledger. Built; `engine/zuuba.py` is the entry and its header lists every command. `bin/zuuba` runs it from anywhere.
-- `drivers/`: one folder per AI tool, chat channel and machine type. Built for Claude Code, Telegram and macOS; `drivers/README.md` is what a driver must provide. An AI tool's own names for things live in its `guide.md`, never in a hat.
-- `hats/`: the manager's judgement, one playbook per role. Built for five roles as one skill, `hats/zuuba/`: `SKILL.md` is the manager, each hat is a file beside it.
-- `playbooks/`: what workers follow (idea to shipped, review, QA, release, triage).
-- `rulebooks/`: the default workflow and testing rules.
-- `guards/`: checks that refuse unsafe actions, run from git and CI first.
-- `profile/`: the profile format and the setup interview. Built: the format, its defaults and its checker (`profile/README.md`). Not built: the interview.
-- `packs/`: optional stacks (go-live, monitoring), one supported choice per slot.
+- `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, time and release windows, the health check, and the guards' code. `engine/zuuba.py` is the entry and its header lists every command; `bin/zuuba` runs it from anywhere.
+- `drivers/`: one folder per AI tool, chat channel and machine type. Built for Claude Code, Telegram and macOS; `drivers/README.md` is what a driver must provide. An AI tool's own names for things live in its `guide.md`, and its hooks in `hooks/`, never in a hat or a playbook.
+- `hats/`: the manager's judgement, one playbook per role, as one skill, `hats/zuuba/`: `SKILL.md` is the manager and each hat is a file beside it.
+- `playbooks/`: what workers follow, one skill each. `playbooks/README.md` is how one is written and where each rule lives.
+- `rulebooks/`: the default workflow and testing rules. `rulebooks/README.md` says how a project adds its own facts or takes its own copy.
+- `guards/`: checks that refuse unsafe actions, run from git and CI first. `guards/README.md` lists every one; their code is in `engine/` (`checks.py`, `review.py`, `worktrees.py`, `gitguard.py`).
+- `profile/`: the profile format, its defaults and its checker (`profile/README.md`). Not built: the setup interview.
+- `packs/`: optional stacks, one supported choice per slot. Built: the support slot's spec (`packs/support/`). Not built: go-live, monitoring, any reader.
 
 ## Checks
 

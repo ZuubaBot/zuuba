@@ -1,4 +1,4 @@
-# Draft (guards): A recorded review lives on the change, tied to its head commit
+# 0021: A recorded review lives on the change, tied to its head commit
 
 Decided 2026-11-30, in step 4 of `docs/founding.md`. A draft: the integrator numbers it.
 

@@ -44,6 +44,10 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 - **Asking the user a question with choices** (only in the user's own session): `AskUserQuestion`.
 - **Following another playbook, or a reader for one tool:** each is a skill. Use the `Skill` tool with its name, or read its `SKILL.md`.
 
+## Guards
+
+Two hooks in `drivers/claude-code/hooks/` carry Zuuba's guards into a session: a merge the review guard refuses is denied with the reason, and a new session starts the worktree cleanup in the background. The page beside them says how to wire them. They hold no rule; `guards/README.md` does.
+
 ## Models
 
 - The profile's model and effort names are Claude Code's own (`opus`, `sonnet`, `haiku`; `low` to `xhigh`). The engine passes them on; you never type them.

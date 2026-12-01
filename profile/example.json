@@ -47,7 +47,8 @@
         "min_free_memory_percent": 25,
         "check_slots": 1,
         "lanes": [],
-        "ai_day_budget": 60
+        "ai_day_budget": 60,
+        "check_wait_minutes": 10
       }
     ]
   },
@@ -170,6 +171,13 @@
       "plans": "docs/plans",
       "sign_offs": "docs/qa",
       "ux_reviews": "docs/ux"
+    },
+    "worktrees": {
+      "idle_hours": 3
+    },
+    "commits": {
+      "vague_subject_lines": 50,
+      "vague_subject_files": 3
     },
     "ledger": {
       "label": "zuuba"

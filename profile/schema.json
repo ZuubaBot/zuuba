@@ -191,6 +191,11 @@
                 "type": "number",
                 "minimum": 0,
                 "description": "Optional lower daily AI spend cap for this machine alone, in the unit of budget.ai. A backstop for a machine that is not in charge."
+              },
+              "check_wait_minutes": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional. How long a run of the checks waits for a place in this machine's queue before it runs anyway. Left out, a quarter of an hour."
               }
             }
           }
@@ -367,6 +372,8 @@
         "checks",
         "review",
         "documents",
+        "worktrees",
+        "commits",
         "ledger"
       ],
       "properties": {
@@ -549,6 +556,42 @@
             "ux_reviews": {
               "$ref": "#/$defs/path",
               "description": "Reviews of how screens and flows work, the list of what has been reviewed, and the notes on competitors."
+            }
+          }
+        },
+        "worktrees": {
+          "type": "object",
+          "description": "When a working copy of the code that is no longer needed is cleaned up.",
+          "additionalProperties": false,
+          "required": [
+            "idle_hours"
+          ],
+          "properties": {
+            "idle_hours": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many hours a worktree whose work has landed must sit untouched before the cleanup may remove it."
+            }
+          }
+        },
+        "commits": {
+          "type": "object",
+          "description": "When a commit must say what it changes.",
+          "additionalProperties": false,
+          "required": [
+            "vague_subject_lines",
+            "vague_subject_files"
+          ],
+          "properties": {
+            "vague_subject_lines": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A commit of more lines than this is refused when its subject says nothing: \"fix\", \"changes\", \"wip\"."
+            },
+            "vague_subject_files": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "So is a commit that touches more files than this."
             }
           }
         },
