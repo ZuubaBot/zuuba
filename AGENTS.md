@@ -15,7 +15,7 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 - **One home per rule.** A rule is either enforced by a script or check, or written once in one document.
 - **Defaults are restorable.** Users may change any rulebook; the shipped default always stays available to go back to.
 
-## Layout (planned, not built yet)
+## Layout (planned; only `profile/` is partly built)
 
 - `engine/`: the deterministic half, with no AI inside: capacity, spend caps, failover, merge batching, the work ledger.
 - `drivers/`: one folder per AI tool, chat channel and machine type.
@@ -23,5 +23,5 @@ Read `docs/founding.md` before any work. It holds the decisions already made; do
 - `playbooks/`: what workers follow (idea to shipped, review, QA, release, triage).
 - `rulebooks/`: the default workflow and testing rules.
 - `guards/`: checks that refuse unsafe actions, run from git and CI first.
-- `profile/`: the profile format and the setup interview.
+- `profile/`: the profile format and the setup interview. Built: the format, its defaults and its checker (`profile/README.md`). Not built: the interview.
 - `packs/`: optional stacks (go-live, monitoring), one supported choice per slot.

@@ -1,0 +1,93 @@
+{
+  "profile_version": 1,
+  "reach": {
+    "channel": "telegram",
+    "quiet_hours": {"from": "22:00", "to": "07:00"},
+    "digests": {
+      "morning": "08:00",
+      "progress": ["11:00", "14:00", "17:00", "20:00"]
+    },
+    "message_max_lines": 5
+  },
+  "machines": {
+    "watch_minutes": 5,
+    "takeover_minutes": 15,
+    "list": [
+      {
+        "type": "macos",
+        "max_workers": 3,
+        "max_worktrees": 4,
+        "min_free_memory_percent": 15,
+        "check_slots": 2,
+        "lanes": []
+      }
+    ]
+  },
+  "budget": {
+    "ai": {
+      "unit": "million_input_equivalent_tokens",
+      "day": 250,
+      "warn_at_percent": 80,
+      "hard_stop_percent": 120,
+      "worker_warn": 40,
+      "worker_cap": 100,
+      "burn_per_hour": 15
+    }
+  },
+  "code_home": {
+    "host": "github",
+    "merge": {
+      "method": "squash",
+      "delete_branch": false,
+      "batch_worktree": ".zuuba/worktrees/merge",
+      "guards": []
+    },
+    "ledger": {"label": "zuuba"}
+  },
+  "rulebooks": {
+    "workflow": "default",
+    "testing": "default"
+  },
+  "routing": {
+    "orders": {
+      "prod_bug": "prod-bug-loop",
+      "idea": "prd",
+      "small_change": "ship",
+      "spec": "spec-to-ship",
+      "ux_complaint": "ux-review",
+      "sign_off": "qa",
+      "deploy_impact": "deploy-impact"
+    },
+    "procedures": {
+      "deploy": "deploy",
+      "release_notes": "release-notes",
+      "log_triage": "log-triage"
+    }
+  },
+  "release": {
+    "max_per_day": 2,
+    "windows": [{"from": "07:00", "to": "22:00"}],
+    "never": [],
+    "urgent_fix_ignores_windows": true,
+    "heads_up_minutes": 15,
+    "clean_runs_per_step": 3,
+    "powers": {
+      "deploy": "heads_up",
+      "mobile_release": "heads_up",
+      "rollback": "propose"
+    },
+    "mobile": {"enabled": false}
+  },
+  "monitoring": {
+    "triage_times": ["07:00", "13:00", "19:00"],
+    "after_deploy_minutes": 30,
+    "always_ask": ["billing", "data loss or corruption", "security or personal data", "rollback"]
+  },
+  "domain": {
+    "research": {"days": ["mon", "thu"], "time": "07:00"}
+  },
+  "marketing": {
+    "drafts_announcements": false,
+    "max_per_week": 1
+  }
+}

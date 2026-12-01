@@ -1,0 +1,181 @@
+{
+  "$schema": "./schema.json",
+  "profile_version": 1,
+  "project": {
+    "name": "Paperboat",
+    "slug": "paperboat"
+  },
+  "reach": {
+    "channel": "telegram",
+    "timezone": "Europe/Lisbon",
+    "quiet_hours": {"from": "22:00", "to": "07:00"},
+    "digests": {
+      "morning": "08:00",
+      "progress": ["11:00", "14:00", "17:00", "20:00"]
+    },
+    "message_max_lines": 5
+  },
+  "machines": {
+    "in_charge": "desk",
+    "watch_minutes": 5,
+    "takeover_minutes": 15,
+    "list": [
+      {
+        "name": "desk",
+        "type": "macos",
+        "max_workers": 3,
+        "max_worktrees": 4,
+        "min_free_memory_percent": 15,
+        "check_slots": 2,
+        "lanes": ["simulator"]
+      },
+      {
+        "name": "laptop",
+        "type": "macos",
+        "max_workers": 1,
+        "max_worktrees": 2,
+        "min_free_memory_percent": 25,
+        "check_slots": 1,
+        "lanes": [],
+        "ai_day_budget": 60
+      }
+    ]
+  },
+  "budget": {
+    "ai": {
+      "unit": "million_input_equivalent_tokens",
+      "day": 250,
+      "warn_at_percent": 80,
+      "hard_stop_percent": 120,
+      "worker_warn": 40,
+      "worker_cap": 100,
+      "burn_per_hour": 15
+    },
+    "cloud_bill": {
+      "review": {"days": ["mon", "thu"], "time": "07:30"},
+      "monthly_limit": 300,
+      "currency": "EUR"
+    }
+  },
+  "ai_tool": {
+    "driver": "claude-code",
+    "jobs": {
+      "manager": {"model": "opus", "effort": "medium"},
+      "plan": {"model": "opus", "effort": "xhigh"},
+      "build": {"model": "opus", "effort": "high"},
+      "review": {"model": "opus", "effort": "xhigh"},
+      "procedure": {"model": "sonnet", "effort": "high"},
+      "log_reading": {"model": "haiku", "effort": "low"},
+      "relay": {"model": "sonnet"},
+      "research": {"model": "opus", "effort": "high"}
+    }
+  },
+  "code_home": {
+    "host": "github",
+    "repository": "example-founder/paperboat",
+    "main_branch": "main",
+    "merge": {
+      "method": "squash",
+      "delete_branch": false,
+      "batch_worktree": ".zuuba/worktrees/merge",
+      "prepare_command": "npm ci",
+      "guards": [
+        {
+          "name": "migrations",
+          "command": "node scripts/check-migrations.mjs",
+          "paths": ["db/migrations/"]
+        }
+      ]
+    },
+    "checks": {
+      "command": "npm run check"
+    },
+    "ledger": {"label": "zuuba"}
+  },
+  "rulebooks": {
+    "workflow": "default",
+    "testing": "docs/testing.md",
+    "project_instructions": "AGENTS.md",
+    "feature_map": "docs/feature-map.md",
+    "worker_steps": {
+      "before_ready": ["Update the changelog entry for this change."],
+      "after_landed": ["Close the customer request this change answers, if it has one."]
+    }
+  },
+  "routing": {
+    "orders": {
+      "prod_bug": "prod-bug-loop",
+      "idea": "prd",
+      "small_change": "ship",
+      "spec": "spec-to-ship",
+      "ux_complaint": "ux-review",
+      "sign_off": "qa",
+      "deploy_impact": "deploy-impact"
+    },
+    "procedures": {
+      "deploy": "deploy",
+      "mobile_release": "playbooks/mobile-release.md",
+      "release_notes": "release-notes",
+      "log_triage": "log-triage",
+      "announcement_draft": "playbooks/announcement.md",
+      "announcement_send": "playbooks/send-announcement.md"
+    }
+  },
+  "release": {
+    "max_per_day": 2,
+    "windows": [{"from": "07:00", "to": "22:00"}],
+    "never": [
+      {"from": "17:00", "to": "20:00", "why": "evening classes, when studios take bookings"}
+    ],
+    "urgent_fix_ignores_windows": true,
+    "heads_up_minutes": 15,
+    "clean_runs_per_step": 3,
+    "powers": {
+      "deploy": "heads_up",
+      "mobile_release": "propose",
+      "rollback": "propose"
+    },
+    "mobile": {
+      "enabled": true,
+      "platforms": ["ios", "android"],
+      "over_the_air": false
+    }
+  },
+  "monitoring": {
+    "errors_from": [
+      {"tool": "sentry", "where": "the web and mobile projects"}
+    ],
+    "usage_from": [
+      {"tool": "posthog"}
+    ],
+    "triage_times": ["07:00", "13:00", "19:00"],
+    "after_deploy_minutes": 30,
+    "baseline": "docs/known-errors.json",
+    "always_ask": ["billing", "data loss or corruption", "security or personal data", "rollback"]
+  },
+  "domain": {
+    "market": "Class booking for small yoga and pilates studios.",
+    "competitors": ["Studio Ledger", "MatTime"],
+    "research": {"days": ["mon", "thu"], "time": "07:00"},
+    "roadmap": "docs/roadmap.md",
+    "rules": [
+      {
+        "rule": "A studio's member list is never shown to another studio.",
+        "source": "docs/privacy.md"
+      },
+      {
+        "rule": "Every screen works in Portuguese and English."
+      }
+    ]
+  },
+  "marketing": {
+    "drafts_announcements": true,
+    "audience": "studio owners",
+    "approver": "the founder",
+    "max_per_week": 1
+  },
+  "cloud": {
+    "provider": "aws",
+    "region": "eu-west-1"
+  }
+}

@@ -1,3 +1,4 @@
 # Working notes that name another project's internals; never committed.
 notes/
 .DS_Store
+__pycache__/

@@ -36,6 +36,7 @@ The first group can work in a terminal, a GitHub account and a cloud account. Re
 | Senior engineer | Reviews: sets the bar for tests and review, and judges each follow-up as do now, batch, skip or ask. |
 | Release manager | Deploys in safe windows with a heads-up, and ships mobile builds. |
 | On call | Reads production errors on a schedule and routes each one: ask, acknowledge, act or watch. |
+| Cost controller | Reads the cloud bill on a schedule, says what moved and why, and proposes what to cut. It never changes what runs in the cloud without the user. |
 
 ## The parts
 
@@ -80,13 +81,13 @@ Chat channels are interactive ones only. Telegram is first. Email is out.
 | Step | What | Done when |
 |---|---|---|
 | 0 | This repo and this document | Done 2026-11-30 |
-| 1 | The profile format, and the first project's own profile filled in | Every project-specific fact found in the existing Zuuba has a place in it |
+| 1 | The profile format, and the first project's own profile filled in | Done 2026-11-30 (`docs/decisions/0001-profile-format.md`) |
 | 2 | The engine moves here, reading the profile, behind the three drivers | It runs with no project's name or settings inside it |
 | 3 | The manager playbook moves here, split into hats | Same |
 | 4 | The default rulebooks, the idea-to-shipped playbooks and the guards | The first project runs on them with only its own overrides |
 | 5 | The first project installs Zuuba and switches over | A few real features ship through it |
 | 6 | Setup interview, architect hat, health ladder | A new small project goes from nothing to live with Zuuba |
-| Later | Go-live pack, monitoring pack, a second AI tool, a second chat channel | |
+| Later | Go-live pack, monitoring pack, the cost controller hat, a second AI tool, a second chat channel | |
 
 The **health ladder** is how Zuuba reminds a founder what to do: it checks a project against rungs (code review, tests, automated checks, deploy, monitoring, backups, caching, security) and proposes the next one.
 
