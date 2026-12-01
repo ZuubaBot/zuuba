@@ -27,9 +27,7 @@ SUBCOMMANDS = next(a for a in zuuba.parser()._actions if a.dest == "cmd").choice
 # Commands the guards will add (playbooks/README.md, "Where each rule lives"),
 # with the first word each takes. Prose may name them before they are built;
 # once one exists in the engine, the engine's own definition is used.
-PROMISED = {"checks": ("before-review", "merge", "release"),
-            "review": ("size", "needs", "record", "check"),
-            "worktrees": ("clean",)}
+PROMISED = {}
 ENGINE_SOURCE = None
 
 
