@@ -78,6 +78,8 @@ Not verified yet: what other AI coding tools offer for background sessions, mess
 
 Chat channels are interactive ones only. Telegram is first. Email is out.
 
+Setup has two ways in. On a new project it asks and recommends. On a project that is already running it learns first: it reads what is there, proposes the answers it found with where each came from, asks only for the rest, and changes nothing until the user confirms the profile.
+
 ## Order of work
 
 | Step | What | Done when |
@@ -87,8 +89,8 @@ Chat channels are interactive ones only. Telegram is first. Email is out.
 | 2 | The engine moves here, reading the profile, behind the three drivers | Done 2026-11-30 (`docs/decisions/0003` to `0005`); tests refuse a tool's name or a project's setting in it |
 | 3 | The manager playbook moves here, split into hats: product manager, engineering manager, senior engineer, release manager, on call | It holds no project's name or settings |
 | 4 | The default rulebooks, the playbooks (product spec, build, review, QA, the production bug loop, release) and the guards | The first project runs on them with only its own overrides |
-| 5 | The first project installs Zuuba and switches over | A few real features ship through it |
-| 6 | Setup interview, architect hat, health ladder | A new small project goes from nothing to live with Zuuba |
+| 5 | Setup learns a running project; the first project installs Zuuba that way and switches over | A few real features ship through it |
+| 6 | Setup interview for a new project, architect hat, health ladder | A new small project goes from nothing to live with Zuuba |
 | Later | Go-live pack (setting up what the architect recommended), monitoring pack, the cost controller and data analyst hats, reading support tickets, a second AI tool, a second chat channel | |
 
 The **health ladder** is how Zuuba reminds a founder what to do: it checks a project against rungs (code review, tests, automated checks, deploy, monitoring, backups, caching, security) and proposes the next one.

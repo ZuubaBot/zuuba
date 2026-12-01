@@ -27,7 +27,7 @@ You talk to it in chat, from your phone. It reports back in a few plain lines.
 
 - **It manages; it never writes code.** Coding agents do the building. Zuuba decides what they build, checks it, and lands it.
 - **It comes with proven defaults.** The workflow and testing rules it ships were worked out running a real product in production. You can change them, and you can always go back.
-- **It asks instead of assuming.** How many machines you have, how you want to be reached, what you are willing to spend, which cloud you use: all of it is a setup answer.
+- **It asks instead of assuming.** How many machines you have, how you want to be reached, what you are willing to spend, which cloud you use: all of it is a setup answer. On a project that is already running, it reads what is there first and asks you to confirm what it found.
 - **It earns trust in steps.** Every power starts at "propose", moves to "do it after a heads-up", and reaches "do it alone" only after clean runs. Money, production data and messages to your customers always need you.
 - **It explains itself.** Every recommendation carries one line of why, and the decision is written down in your project.
 - **It holds a budget.** AI spend has a daily cap and a cap per agent.
@@ -49,8 +49,8 @@ The full reasoning is in [docs/founding.md](docs/founding.md).
 2. The engine, reading the profile, behind its drivers.
 3. The hats.
 4. The default rulebooks, the idea-to-shipped playbooks and the guards.
-5. A first real product running on it.
-6. The setup interview, the architect hat and a project health check, proven on a new project taken from nothing to live.
+5. Setup that learns a project already running, and a first real product running on it.
+6. The setup interview for a new project, the architect hat and a project health check, proven on a new project taken from nothing to live.
 
 After that: packs for going live and monitoring, the cost controller and the data analyst, reading support tickets, a second AI tool, a second chat channel.
 
