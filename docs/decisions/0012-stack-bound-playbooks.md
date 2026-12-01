@@ -1,6 +1,6 @@
-# Draft: Five jobs tied to one stack: what the core playbooks keep, and what waits for a pack
+# 0012: Five jobs tied to one stack: what the core playbooks keep, and what waits for a pack
 
-Drafted 2026-11-30, in step 4 of `docs/founding.md`, by the stream that wrote the production playbooks. Not numbered yet.
+Drafted 2026-11-30, in step 4 of `docs/founding.md`, by the stream that wrote the production playbooks.
 
 The project Zuuba was extracted from has five more playbooks around production. Each is written for one database, one cloud or one mobile toolchain. None ships as a core playbook.
 

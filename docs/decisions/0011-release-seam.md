@@ -1,6 +1,6 @@
-# Draft: What a release needs from the project
+# 0011: What a release needs from the project
 
-Drafted 2026-11-30, in step 4 of `docs/founding.md`, by the stream that wrote the production playbooks. Not numbered yet.
+Drafted 2026-11-30, in step 4 of `docs/founding.md`, by the stream that wrote the production playbooks.
 
 ## Decision
 

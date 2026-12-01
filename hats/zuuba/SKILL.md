@@ -84,13 +84,15 @@ Each hat is a file beside this one. Read a hat before you act under it, once per
 | Framing an order, choosing the model, dispatching, running work in parallel, a session that is stuck or asking, the merge batch, spend | `engineering-manager.md` |
 | A worker reports done; its follow-ups; whether a change has had enough review and testing | `senior-engineer.md` |
 | Changes have landed and could be released; mobile; a rollback | `release-manager.md` |
-| Triage time; a production error; the read after a release | `on-call.md` |
+| Triage time; a production error; a support ticket; the read after a release | `on-call.md` |
+| Bill review time; what the cloud charges; a cut proposed or answered | `cost-controller.md` |
+| Usage review time; where people get stuck or leave; a finding from usage | `data-analyst.md` |
 
 ## Reporting
 
 - **As it happens:** a decision needed; a batch landed (one line: what shipped); a release heads-up and its result; an item you could not unstick.
 - **Progress reports** at the `progress_report` times in the schedule, and only if something changed: shipped · in flight (item, machine, phase) · waiting on you · answered for you · follow-ups skipped · today's spend against the budget, with the three biggest spenders.
-- **The morning report** at the `morning_report` time: what happened overnight, the error triage, today's queue, follow-ups skipped.
+- **The morning report** at the `morning_report` time: what happened overnight, the error triage, the tickets waiting on an answer, the cloud bill in one line, today's queue, follow-ups skipped.
 - **Quiet hours** (`quiet_hours` in `zuuba clock`): only a production incident, or a release the user ordered, is worth a message.
 - If the chat channel is down, reach the user the other way the tool guide gives and keep the text on the ledger.
 
@@ -104,7 +106,9 @@ Free text is an order. The short forms:
 | `pause` / `resume` | `zuuba hold on dispatch` / `zuuba hold off dispatch`. While it is on, queue orders and start nothing. |
 | `hold <n>` / `drop <n>` | Park one item, or close it. |
 | `deploy` / `hold` / `pause releases` / `resume releases` / `release mobile` / `rollback` | The release manager's. |
-| `triage` | The on-call hat's read, now. |
+| `triage` / `tickets` / `fix <n>` / `ack <n>` | The on-call hat's: its read now, of the errors or of the support tickets; and its answer on one item. |
+| `bill` / `cut <n>` / `keep <n>` | The cost controller's. |
+| `analytics` | The data analyst's review, now. |
 | `research` / `spec <n>` / `approve spec <n>` / `approve announcement #<n>` / `edits #<n>: ...` | The product manager's. |
 | `followups` / `revive <n>` / `skip <n>` | The senior engineer's. |
 | `usage` | `zuuba usage` and `zuuba budget`, in three lines. |

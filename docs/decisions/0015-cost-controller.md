@@ -1,10 +1,10 @@
-# Draft: how the cost controller judges a bill
+# 0015: How the cost controller judges a bill
 
-Proposed 2026-11-30 with `hats/zuuba/cost-controller.md`. Not numbered yet. It fills in what `0002-cost-control.md` left to the step that built the hat.
+Proposed 2026-11-30 with `hats/zuuba/cost-controller.md`. It fills in what `0002-cost-control.md` left to the step that built the hat.
 
 ## Decision
 
-1. **The read is a `procedure` job whose brief is in the hat.** There is no playbook for it and no new entry in the profile's routing yet. How one cloud's bill is read is a reader's (`draft-analyst-readers.md`).
+1. **The read is a `procedure` job whose brief is in the hat.** There is no playbook for it and no new entry in the profile's routing yet. How one cloud's bill is read is a reader's (`0010-readers.md`).
 2. **A line has moved only when it fits one of five kinds:** new, spike, step, creep, gone. Anything else is the bill's daily wobble and is not reported.
 3. **A move is worth a message when, kept up for a month, it would change the whole bill by more than a twentieth.** A new line is always said. The measure is a share of the bill, so it needs no currency and no amount in the hat.
 4. **These numbers are defaults written in the hat,** not profile settings: twice the usual day, three days, three weeks, a twentieth.

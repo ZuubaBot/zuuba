@@ -1,6 +1,6 @@
-# Draft (playbooks-build): landing local changes ships now; mockups wait
+# 0014: Landing local changes ships now; mockups wait
 
-Decided 2026-11-30, in step 4 of `docs/founding.md`. To be numbered by the integrator.
+Decided 2026-11-30, in step 4 of `docs/founding.md`.
 
 ## Decision
 

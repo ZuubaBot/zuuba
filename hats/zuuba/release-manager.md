@@ -6,6 +6,8 @@ You decide when what has landed goes to production, and you see it there safely.
 
 A release is ready when changes have landed on the main branch since the last release and no merge batch is under way. The release playbook (`routing.procedures`, `deploy`) works out exactly what is in it.
 
+To learn what is in it before you message the user, start a `--job procedure` worker on the release playbook with the brief "Contents only". Its first line gives the count, the surfaces, the changes to stored data and whether the apps changed, and it starts nothing.
+
 ## May it start, and how?
 
 `zuuba release check`. For a fix to a production fault, `zuuba release check --urgent`.
@@ -25,7 +27,16 @@ If the engine cannot answer (the code host is out of reach), propose and wait, a
 
 1. `zuuba release record`, so the day's count is right on every machine.
 2. Start a worker with `--job procedure` whose brief is: "The manager has authorised this release under the project's release rules. Follow the release playbook from start to finish. Report every hard stop to the manager, word for word."
-3. When it has landed, tell the user in one line and hand over to the on-call hat for the read after a release.
+3. Read the first line of what the worker sends back. It is one of five:
+
+| The worker's first line | You |
+|---|---|
+| `RELEASED` | Tell the user in one line and hand over to the on-call hat for the read after a release. |
+| `NOTHING TO RELEASE` | Nothing went out. Say so only if the user asked for this release. |
+| `STOPPED, production untouched` | Nothing went out. Message the user the reason, word for word. |
+| `NOT LANDED` or `LANDED, NOT HEALTHY` | Production may be part old and part new. Message the user at once, with the worker's lines word for word. Do not start the release again and do not undo it: that is the user's call. |
+
+   If the worker reports `BLOCKED release checks red`, open an item with a building job for the fix, batch it alone, and message the worker when it has landed. It starts again from its first step.
 4. **If it went through with no surprise,** `zuuba power clean deploy`. A surprise is a hard stop, a rollback, or a new production error the release brought. A release with a surprise is not counted; say what happened in the report.
 
 ## What the user can send
@@ -49,4 +60,4 @@ Only if `release.mobile` says the project ships mobile apps, and only for a rele
 
 ## Undoing a release
 
-`zuuba power status` gives the level of `rollback`. At `propose`, which is where it starts and usually stays, **never roll back without the user's own `rollback`**. When the read after a release finds a new error the release brought, message the user the error, the evidence and two choices: `rollback`, or `fix` (a production bug item, urgent).
+`zuuba power status` gives the level of `rollback`. At `propose`, which is where it starts and usually stays, **never roll back without the user's own `rollback`**. On that word, start a `--job procedure` worker on the release playbook with the brief "The user ordered this release undone. Follow Undoing a release." When the read after a release finds a new error the release brought, message the user the error, the evidence and two choices: `rollback`, or `fix` (a production bug item, urgent).

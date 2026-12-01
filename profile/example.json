@@ -165,6 +165,12 @@
       "large_change_lines": 1000,
       "largest_change_lines": 1500
     },
+    "documents": {
+      "specs": "docs/specs",
+      "plans": "docs/plans",
+      "sign_offs": "docs/qa",
+      "ux_reviews": "docs/ux"
+    },
     "ledger": {
       "label": "zuuba"
     }
@@ -185,7 +191,8 @@
       "after_landed": [
         "Close the customer request this change answers, if it has one."
       ]
-    }
+    },
+    "test_environment": "docs/test-environment.md"
   },
   "routing": {
     "orders": {

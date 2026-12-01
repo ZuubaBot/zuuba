@@ -32,7 +32,8 @@ class Hats(unittest.TestCase):
         here = {os.path.basename(p) for p in HATS} - {"SKILL.md"}
         self.assertEqual(named, here)
         self.assertEqual(here, {"product-manager.md", "engineering-manager.md", "senior-engineer.md",
-                                "release-manager.md", "on-call.md", "relay.md"})
+                                "release-manager.md", "on-call.md", "cost-controller.md", "data-analyst.md",
+                                "relay.md"})
 
     def test_the_hats_name_no_ai_tool_chat_channel_or_machine_type(self):
         prose.check_plain_words(self, HATS)

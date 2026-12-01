@@ -40,7 +40,9 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 - **Starting a helper:** the `Agent` tool. Give it both a model and an effort, from the profile's entry for the helper's kind of job. A helper given neither may take yours.
 - **A helper in a worktree of its own:** ask for worktree isolation on the same call.
 - **Sending fixes back to the same helper:** `SendMessage` to the name or id it was started under. It carries on with everything it knew.
-- **A long command:** start it in the background and act when it finishes. To wait on a condition, the `Monitor` tool. Never a loop of sleeps.
+- **A long command:** start it in the background and act when it finishes. To wait on a condition, the `Monitor` tool. Never a loop of sleeps, and never start the command a second time because it is quiet.
+- **Asking the user a question with choices** (only in the user's own session): `AskUserQuestion`.
+- **Following another playbook, or a reader for one tool:** each is a skill. Use the `Skill` tool with its name, or read its `SKILL.md`.
 
 ## Models
 

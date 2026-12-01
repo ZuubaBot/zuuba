@@ -1,6 +1,6 @@
-# Draft (playbooks-build): the playbooks from an idea to a shipped change
+# 0013: The playbooks from an idea to a shipped change
 
-Decided 2026-11-30, in step 4 of `docs/founding.md`. To be numbered by the integrator.
+Decided 2026-11-30, in step 4 of `docs/founding.md`.
 
 ## Decision
 

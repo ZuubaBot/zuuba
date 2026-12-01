@@ -178,6 +178,7 @@ class SchemaPass(unittest.TestCase):
             p["budget"].pop("cloud_bill")
             p["rulebooks"].pop("feature_map")
             p["rulebooks"].pop("additions")
+            p["rulebooks"].pop("test_environment")
             p["rulebooks"].pop("worker_steps")
             p["monitoring"].pop("baseline")
             for key in ("tickets_from", "usage_review", "test_accounts"):

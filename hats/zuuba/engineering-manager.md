@@ -83,6 +83,8 @@ On top of the playbook:
 
 A brief carries exactly what the worker needs, so that it does not rediscover the area, and nothing it could read in its playbook.
 
+For an order to sign something off, add one line: "The sign-off's own full run of the checks is yours to take, once. The merge is still the manager's."
+
 ## Sessions that are stuck or asking
 
 `zuuba pending`, here and from each relay, lists every session in the project that needs someone: workers, and the user's own sessions. Reading the user's own sessions is the point. A session that ended on a question or a list of follow-ups is work waiting on someone.

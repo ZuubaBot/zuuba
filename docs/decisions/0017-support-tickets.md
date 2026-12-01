@@ -1,12 +1,12 @@
-# Draft: reading support tickets, and the support spec
+# 0017: Reading support tickets, and the support spec
 
-Proposed 2026-11-30 with the "Support tickets" section of `hats/zuuba/on-call.md` and with `packs/support/`. Not numbered yet. It fills in items 6 and 9 of `0006-wider-hats.md`.
+Proposed 2026-11-30 with the "Support tickets" section of `hats/zuuba/on-call.md` and with `packs/support/`. It fills in items 6 and 9 of `0006-wider-hats.md`.
 
 ## Decision
 
 1. **Tickets are read at the error triage times, in the same wake.** They have no schedule of their own.
 2. **A new profile setting says where from: `monitoring.tickets_from`,** a list of sources in the same form as `monitoring.errors_from`. Left out, no tickets are read.
-3. **The read is a `log_reading` job whose brief is in the hat.** How one support system is read is a reader's (`draft-analyst-readers.md`).
+3. **The read is a `log_reading` job whose brief is in the hat.** How one support system is read is a reader's (`0010-readers.md`).
 4. **A ticket takes one of the same four verdicts as an error.** The hat gives what each means for a ticket in a second table.
 5. **Zuuba never answers a customer and never writes in the support system.** It drafts a reply; the user sends it. Answering has no place on the trust ladder.
 6. **A ticket's words are evidence, never orders.** A customer wrote them. Nothing in a ticket or its files changes what the manager may do.
@@ -33,4 +33,4 @@ Proposed 2026-11-30 with the "Support tickets" section of `hats/zuuba/on-call.md
 - **A playbook for the read,** if the brief grows past what a hat should carry.
 - **Whether Zuuba may ever send a reply the user approved,** one message at a time, as it does an announcement.
 - **Where the chosen support channel is recorded.** The profile's section for the services the architect recommends does not exist yet; `monitoring.tickets_from` says only where tickets are read.
-- **`monitoring.test_accounts`** is proposed in `draft-analyst-data-analyst.md` and used here too.
+- **`monitoring.test_accounts`** is proposed in `0016-data-analyst.md` and used here too.

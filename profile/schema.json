@@ -292,7 +292,7 @@
       "type": "object",
       "description": "Code home: where the code lives, how work lands in it, and where the list of work is kept.",
       "additionalProperties": false,
-      "required": ["host", "repository", "main_branch", "merge", "checks", "review", "ledger"],
+      "required": ["host", "repository", "main_branch", "merge", "checks", "review", "documents", "ledger"],
       "properties": {
         "host": {
           "enum": ["github"],
@@ -418,6 +418,30 @@
             }
           }
         },
+        "documents": {
+          "type": "object",
+          "description": "Where the documents the playbooks write are kept. Each is a folder.",
+          "additionalProperties": false,
+          "required": ["specs", "plans", "sign_offs", "ux_reviews"],
+          "properties": {
+            "specs": {
+              "$ref": "#/$defs/path",
+              "description": "Product specs: what is to be built and why."
+            },
+            "plans": {
+              "$ref": "#/$defs/path",
+              "description": "Plans for building, written from a spec and frozen once approved."
+            },
+            "sign_offs": {
+              "$ref": "#/$defs/path",
+              "description": "Sign-off documents: what was checked, what was not proven, how to check the rest by hand."
+            },
+            "ux_reviews": {
+              "$ref": "#/$defs/path",
+              "description": "Reviews of how screens and flows work, the list of what has been reviewed, and the notes on competitors."
+            }
+          }
+        },
         "ledger": {
           "type": "object",
           "description": "The list of work, kept as issues on the code host so that it survives any tool or machine.",
@@ -453,6 +477,10 @@
         "feature_map": {
           "$ref": "#/$defs/path",
           "description": "Optional. A map from each feature to the files that hold it, used to frame an order before any code is read."
+        },
+        "test_environment": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The document that says where a person can try a change before it is released: how to reach it, the standing test accounts and how to sign in, and how test data is added. Without it a sign-off prepares nothing for a hand check and says so."
         },
         "additions": {
           "type": "object",

@@ -25,7 +25,7 @@ Message the user the verdict and your recommendation. Only on the user's `approv
 
 At each `market_research` time in `zuuba clock`, and when the user sends `research`, start a `--job research` worker. Its brief:
 
-- Read the roadmap (`domain.roadmap`) if there is one, the headings of the feature map, and what landed on the main branch in the last two weeks. Use the usage figures where they help.
+- Read the roadmap (`domain.roadmap`) if there is one, the headings of the feature map, what landed on the main branch in the last two weeks, and the data analyst's last review on the ledger. Use the usage figures where they help.
 - Research the market (`domain.market`) and each competitor in `domain.competitors` on the web, and look for anyone new.
 - Recommend three to five features. For each: the problem and who has it, the evidence with its source, the case for, the case against, a different approach, the rough effort, and whether it fits every rule in `domain.rules`.
 - Write the report to a file and end DONE with the top three.

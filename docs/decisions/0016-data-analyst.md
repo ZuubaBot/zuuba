@@ -1,10 +1,10 @@
-# Draft: the data analyst, and when usage is reviewed
+# 0016: The data analyst, and when usage is reviewed
 
-Proposed 2026-11-30 with `hats/zuuba/data-analyst.md`. Not numbered yet. It fills in what `0006-wider-hats.md` left to the step that built the hat.
+Proposed 2026-11-30 with `hats/zuuba/data-analyst.md`. It fills in what `0006-wider-hats.md` left to the step that built the hat.
 
 ## Decision
 
-1. **The review is a `research` job whose brief is in the hat.** There is no playbook for it yet. How one usage tool is read is a reader's (`draft-analyst-readers.md`).
+1. **The review is a `research` job whose brief is in the hat.** There is no playbook for it yet. How one usage tool is read is a reader's (`0010-readers.md`).
 2. **A new profile setting says when: `monitoring.usage_review`,** a schedule of days and a time, like `domain.research`. An empty list of days means only when the user asks. The engine's clock schedules it as `usage_review`. Proposed default: one day a week.
 3. **A new profile setting says which accounts are not customers: `monitoring.test_accounts`,** a sentence a reader can act on. The data analyst and the reading of support tickets both use it.
 4. **The review asks four questions:** who comes back and who does not, where a flow is abandoned, what is never used, what changed after a release.

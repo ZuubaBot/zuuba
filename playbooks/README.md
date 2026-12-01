@@ -36,6 +36,13 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 | a release | Putting what has landed in front of customers. |
 | the product spec | What is to be built and why, written before any code. |
 | the plan | How it will be built, written from the spec. |
+| a slice | One piece of a plan that is built on its own. |
+| a wave | The slices of one surface, built on one branch and landed as one change. |
+| the contract | Everything that passes between a server and its clients, landed before either is built. |
+| a surface | A part of the product that reaches users on its own. |
+| a reader | The playbook that knows how to read one outside tool: an error tracker, a usage tool, a support system, a cloud's bill. |
+| the baseline | The file of error signatures already judged. |
+| a release record | The tag a release leaves on the commit it put out. |
 
 ## Where each rule lives
 
@@ -45,6 +52,9 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 | The three runs of the checks and when each is taken; what runs while building; what never runs on one change; test conventions | `rulebooks/testing.md` |
 | A project's own test map, and its other facts that have no setting | The project's additions (`rulebooks.additions`); `rulebooks/README.md` says how |
 | One run of the checks per state of the code; no merge without the review it needs; the size of a change; cleaning up worktrees | A guard (`guards/README.md`), reached as `zuuba checks`, `zuuba review`, `zuuba worktrees` |
+| What a reader of production errors must return | `playbooks/log-triage/readers.md` |
+| How an error signature enters and leaves the baseline | `playbooks/log-triage/baseline.md` |
+| What a release touches | `playbooks/deploy-impact/SKILL.md` |
 | Capacity, spend, the lease, the merge batch, time and release windows | The engine (`zuuba --help`) |
 | What to build, who builds it, on which model, when to release, what production errors mean | The hats (`hats/zuuba/`) |
 

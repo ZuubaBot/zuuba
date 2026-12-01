@@ -2,10 +2,18 @@
   "profile_version": 1,
   "reach": {
     "channel": "telegram",
-    "quiet_hours": {"from": "22:00", "to": "07:00"},
+    "quiet_hours": {
+      "from": "22:00",
+      "to": "07:00"
+    },
     "digests": {
       "morning": "08:00",
-      "progress": ["11:00", "14:00", "17:00", "20:00"]
+      "progress": [
+        "11:00",
+        "14:00",
+        "17:00",
+        "20:00"
+      ]
     },
     "message_max_lines": 5
   },
@@ -46,11 +54,30 @@
       "own_reviewer_over_lines": 300,
       "own_reviewer_from_files": 4,
       "risk_paths": [],
-      "not_code": ["*.md", "**/*.md", "docs/**", "*.lock", "**/*.lock", "**/package-lock.json", "**/*.png", "**/*.jpg", "**/*.svg", "**/*.pdf"],
+      "not_code": [
+        "*.md",
+        "**/*.md",
+        "docs/**",
+        "*.lock",
+        "**/*.lock",
+        "**/package-lock.json",
+        "**/*.png",
+        "**/*.jpg",
+        "**/*.svg",
+        "**/*.pdf"
+      ],
       "large_change_lines": 1000,
       "largest_change_lines": 1500
     },
-    "ledger": {"label": "zuuba"}
+    "documents": {
+      "specs": "docs/specs",
+      "plans": "docs/plans",
+      "sign_offs": "docs/qa",
+      "ux_reviews": "docs/ux"
+    },
+    "ledger": {
+      "label": "zuuba"
+    }
   },
   "rulebooks": {
     "workflow": "default",
@@ -74,7 +101,12 @@
   },
   "release": {
     "max_per_day": 2,
-    "windows": [{"from": "07:00", "to": "22:00"}],
+    "windows": [
+      {
+        "from": "07:00",
+        "to": "22:00"
+      }
+    ],
     "never": [],
     "urgent_fix_ignores_windows": true,
     "heads_up_minutes": 15,
@@ -84,16 +116,33 @@
       "mobile_release": "heads_up",
       "rollback": "propose"
     },
-    "mobile": {"enabled": false},
+    "mobile": {
+      "enabled": false
+    },
     "tag_prefix": "release/"
   },
   "monitoring": {
-    "triage_times": ["07:00", "13:00", "19:00"],
+    "triage_times": [
+      "07:00",
+      "13:00",
+      "19:00"
+    ],
     "after_deploy_minutes": 30,
-    "always_ask": ["billing", "data loss or corruption", "security or personal data", "rollback"]
+    "always_ask": [
+      "billing",
+      "data loss or corruption",
+      "security or personal data",
+      "rollback"
+    ]
   },
   "domain": {
-    "research": {"days": ["mon", "thu"], "time": "07:00"}
+    "research": {
+      "days": [
+        "mon",
+        "thu"
+      ],
+      "time": "07:00"
+    }
   },
   "marketing": {
     "drafts_announcements": false,
