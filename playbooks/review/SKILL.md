@@ -78,7 +78,7 @@ Give every finding one of three grades:
 
 ### 6. Does everything it names exist?
 
-- **Stored data:** read where the project defines it and confirm every table and column is spelled exactly as the diff uses it. A mismatch is a BLOCK.
+- **Stored data:** read where the project defines it and confirm every table and column is spelled exactly as the diff uses it. A mismatch is a BLOCK. A change to its shape is also held to the playbook for a change to stored data (`routing.orders`): safe while the old code runs, no landed change edited, fills kept out.
 - **Imports:** each imported name exists where it is imported from. One that does not is a BLOCK.
 - **Calls to an interface:** the other end exists and takes what is sent. One that does not is a BLOCK.
 - **A query:** every column it names exists. Read the query against the definition of the data, not against the author's account of it. No test taken on one change runs it (the testing rulebook, "What never runs on one change"), so this read is the check.

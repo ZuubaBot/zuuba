@@ -131,8 +131,14 @@ class Http:
     """One store's interface. A read always goes out. A write goes out only
     when the run is not a dry one."""
 
-    def __init__(self, name, base, bearer, dry):
+    def __init__(self, name, base, bearer, dry, hint=None):
         self.name, self.base, self.bearer, self.dry = name, base, bearer, dry
+        self.hint = hint or (lambda status, data: "")
+
+    def refused(self, status, data):
+        """The store's own words, and what the user can do about a refusal."""
+        extra = self.hint(status, data)
+        return problem(data) + (". " + extra if extra else "")
 
     def call(self, method, path, body=None):
         url = path if path.startswith("http") else self.base + path
@@ -160,7 +166,7 @@ class Http:
     def get(self, path, tolerant=False):
         status, data = self.call("GET", path)
         if status >= 300 and not tolerant:
-            raise Failure("%s: GET %s answered %d: %s" % (self.name, path.split("?")[0], status, problem(data)))
+            raise Failure("%s: GET %s answered %d: %s" % (self.name, path.split("?")[0], status, self.refused(status, data)))
         return status, data
 
     def write(self, what, method, path, body=None, tolerant=False):
@@ -170,7 +176,7 @@ class Http:
         say("now: %s" % what)
         status, data = self.call(method, path, body)
         if status >= 300 and not tolerant:
-            raise Failure("%s: %s (%s %s) answered %d: %s" % (self.name, what, method, path.split("?")[0], status, problem(data)))
+            raise Failure("%s: %s (%s %s) answered %d: %s" % (self.name, what, method, path.split("?")[0], status, self.refused(status, data)))
         return status, data
 
 
@@ -198,8 +204,18 @@ class AppStore:
     def __init__(self, ios, dry=False):
         self.app, self.locale = ios["app_id"], ios["locale"]
         self._token, self._made = None, 0
-        self.http = Http("the App Store", endpoint("APPLE", APPLE), self.token, dry)
+        self.http = Http("the App Store", endpoint("APPLE", APPLE), self.token, dry, self.hint)
         self.dry = dry
+
+    @staticmethod
+    def hint(status, data):
+        if status == 403 and "AGREEMENT" in problem(data).upper():
+            return ("An agreement in App Store Connect waits for the account holder. Every request fails until they accept it, "
+                    "and access can come and go for a minute after: ask again, twice, before carrying on")
+        if status == 401:
+            return ("The store refused the key %s. The user checks in App Store Connect that it is still active and has a role "
+                    "that may manage this app" % (os.environ.get("EXPO_ASC_KEY_ID") or "(none named)"))
+        return ""
 
     def token(self):
         # The store refuses a token that lives longer than 20 minutes, and a wait
@@ -352,8 +368,16 @@ class Play:
     def __init__(self, android, dry=False):
         self.package, self.locale, self.track = android["package"], android["locale"], android["track"]
         self._token = None
-        self.http = Http("Google Play", endpoint("GOOGLE", GOOGLE), self.token, dry)
+        self.account = None
+        self.http = Http("Google Play", endpoint("GOOGLE", GOOGLE), self.token, dry, self.hint)
         self.dry = dry
+
+    def hint(self, status, _data):
+        if status in (401, 403):
+            # The account's address is not a secret: it is what the user grants the right to.
+            return ("The service account %s lacks a right in Google Play's console. The user gives it the right to release "
+                    "this app (Users and permissions), then this stage runs again" % (self.account or "(unknown)"))
+        return ""
 
     def token(self):
         if self._token is None:
@@ -361,6 +385,7 @@ class Play:
                 with open(key_place("GO_LIVE_PLAY_KEY_PATH")) as fh:
                     account = json.load(fh)
                 email, key = account["client_email"], account["private_key"]
+                self.account = email
             except (ValueError, KeyError):
                 raise Refusal("GO_LIVE_PLAY_KEY_PATH does not name a service account key")
             target = endpoint("GOOGLE_TOKEN", GOOGLE_TOKEN)
@@ -444,9 +469,9 @@ class Play:
             return False, "build %s is on %s, but %s" % (code, self.track, PLAY_NOT_SENT[state])
         # The store did not name a release for this build. Look the other way:
         # through an edit that is never committed and is dropped afterwards.
-        _, edit = self.http.call("POST", self.app("/edits"), {})
+        status, edit = self.http.call("POST", self.app("/edits"), {})
         if not isinstance(edit, dict) or "id" not in edit:
-            raise Failure("Google Play would not open an edit to look through: %s" % problem(edit))
+            raise Failure("Google Play would not open an edit to look through (%d): %s" % (status, self.http.refused(status, edit)))
         try:
             bundles = (self.http.get(self.app("/edits/%s/bundles" % edit["id"]))[1] or {}).get("bundles") or []
             if str(code) not in [str(b.get("versionCode")) for b in bundles]:

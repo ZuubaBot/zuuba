@@ -556,6 +556,14 @@
             "ux_reviews": {
               "$ref": "#/$defs/path",
               "description": "Reviews of how screens and flows work, the list of what has been reviewed, and the notes on competitors."
+            },
+            "announcements": {
+              "$ref": "#/$defs/path",
+              "description": "Optional. Where each announcement sent to your customers is recorded, one file each. Needed when Zuuba drafts announcements."
+            },
+            "mockups": {
+              "$ref": "#/$defs/path",
+              "description": "Mockups: the options shown to the user before a feature is built, their build notes, and the one chosen."
             }
           }
         },
@@ -1021,6 +1029,10 @@
         "experiments_with": {
           "$ref": "#/$defs/source",
           "description": "Optional. The tool that can show a change to part of your users and count what each part does. Left out, Zuuba never proposes a test on part of your users: it proposes switching a change on for everyone in steps, and comparing before with after."
+        },
+        "sign_in_command": {
+          "$ref": "#/$defs/project_command",
+          "description": "Optional. Prints a sign-in to the live product for {account} that ends within minutes, for looking only. It never prints the secret it signs with. Left out, a worker asks you how to sign in each time."
         }
       }
     },
@@ -1107,6 +1119,10 @@
           "type": "integer",
           "minimum": 1,
           "description": "The most announcements in a week. Needed when drafts_announcements is true."
+        },
+        "sender": {
+          "$ref": "#/$defs/playbook",
+          "description": "Optional. The playbook that knows the email service announcements are sent with: it puts a draft in the service, sends a test copy, and sends an approved one. Left out, Zuuba drafts and you send by hand."
         }
       }
     },
@@ -1156,6 +1172,32 @@
         "security_review": {
           "$ref": "#/$defs/path",
           "description": "Optional. The document that records the last security review of the system and what it found."
+        },
+        "production_data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "read"
+          ],
+          "description": "Optional. How production's stored data is reached: commands of the project's own, so that no session ever holds the database's secret. Left out, nothing in production's stored data can be read.",
+          "properties": {
+            "read": {
+              "$ref": "#/$defs/project_command",
+              "description": "Runs the one read given on its standard input against production's stored data and prints the answer. It opens whatever way in it needs, connects so that production itself refuses a write, and never prints a secret."
+            },
+            "close": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Closes whatever read opened."
+            },
+            "write": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Runs one change given on its standard input against production, as one step that happens whole or not at all where the store allows, and prints how many records it changed. Run only on your word for that one change. Left out, you run an approved change yourself."
+            },
+            "notes": {
+              "$ref": "#/$defs/path",
+              "description": "Optional. The project's page on its production data: where people's details and secrets are kept, the read that proves a connection reached production, whether the store can refuse writes for one connection, the product's own jobs that rebuild data and how each is started, requests that look like reads and are not, and anything that must be running for the way in to work."
+            }
+          }
         }
       }
     },
@@ -1183,6 +1225,65 @@
         "support": {
           "$ref": "#/$defs/service",
           "description": "How customers ask for help: the system built from the spec Zuuba ships, or another."
+        }
+      }
+    },
+    "guide": {
+      "type": "object",
+      "description": "Optional. The product's user guide: how-to pages for its users, and the short help videos made for them. Left out, there is no guide step and Zuuba never asks for one.",
+      "additionalProperties": false,
+      "required": [
+        "pages"
+      ],
+      "properties": {
+        "pages": {
+          "$ref": "#/$defs/path",
+          "description": "The folder the guide's pages are kept in. Every change that alters what a user sees or does brings these pages up to date in the same change."
+        },
+        "rules": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The project's own rules for writing a page: its readers, its marks, whether pages carry pictures."
+        },
+        "videos": {
+          "type": "object",
+          "description": "Optional. Present when the project makes help videos.",
+          "additionalProperties": false,
+          "required": [
+            "list",
+            "recorder",
+            "safety",
+            "kept_in",
+            "approver"
+          ],
+          "properties": {
+            "list": {
+              "$ref": "#/$defs/path",
+              "description": "The list of help videos, each naming the guide page it belongs to."
+            },
+            "recorder": {
+              "$ref": "#/$defs/playbook",
+              "description": "The playbook that records a video on this project's stack."
+            },
+            "safety": {
+              "$ref": "#/$defs/path",
+              "description": "The project's page on recording safely: which devices and accounts, the test data, what must never be touched, the hours not to record in."
+            },
+            "kept_in": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Where a finished video waits for review, in a sentence."
+            },
+            "approver": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Who watches each video and publishes it. Zuuba never publishes one."
+            },
+            "max_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The longest a video may run. Default 90."
+            }
+          }
         }
       }
     }

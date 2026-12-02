@@ -66,4 +66,6 @@ The tool refuses notes over a limit before anything is built.
 | The system property that says an emulator has finished starting; the line an app's runtime writes when its own code begins; the layout of the package report. | Seen in practice, not in the documentation |
 | Apple documents none of its simulator commands beyond their own help text. | Read: Apple, "Interacting with devices using the command line" |
 | Removing an app from a simulator does not remove a session it left in the simulator's keychain. A simulator somebody has used can open a healthy build somewhere unexpected. | Seen in practice |
+| A crashed app leaves a report in the system's folder of crash reports, named for its process. The check reads it as well as the app's log. | Seen in practice |
+| A simulator made for a run and left behind by a run that was killed stays until someone deletes it. The check deletes those whose run is gone. | Seen in practice |
 | The emulator's own command is marked as deprecated in favour of a newer one. The tool still uses the older, which is the one that has been run. | Read: Android developers, "Start the emulator from the command line" |

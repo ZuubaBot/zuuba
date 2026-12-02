@@ -26,11 +26,11 @@ Zuuba wears the hats a small company cannot afford to hire for.
 
 | Hat | What it does |
 |---|---|
-| Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Then writes the product spec, and says when a change is worth testing on part of your users first. |
+| Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Then writes the product spec, shows you mockups to pick from before anything is built, and says when a change is worth testing on part of your users first. Drafts announcements to your customers and sends nothing without your approval of that exact message. |
 | Architect | Recommends the cloud, the database, caching and the shape of the system for your problem, and says why. Covers the network and your domain, email in and out, payments and how your customers ask for help, and asks you before choosing anything that costs money. |
 | Engineering manager | Frames the work, picks the model and effort that fit each task, hands it to coding agents working in parallel, unsticks them, and takes every change through checks, review and QA before it merges. |
 | Senior engineer | Sets the bar for tests, review and QA, and decides which follow-ups matter. |
-| Release manager | Deploys in safe windows after a heads-up, and ships mobile builds. |
+| Release manager | Deploys in safe windows after a heads-up, ships mobile builds to the stores, and sends updates straight to installed apps when that is safe. |
 | On call | Reads production errors and support tickets on a schedule and decides what needs you, what needs a fix, and what is noise. A fault is reproduced, traced to its cause, fixed, and the fix proven. |
 | Cost controller | Reads your cloud bill on a schedule, says what moved and why, and proposes what to cut. |
 | Data analyst | Reads how your product is used, says where people get stuck or drop off, and proposes what to improve. |
@@ -55,17 +55,22 @@ You talk to it in chat, from your phone. It reports back in a few plain lines.
 - **Hold a budget.** A daily cap on AI spend, a cap for each agent, and a stop when an agent is burning money in a loop.
 - **Land work behind one set of checks.** Finished changes are tested together before any of them merges. A change that needs a reviewer of its own cannot merge without one, and an approval covers exactly the code that was reviewed.
 - **Release in the hours you allow.** It proposes first, and earns the right to release after a heads-up only through clean releases. It never undoes a release without you.
+- **Show you before it builds.** A new screen starts as mockups built on your real screens, kept in your project, and nothing is built until you pick one.
+- **Test the apps on a device.** It runs your app's end-to-end flows on a simulator or emulator, one run per device, and tells a flaky flow from a broken one.
+- **Keep your user guide current.** If your product has how-to pages, every change updates them in the same change, and a program, not an AI, finds which pages a change touched. Help videos are recorded as drafts for you to publish.
+- **Handle production data with care.** Reading production data goes through your own command, so no agent ever holds the database password. Every write needs your word for that one write, and a change to how data is stored is made safe while the old code still runs.
+- **Tell your customers what is new.** It drafts the announcement, sends you a test copy and how many people it will reach, and sends only on your approval of that exact message.
 - **Watch production.** It reads your errors on a schedule and sorts each one: needs you, needs a fix, worth watching, or known noise. A real fault goes through a fixed loop: reproduce it, find the cause, fix it, prove the fix.
 - **Read what customers say and do.** Support tickets, how the product is used, and the cloud bill, each on a schedule, each ending in a proposal you can accept or decline.
 - **Keep itself running.** If the machine it runs on goes quiet, another of your machines takes over and tells you.
 - **Learn a project that already exists.** Setup reads what is there, shows you each answer with where it found it, and asks only for the rest.
 - **Tell you what your project needs next.** A health check places the project on a ladder of eight rungs, from code review to security, and proposes the next one.
 
-What it ships with: the manager and its roles, 15 playbooks for the agents (from a product spec to a release), two rulebooks you can change and always restore, guards that refuse unsafe actions whichever tool tried them, readers for four monitoring tools, a spec for a support system your agents can build, and a pack for going live on one cloud that prints its plan before it makes anything.
+What it ships with: the manager and its roles, 24 playbooks for the agents (from a product spec and its mockups to a release and its announcement), two rulebooks you can change and always restore, guards that refuse unsafe actions whichever tool tried them, readers for four monitoring tools, a spec for a support system your agents can build, a pack for going live on one cloud that prints its plan before it makes anything, and packs for device tests, announcement emails and help videos.
 
 ## How it works with your AI
 
-- **It adds its skills; it does not make them up as it goes.** Zuuba ships 16 skills ready-made: the manager itself, and 15 playbooks your agents follow, from writing a product spec to releasing. Bringing a machine up puts them where your AI tool looks for skills. Your project can still point at playbooks of its own.
+- **It adds its skills; it does not make them up as it goes.** Zuuba ships 25 skills ready-made: the manager itself, and 24 playbooks your agents follow, from writing a product spec to releasing and announcing it. Bringing a machine up puts them where your AI tool looks for skills. Your project can still point at playbooks of its own.
 - **Your agents follow one workflow, and the important parts are enforced.** The workflow and testing rules ship as two rulebooks that every playbook points at. The rules that matter most are checked by a program, not left to an AI to remember: a change that needs a reviewer cannot merge without one, the checks run once for each state of the code, and a change that is too big is refused.
 - **It drives your AI tool from outside and guides it from inside.** From outside, Zuuba's engine starts your AI tool's sessions in the background (one manager, and one worker for each task), picks the model for each, stops them, and reads what each is asking and what it has spent. From inside, each session follows the skill it was started with and asks the engine whenever an answer has to be exact. Your chat bot is connected to the manager's session only, so that is the one you talk to.
 
@@ -115,7 +120,7 @@ A second machine is the same: clone Zuuba there and run `zuuba up --name <its na
 - **Guards:** checks that refuse an unsafe action, run from git and from your code host first, so they hold whichever tool wrote the code.
 - **Profile:** your answers to setup, one file in your own repository. Nothing about your project is written anywhere else.
 - **Drivers:** the only parts that know a specific AI tool, chat channel or machine type.
-- **Packs:** optional stacks for going live, monitoring and support, with one supported choice per slot and written steps for adding another.
+- **Packs:** optional stacks for going live, monitoring, support, device tests, announcement emails and help videos, with one supported choice per slot and written steps for adding another.
 
 The full reasoning is in [docs/founding.md](docs/founding.md), and every decision since is in [docs/decisions](docs/decisions).
 
@@ -129,6 +134,9 @@ The full reasoning is in [docs/founding.md](docs/founding.md), and every decisio
 | The architect, cost controller and data analyst roles; the health check | Written; their judgement is new and not yet proven on a project |
 | Monitoring readers (Amazon CloudWatch, Sentry, PostHog, the Amazon Web Services bill) | Written; not yet run on a real account |
 | Going live on Amazon Web Services, with mobile apps through Expo (cloud setup, release tools, mobile release) | Written; never run on a real account or store |
+| Production data, mockups, device tests, the user guide and announcements (playbooks added from the first product, 2026-12-02) | Written and tested against stand-ins |
+| Device tests with Maestro; announcement emails with Resend | Written; never run through Zuuba on a real device or account |
+| Recording help videos | The steps are written; the recording tools are not ported yet |
 | A first real product running on it | Next |
 | A new project taken from nothing to live | After that |
 | A second AI tool, a second chat channel | Later |
@@ -141,7 +149,7 @@ python3 -m unittest discover -s engine -p 'test_*.py'
 python3 -m unittest discover -s packs/monitoring -p 'test_*.py'
 ```
 
-The go-live pack's tools have tests beside them, run the same way from each of its folders.
+Every pack with tools, and the user guide's check, has tests beside it, run the same way from its own folder. [AGENTS.md](AGENTS.md) lists every command.
 
 ## Why I built it
 

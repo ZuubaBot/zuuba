@@ -25,11 +25,20 @@ Never jump to part B. The spec is what an approved vetting produces, not the fir
 
 The brief wins wherever it differs from this page.
 
+## The short form
+
+When the user or the brief asks for the short form, keep the verdict first and trim:
+
+- **Ground narrowly:** the instructions, the feature map's headings and the sections the idea touches, and the help pages, enough to place the idea and catch a duplicate. Skip the roadmap and the deeper reads unless the idea touches them.
+- **Vet in one message,** without rounds of argument unless the user pushes back.
+- **Skip step 5's questions** unless a choice that really changes the build is open: write the assumption under "still open" instead.
+- **A shorter spec:** sections 1 and 3 to 9 and 12 in full; sections 2 and 11 in a line each, keeping the answer on trying it on part of the users; section 10 only for a new screen or control, and "not applicable" otherwise. No section is removed.
+
 ## 1. Ground yourself in the real product
 
 Never frame an idea from memory or from general taste. Read what exists first.
 
-- **Always:** the project's instructions (`rulebooks.project_instructions`); the feature map's headings and the sections the idea touches (`rulebooks.feature_map`); the roadmap, if there is one (`domain.roadmap`); every entry in `domain.rules`, and the source of each rule the idea comes near.
+- **Always:** the project's instructions (`rulebooks.project_instructions`); the feature map's headings and the sections the idea touches (`rulebooks.feature_map`); the product's own help pages or guide for its users, if it has them, for what each kind of user can do today; the roadmap, if there is one (`domain.roadmap`); every entry in `domain.rules`, and the source of each rule the idea comes near.
 - **When the idea touches it:** the place that defines stored data, the place that defines the interface other code calls, and anything the product already does to help users find a new feature.
 - **The overlap check.** Does the product already do part or all of this? Name the feature and where it lives. The idea is then new, an extension, or a duplicate. A duplicate is a finding against the idea, not a feature. Write down what could be reused: it becomes the "reuse" lines of the spec.
 
@@ -54,7 +63,7 @@ Then stop and hand over the floor: approve, reshape or shelve. This is a convers
 
 **Check the idea against the business's own rules.** Go through every entry in `domain.rules` and raise only the ones this idea actually strains. An idea that can only be built by breaking one is a `RESHAPE`, whatever else is true of it.
 
-**Check what it costs to run and to release.** Anything metered (a paid service, a model, messages sent) needs its cost named. Anything that reaches users through an app store needs that said, since it ships more slowly than the rest (`release.mobile`).
+**Check what it costs to run and to release.** Anything metered (a paid service, a model, messages sent) needs its cost named. Anything that reaches users through an app store needs that said, since it ships more slowly than the rest (`release.mobile`). Anything that changes what apps already installed, or other clients, rely on needs that said too: the playbook for what a release touches, "Is each surface safe to release alone?".
 
 ### Competition facts
 
@@ -99,7 +108,8 @@ Keep it tight. Anything still undecided goes under open questions, never in as a
 
 - **The spec lands as a change of its own.** It is a document, so it takes the light track: the workflow rulebook, "Which track a change takes". Under a brief, the merge is the manager's.
 - **Give a digest of three to six lines:** the verdict as settled, the surface, the sharpest trade-off you settled, and the top things to reuse.
-- **Name the next step:** `spec-to-ship` with the spec's path, or `build` to carry it all the way. Offer to start it. The user may still edit the spec: read it again, apply the edits, and say what changed.
+- **Name the next step:** the project's mockup playbook first, if `routing.orders` has one and the spec adds a screen; then `spec-to-ship` with the spec's path, or `build` to carry it all the way. Offer to start it.
+- **The user may still edit the spec,** in the file itself or by leaving notes in it. Read it again, apply the edits and the notes, take the notes out, and say what changed.
 
 ## What it refuses
 
@@ -108,6 +118,7 @@ Keep it tight. Anything still undecided goes under open questions, never in as a
 - **No rubber stamp.** A vetting that never ends in `RESHAPE` or `SHELVE` is not doing its job.
 - **No general start-up advice.** Every claim rests on this product and this market.
 - **No skipped overlap check.** Building again what already exists is the most common bad idea.
+- **No special case for one customer.** An idea that only works by naming one customer, account or brand in the code is a `RESHAPE`: what differs between customers belongs in settings every customer has.
 - **No stalling in part A.** Assume and argue. The only batch of questions is step 5, and the only others are the two or three in step 2.
 
 ## What comes back

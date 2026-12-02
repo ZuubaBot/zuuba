@@ -131,7 +131,7 @@
       "guards": [
         {
           "name": "migrations",
-          "command": "node scripts/check-migrations.mjs",
+          "command": "node scripts/check-data-change-order.mjs",
           "paths": [
             "db/migrations/"
           ]
@@ -170,7 +170,9 @@
       "specs": "docs/specs",
       "plans": "docs/plans",
       "sign_offs": "docs/qa",
-      "ux_reviews": "docs/ux"
+      "ux_reviews": "docs/ux",
+      "announcements": "docs/announcements",
+      "mockups": "docs/mockups"
     },
     "worktrees": {
       "idle_hours": 3
@@ -338,7 +340,8 @@
     "experiments_with": {
       "tool": "posthog",
       "where": "the production project"
-    }
+    },
+    "sign_in_command": "scripts/sign-in-as.sh {account}"
   },
   "domain": {
     "market": "Class booking for small yoga and pilates studios.",
@@ -368,7 +371,8 @@
     "drafts_announcements": true,
     "audience": "studio owners",
     "approver": "the founder",
-    "max_per_week": 1
+    "max_per_week": 1,
+    "sender": "send-resend"
   },
   "cloud": {
     "provider": "aws",
@@ -385,7 +389,13 @@
       "keeps_days": 14,
       "restore_record": "docs/restore-tests.md"
     },
-    "security_review": "docs/security-review.md"
+    "security_review": "docs/security-review.md",
+    "production_data": {
+      "read": "scripts/prod-read.sh",
+      "close": "scripts/prod-read.sh --close",
+      "write": "scripts/prod-write.sh",
+      "notes": "docs/production-data.md"
+    }
   },
   "services": {
     "domain": {
@@ -404,6 +414,18 @@
     },
     "support": {
       "choice": "built from Zuuba's support spec"
+    }
+  },
+  "guide": {
+    "pages": "docs/guide",
+    "rules": "docs/guide/README.md",
+    "videos": {
+      "list": "docs/help-videos.json",
+      "recorder": "record-help-video",
+      "safety": "docs/help-videos-safety.md",
+      "kept_in": "a private folder the founder shares, as drafts",
+      "approver": "the founder",
+      "max_seconds": 90
     }
   }
 }

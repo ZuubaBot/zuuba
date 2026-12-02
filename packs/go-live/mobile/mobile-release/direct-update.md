@@ -19,14 +19,15 @@ An update sent straight to installed apps, through Expo's update service. No sto
    python3 <tools>/direct_update.py probe --runtimes "<versions>"
    ```
 
-3. **Decide which installed versions this update may reach.** The version the commit declares is always safe. An older installed version is safe only when nothing between the commit that version was built from and this commit needs a store build. Ask Expo which commit a version was built from:
+3. **Decide which installed versions this update may reach.** A version is safe only when nothing between the commit its store build was made from and this commit needs a store build. That holds for the version the commit declares too: its number may not have moved since a store-build path changed. To see which commit a version was built from:
 
    ```
    python3 <tools>/store_build.py built-from --version <version>
    ```
 
-   Then list the files that differ between that commit and this one. If any of them is under `release.mobile.store_build_paths`, leave that version out and say that it is not reached. If the tool cannot name the commit, leave the version out.
-4. **A build still waiting in a store's review changes who you reach.** While it waits, most people are on the version before it. Publish for the version people actually have, and say which that is.
+   **The publish checks this itself,** for every version and platform it is given, and refuses before packing anything: when Expo names no store build of the version, and when any file under the paths it is given changed since that build. Give it `release.mobile.store_build_paths`. Leave a refused version out and say that it is not reached.
+4. **Every version you publish for should be getting the same update now.** If they get different ones, this update replaces something different on each, and what one of them loses another keeps. Say which, version by version, before you publish.
+5. **A build still waiting in a store's review changes who you reach.** While it waits, most people are on the version before it. Publish for the version people actually have, and say which that is.
 
 ## Publishing
 
@@ -36,7 +37,7 @@ The tree and the commit are the ones the playbook's page describes. The tool pac
 
 ```
 python3 <tools>/direct_update.py publish --commit <commit> --tree <tree> --message "<what it is>" \
-    --runtimes "<versions>" --stage
+    --runtimes "<versions>" --store-build-paths "<the paths>" --stage
 ```
 
 Staging publishes to a branch no phone reads. The tool refuses when a channel does read it. When `release.commands.running` prints a commit that contains this one, make it live:
@@ -45,7 +46,7 @@ Staging publishes to a branch no phone reads. The tool refuses when a channel do
 python3 <tools>/direct_update.py promote --message "<the same message>" --server-runs <what production runs>
 ```
 
-Making it live republishes the very packs that were staged; nothing is packed again. **If the server release did not land, do not promote.** The staged updates sit unread; say so in the report.
+Making it live republishes the very packs that were staged; nothing is packed again. **It refuses unless every version and platform the publish was for was staged:** an update live for some phones and not others is a release in two halves. A publish that stopped is run again first; it stages only what is missing. **If the server release did not land, do not promote.** The staged updates sit unread; say so in the report.
 
 **With the server side already landed,** publish in one step: the same publish command, with what production runs in place of the staging option.
 

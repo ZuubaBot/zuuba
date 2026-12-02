@@ -35,6 +35,7 @@ Every session that changes the project follows this: the user's own sessions, th
 - **The change exists even when nobody else reads it.** It is the unit that lands and the unit that can be undone.
 - **The moment there is logic to break, the edit is not trivial.** Take a worktree. With two sessions live, two of them editing the main checkout silently overwrite each other's uncommitted work.
 - **A worker under the manager never goes straight to the main branch.**
+- **The user guide moves with the change.** If the project keeps a user guide (`guide.pages`), every change that alters what a user sees or does brings the guide's pages up to date in the same change, on every track, the lightest included, and names the help videos it put out of date under its follow-ups: the `user-guide` playbook. A project without `guide.pages` has no guide step, and is never asked to start one.
 
 **When a helper buys something:**
 

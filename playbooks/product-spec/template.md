@@ -1,5 +1,6 @@
 # Product spec: <feature name>
 
+> **What this is:** the idea as approved on <date>, not a description of the product as it is. For how it behaves now, read the product's help pages and the code.
 > **Status:** approved <date> · **Short name:** <short-name>
 > **Verdict as settled:** BUILD, or RESHAPE of "<the original idea>": <one line on what was settled and why>
 > **Next:** the plan is written from this file. It is frozen once the plan is approved.
@@ -66,12 +67,13 @@
 
 ## 10. Helping users find it
 
-<Required for a feature that adds a screen or a control: how a user learns it exists, on every surface it ships on, using what the product already has for that. For a fix or a change with no new screen: "not applicable: no new screen or control".>
+<Required for a feature that adds a screen or a control: how a user learns it exists, on every surface it ships on, using what the product already has for that. For a fix or a change with no new screen: "not applicable: no new screen or control". If the project keeps a user guide (`guide.pages`): the guide pages this adds or changes, and any help video it needs.>
 
 ## 11. Value, and how we will know
 
 - **Who benefits:** <kinds of user>
 - **The win:** <tied to a figure the product already measures>
+- **How big:** <for one user, for one account, or across the product>
 - **How we will know it worked:** <the figure that should move, and where it is read>
 - **Tried on part of the users first?** <yes, no, or switched on in steps, with one line of why. If yes: the one question, the figure, the smallest difference worth acting on, how long it runs, and what is done for each outcome>
 

@@ -26,6 +26,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 - **The chat channel:** the channel plugin's `reply` tool, to the chat the user's own messages arrive from (the `chat_id` on them). Attach a file with the same tool.
 - **If the channel is down:** `PushNotification`, and keep the text on the ledger.
+- **Showing the user a page** (a mockup): in their own session, open it in the browser on this machine with the machine's own command for opening a file, and give its path. Under the manager, attach the page as a file with the channel plugin's `reply` tool; a page meant for this has its styles inside it.
 
 ## Sessions
 
@@ -56,6 +57,9 @@ Two hooks in `drivers/claude-code/hooks/` carry Zuuba's guards into a session: a
 ## Playbooks
 
 A playbook is a skill: a folder with a `SKILL.md`. `zuuba up` links the manager's skill and every shipped playbook into the user's `~/.claude/skills/`, so they are found from any project and any worktree. A personal skill wins over a project skill of the same name: a project's own playbook needs a name of its own, or is named in the profile by its path. A brief names the playbook; the worker reads its `SKILL.md`. A pack's playbook is a skill folder too; the profile routes to it by its path in the project.
+
+- **A script beside a playbook:** "the folder this page was read from" is the playbook's own folder, `~/.claude/skills/<name>/`, where `zuuba up` links it. In a skill's text, Claude Code fills in `${CLAUDE_SKILL_DIR}` with that folder.
+- **Looking at an image** (a screenshot, a frame taken from a video): read the file with the `Read` tool. It shows PNG, JPEG, GIF and WebP, and scales a large one down: crop the region to see fine detail.
 
 ---
 

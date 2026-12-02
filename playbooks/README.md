@@ -43,6 +43,7 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 | a reader | The playbook that knows how to read one outside tool: an error tracker, a usage tool, a support system, a cloud's bill. |
 | the baseline | The file of error signatures already judged. |
 | a release record | The tag a release leaves on the commit it put out. |
+| a sender | The playbook that knows how to send through one email service. |
 
 ## Where each rule lives
 
@@ -57,6 +58,11 @@ A project's profile routes each kind of order to a playbook (`routing.orders`, `
 | What a reader of production errors must return | `playbooks/log-triage/readers.md` |
 | How an error signature enters and leaves the baseline | `playbooks/log-triage/baseline.md` |
 | What a release touches | `playbooks/deploy-impact/SKILL.md` |
+| What counts as a pass, a failure and a flaky flow on a device; how a device is taken | `playbooks/device-test/SKILL.md` |
+| How production's stored data is reached and read; what may be read; who approves a write and how it is run | `playbooks/production-data/` |
+| How a change to the shape of stored data is written, tested, released and undone; what a project's guard on such changes refuses | `playbooks/stored-data-change/` |
+| Which guide pages and help videos a change touches; how a page is written; how a help video is made and who publishes it | `playbooks/user-guide/` (with its check), `playbooks/help-video/`; the rule that the guide moves with the change: `rulebooks/workflow.md` |
+| What may be announced to customers, the approval a send needs, sending once | `playbooks/announcement-draft/`, `playbooks/announcement-send/` |
 | Capacity, spend, the lease, the merge batch, time and release windows | The engine (`zuuba --help`) |
 | What to build, who builds it, on which model, when to release, what production errors mean, what the product runs on and depends on, what a project needs next | The hats (`hats/zuuba/`) |
 

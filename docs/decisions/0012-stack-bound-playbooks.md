@@ -34,3 +34,8 @@ The project Zuuba was extracted from has five more playbooks around production. 
 - **The go-live pack:** the mobile release playbook and the direct update, for the first supported toolchain.
 - **The first project keeps its own five playbooks** as its own, and routes its mobile release to its own until the pack exists.
 - **Where a project says how production's stored data is read.** Today the production bug loop looks in the project's instructions. A setting may be better once a second project needs it.
+
+## Changed since
+
+- 0034: reading production's stored data and changing its shape ship as playbooks (`production-data`, `stored-data-change`); how stored data is reached is the project's command (`cloud.production_data`).
+- 0035 and 0036: running the app on a device and making mockups ship as playbooks, with the device runner in a pack.

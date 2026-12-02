@@ -111,7 +111,7 @@ This rulebook holds the rules. The facts are the project's, and each kind has on
 
 **What the test map holds:**
 
-1. **The suites.** One row each: what it covers, where its files are, what it needs to run (a database, a browser, a device), roughly how long it takes, and which run owns it.
+1. **The suites.** One row each: what it covers, where its files are, what it needs to run (a database, a browser, a device, and, for a suite that needs a device, the lane it needs, the devices to use, the ready flow that proves the app points at the test environment, and the project's own command that puts a build on a device), roughly how long it takes, and which run owns it.
 2. **One test file.** The exact command that runs a single test file, for each kind of code. Beside it, the command for each check that runs no tests.
 3. **The slow tests.** Which suites never run on one change, which run owns each and when, and the command for the two cases where one is run by hand.
 4. **Traps.** Each with what you see and what fixes it: a command that looks like the test command and is not, built output gone stale, anything that has already cost a session.
