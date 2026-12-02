@@ -5,13 +5,17 @@ No store is involved, so it is fast, and it has hard limits: it carries only
 the app's own code and pictures, and it reaches only the installed versions it
 is published for. The playbook's page direct-update.md says when it fits.
 
-  publish --commit C --tree T --message M [--runtimes "1.4.0 1.3.2"]
-          (--stage | --server-runs R | --no-server) [--dry-run]
+  publish --commit C --tree T --message M --store-build-paths "GLOBS"
+          [--runtimes "1.4.0 1.3.2"] (--stage | --server-runs R | --no-server)
+          [--dry-run]
           Pack the app's code once, then publish that one pack for each
           version named, one platform at a time. With --stage it goes to a
-          branch no phone reads, to be made live later in seconds.
+          branch no phone reads, to be made live later in seconds. Refused
+          for a version whose store build Expo cannot name, or when anything
+          under the store-build paths changed since that build was made.
   promote --message M (--server-runs R | --no-server) [--dry-run]
-          Make a staged update live: the same packs, not new ones.
+          Make a staged update live: the same packs, not new ones. Refused
+          unless every version and platform the publish was for was staged.
   probe   [--runtimes "..."]
           Ask Expo's update service what a phone on each version gets right
           now, the way a phone asks. With a publish on record, the answer
@@ -27,6 +31,7 @@ only that may be reported as delivered.
 
 import argparse
 import email
+import fnmatch
 import glob
 import json
 import os
@@ -102,6 +107,36 @@ def variables_set(expo, up, app):
                           % (os.path.basename(path), ", ".join(sorted(local & set(needed)))))
 
 
+def installed_holds(expo, repo, mob, commit, runtimes, paths):
+    """An update carries only the app's own code. Phones on a version run the
+    store build of that version, and that build holds the native parts as they
+    were at the commit it was made from. If anything only a store build can
+    deliver has changed since, the update would run on a build that lacks it.
+    Checked for every version, the one the commit declares included: its
+    number may not have moved since a store-build path changed."""
+    if not paths:
+        say("note: no store-build paths were given, so nothing was compared with what installed apps hold")
+        return
+    for runtime in runtimes:
+        for platform in m.PLATFORMS:
+            rows = expo.ask("build:list", "--platform", platform, "--build-profile", mob["profiles"]["store"], "--app-version", runtime,
+                            "--status", "finished", "--limit", "1", "--json", "--non-interactive",
+                            why="could not ask Expo which commit version %s was built from" % runtime)
+            built = m.first(rows).get("gitCommitHash")
+            if not built:
+                raise Refusal("Expo names no finished %s store build of version %s, so what phones on it hold cannot be known: "
+                              "leave %s out (--runtimes)" % (platform, runtime, runtime))
+            if g.git(repo, "cat-file", "-e", built + "^{commit}", check=False).returncode != 0:
+                raise Refusal("version %s was built from %s, which this checkout does not have: fetch it first" % (runtime, built[:12]))
+            changed = g.git(repo, "diff", "--name-only", built, commit).stdout.split()
+            native = [f for f in changed if any(fnmatch.fnmatch(f, pattern) for pattern in paths)]
+            if native:
+                raise Refusal("since the %s store build of version %s (commit %s), %s changed, which only a store build can deliver: "
+                              "an update would run on apps that lack it. Leave %s out (--runtimes), or send a store build"
+                              % (platform, runtime, built[:12], ", ".join(native[:5]), runtime))
+            say("%s %s: built from %s; nothing only a store build delivers has changed since" % (runtime, platform, built[:12]))
+
+
 def cmd_publish(args):
     repo = g.find_repo()
     cfg = g.load_config(repo)
@@ -144,11 +179,13 @@ def cmd_publish(args):
             raise Refusal("an update can be published for another installed version only when the app's updates go by its "
                           "version (runtimeVersion policy appVersion in app.json). This app's do not: publish from a commit "
                           "of that version instead")
+        installed_holds(expo, repo, mob, commit, runtimes, args.store_build_paths.split())
 
         old = load_record(cfg)
         same = bool(old) and (old.get("commit"), old.get("message"), old.get("branch")) == (commit, args.message, branch)
         record = old if same else {"commit": commit, "message": args.message, "branch": branch, "staged": bool(args.stage),
                                    "packed": False, "publishes": []}
+        record["runtimes"] = runtimes
         dist = os.path.join(app, up["dist"])
         try:
             if record["packed"] and os.path.isfile(os.path.join(dist, "metadata.json")):
@@ -198,6 +235,8 @@ def cmd_publish(args):
                 with open(config_file, "w") as fh:
                     fh.write(original)
         count = len(runtimes) * len(m.PLATFORMS)
+        if not out.dry:
+            m.report_left(tree, besides=[os.path.join(mob["app_dir"], up["dist"])])
         if out.dry:
             g.answer("DRY RUN, nothing changed: would publish %d updates on %s for %s" % (count, branch, ", ".join(runtimes)))
         elif args.stage:
@@ -226,8 +265,12 @@ def cmd_promote(args):
     # Only this release's own staged updates: a record left by another one is never made live.
     if not record or not record.get("staged") or record.get("message") != args.message:
         raise Refusal("there is no staged update with this message on this machine")
-    if not record["publishes"]:
-        raise Refusal("the staged publish did not finish: nothing of it can be made live")
+    staged = {(p["runtime"], p["platform"]) for p in record["publishes"]}
+    missing = ["%s/%s" % pair for pair in ((r, p) for r in record.get("runtimes") or [] for p in m.PLATFORMS) if pair not in staged]
+    if not record["publishes"] or missing or not record.get("runtimes"):
+        # Part of a release made live is a release some phones get and others do not.
+        raise Refusal("the staged publish did not finish (%s never staged): nothing of it is made live until all of it is. "
+                      "Run the same publish again: it stages only what is missing" % (", ".join(missing) or "nothing"))
     say(m.server_landed(repo, record["commit"], args))
     expo.signed_in()
     lock = g.only_one(os.path.join(g.state_dir(cfg), "mobile-update.lock"))
@@ -343,6 +386,8 @@ def parser():
     p.add_argument("--tree", required=True)
     p.add_argument("--message", required=True)
     p.add_argument("--runtimes")
+    p.add_argument("--store-build-paths", required=True,
+                   help="the paths whose change only a store build delivers (release.mobile.store_build_paths), space-separated")
     p.add_argument("--stage", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     m.add_server_arguments(p)

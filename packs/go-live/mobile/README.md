@@ -67,6 +67,15 @@ Decision 0012 lists five lessons that whoever wrote this playbook had to carry. 
 
 And one that the core playbooks already state, enforced here: **the apps go out after the server side has landed.** The store build and the update both refuse unless they are given the commit production runs and it contains the commit being released.
 
+Four more, each a guard the source tools or their pages kept:
+
+| Rule | How the tool keeps it |
+|---|---|
+| A direct update reaches only installed apps that already hold everything it needs. | `publish` takes the store-build paths, asks Expo which commit each version's store build was made from, and refuses a version when any of those paths changed since, or when Expo names no store build of it. The version the commit declares is checked like the others. |
+| A staged update goes live whole or not at all. | `promote` refuses unless every version and platform the publish was for was staged. |
+| A file a build stamped in the tree is never committed. | Both tools name every file a run left changed in the tree, and say not to commit it. |
+| A refusal says what the user can do. | A store's refusal names the key the App Store refused, the service account Google Play refused and the right it lacks, or the agreement the account holder must accept. |
+
 ## The configuration
 
 The `mobile` section of `.zuuba/go-live.json`. The file's own name for a setting is in the first column; `go-live.example.json` in the release folder shows the release half of the same file.
@@ -122,6 +131,9 @@ The source tools ran a live app. These are not a copy of them, and each differen
 | The App Store's newer state field is read first. | The older field. | The older one is marked as deprecated. |
 | A direct update refuses unless the server side has landed, and can be staged and made live later. | The same idea, driven by hand from a playbook. | A rule a script can keep should not rest on prose. |
 | No tool changes the client's own files. | A time limit inside Expo's client was patched for the length of a publish. | A pack does not edit another tool's installation. Publishing one platform at a time is the part that carried over. |
+| The publish refuses a version whose store build lacks a native change since, for every version. | A check of recent commits for native paths, before a production publish only, with a switch to override it. | The right comparison is with the commit each version was built from; a switch to override a guard is a switch that gets used. |
+| The launch check on iOS also reads the system's crash reports, and clears simulators left by runs that were killed. | The same. | Carried over: the first version of this pack had left both out. |
+| A direct update is not rolled out to a share of phones first. | It could be, by hand, and widened after watching errors. | How a phone that asks is chosen for a share is not something the probe can check, so "served" could not be said of a share. Left for a real run to settle. |
 | Maps for reading error reports are not uploaded. | The release tool uploaded them and checked they arrived. | That belongs to one error tracker, and so to the monitoring pack. The update tool can run a command of the project's own on the pack before publishing. |
 
 ## Before it is trusted
@@ -136,6 +148,7 @@ On a real project, in this order, each step only after the one before it gave th
 6. The other platform.
 7. A run stopped on purpose after its build stage, then resumed. See that no second build is asked for.
 8. A direct update with the staging option, a probe (it must say not served), then the promote, then a probe again.
+9. A direct update for a version whose store build was made before a change under the store-build paths: it must be refused before anything is packed.
 
 Each of the "seen in practice" and "never seen" rows of `stores.md` is a place where the first real run may teach something. Write what it teaches into that page.
 

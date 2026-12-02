@@ -328,7 +328,10 @@ def cmd_run(args):
     def body():
         run.take_up()
         run.look_before()
-        return run.go()
+        code = run.go()
+        if not args.dry_run:
+            m.report_left(run.tree)
+        return code
 
     try:
         if args.dry_run:
