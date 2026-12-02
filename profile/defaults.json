@@ -99,12 +99,17 @@
       "spec": "spec-to-ship",
       "ux_complaint": "ux-review",
       "sign_off": "qa",
-      "deploy_impact": "deploy-impact"
+      "deploy_impact": "deploy-impact",
+      "production_data": "production-data",
+      "stored_data_change": "stored-data-change",
+      "help_video": "help-video"
     },
     "procedures": {
       "deploy": "deploy",
       "release_notes": "release-notes",
-      "log_triage": "log-triage"
+      "log_triage": "log-triage",
+      "announcement_draft": "announcement-draft",
+      "announcement_send": "announcement-send"
     }
   },
   "release": {

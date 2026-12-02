@@ -51,6 +51,7 @@ Speed comes from running independent work side by side, never from skipping a st
 - **One owner per area.** Two tasks that touch the same files run one after the other: queue the second behind the first. Everything else runs at once.
 - **Use every machine.** `zuuba load` says whether this one can take a worker; each relay answers `LOAD` for its own. Prefer the machine that last worked the area. Work that needs a lane goes to a machine whose entry in `machines.list` has it.
 - **Never two workers on the same question.**
+- **A help video is one worker.** Never give a worker a second video.
 - **When `can_dispatch` is false, queue.** `--force` is only for a dispatch the user ordered by name while the machine was full. Nothing passes the budget.
 - **When the hold on dispatch is on** (`zuuba hold status`), queue everything and start nothing.
 

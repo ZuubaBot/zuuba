@@ -28,12 +28,16 @@ Start with the test map. Every piece of building work after setup leans on it, a
 | The file of errors already judged | `monitoring.baseline` | Every read treats every error as new. |
 | The record of a restore done as a test, and the record of a security review | `cloud.backups.restore_record`, `cloud.security_review` | The backups and security rungs of the health ladder read as missing, which is true. |
 | A mobile release playbook | `routing.procedures.mobile_release` | No mobile release is done. The format requires it once the profile says the project ships apps. |
-| Playbooks that draft and send an announcement | `routing.procedures.announcement_draft`, `routing.procedures.announcement_send` | No announcement is drafted. The format requires both once the profile says Zuuba drafts them. |
+| The list of people who agreed to hear from the product, kept in the email service, with the email pack's settings file and key | `marketing.sender` | Announcements are drafted, and you send them by hand. |
+| The folder where each announcement sent is recorded | `code_home.documents.announcements` | Required once the profile says Zuuba drafts announcements. |
+| The commands that reach production's stored data, and the notes on it | `cloud.production_data` | Nothing in production's stored data can be read: the production data playbook and the bug loop stop and say so. |
+| A command that signs in to the live product as one account | `monitoring.sign_in_command` | A worker asks how to sign in each time. |
+| The user guide's pages, and the list of its help videos | `guide.pages`, `guide.videos` | There is no guide step. Zuuba never asks a project to start a guide. |
 | A feature map, and a system map | `rulebooks.feature_map`, `rulebooks.system_map` | Nothing breaks. Framing an order starts from the folders, and a worker reads more code before it touches the system. |
 
 ## What stays the project's own and has no setting
 
-- **Playbooks tied to its stack:** how production's stored data is read, how a stored-data change is written, signing in as a customer to see what they see. A project routes to its own in `routing.orders`, or its workers follow them from its instructions.
+- **Its own conventions for changes to stored data:** how they are named and laid out, and what its tool cannot run inside one step. In its additions.
 - **Hooks of its own in its AI tool** that hold a rule about its own tools, such as a block on a test command put together by hand. Zuuba ships no rule that names a project's tools.
 - **The check on the code host** that refuses a merge without the review it needs. `guards/README.md`, "Putting them in place", says what to copy. It is proposed with the first rung of the health ladder, not by setup.
 

@@ -67,7 +67,7 @@
 
 ## 10. Helping users find it
 
-<Required for a feature that adds a screen or a control: how a user learns it exists, on every surface it ships on, using what the product already has for that. For a fix or a change with no new screen: "not applicable: no new screen or control".>
+<Required for a feature that adds a screen or a control: how a user learns it exists, on every surface it ships on, using what the product already has for that. For a fix or a change with no new screen: "not applicable: no new screen or control". If the project keeps a user guide (`guide.pages`): the guide pages this adds or changes, and any help video it needs.>
 
 ## 11. Value, and how we will know
 

@@ -23,6 +23,8 @@ To learn what is in it before you message the user, start a `--job procedure` wo
 
 If the engine cannot answer (the code host is out of reach), propose and wait, as if nothing had been earned.
 
+**A release whose contents remove stored data is always proposed,** whatever `how` says: only a backup brings removed data back.
+
 **A release that carries an approved cut to what runs in the cloud is always proposed,** whatever `how` says. Name the cut in the message and wait for `deploy`: approving a cut and putting it live are two words from the user, not one.
 
 ## Running it

@@ -89,6 +89,7 @@ Almost all of this can be read.
 | `code_home.review.risk_paths` | Read where stored data is changed, where signing in and permissions are decided, and where money is handled. Propose the folders; the user confirms. | Never empty on a product with customers. These are the places where a small change does the most harm. |
 | `code_home.review.not_code` | Default, and add what the project generates: files marked as generated, lock files, recorded test output. | What is left out when a change is measured. A generated file would make every change look large. |
 | `code_home.documents` | Read where the project already keeps specs, plans and test notes. | Default folders where it keeps none. The playbooks write there. |
+| `code_home.documents.announcements` | Read for a folder of past announcements. | `docs/announcements`, when Zuuba drafts announcements. |
 | `code_home.worktrees.idle_hours`, `code_home.commits.vague_subject_lines`, `code_home.commits.vague_subject_files` | Default. | Proven values. |
 | `code_home.ledger.label` | Default. | One label of Zuuba's own, so its list never mixes with issues the project already has. |
 
@@ -113,7 +114,7 @@ Almost all of this can be read.
 | `routing.orders` | Default. Then read whether the project has a playbook of its own for a kind of order, where its AI tool keeps such things. Ask the user for each: yours or Zuuba's. | Zuuba's, unless the project's own holds knowledge of its stack that Zuuba's cannot. |
 | `routing.procedures.deploy`, `routing.procedures.release_notes`, `routing.procedures.log_triage` | Default. | Shipped playbooks. Releasing still needs the project's release commands, and reading errors still needs a reader for each source. |
 | `routing.procedures.mobile_release` | Read for the project's own playbook. | Leave out, and no mobile release is done. The format requires it once `release.mobile.enabled` is true. |
-| `routing.procedures.announcement_draft`, `routing.procedures.announcement_send` | Read for the project's own. | Leave out. The format requires both once `marketing.drafts_announcements` is true. |
+| `routing.procedures.announcement_draft`, `routing.procedures.announcement_send` | Default. Then read for the project's own. | Zuuba's `announcement-draft` and `announcement-send`. The project's own only if it sends through its own product. |
 
 ## `release`
 
@@ -145,6 +146,7 @@ Almost all of this can be read.
 | `monitoring.test_accounts` | Read seed data and documents for how the team's own accounts are marked. Then ask: how do I tell your accounts from your customers'? | Leave out only when the user says there are none. On a small product the team's own accounts can be most of the traffic. |
 | `monitoring.triage_times`, `monitoring.after_deploy_minutes` | Default. | A few reads a day, and one more after each release, when a new fault is most likely. |
 | `monitoring.baseline` | Read for a file of errors already judged. | Leave out when there is none. A read never writes one. |
+| `monitoring.sign_in_command` | Read for a script that makes a short sign-in as one account. | Leave out when there is none. |
 | `monitoring.always_ask` | Default, then ask: is there anything else that must always come to you? | The default subjects are the ones where a wrong call cannot be taken back. A business adds its own. |
 
 ## `domain`
@@ -163,6 +165,14 @@ Almost all of this can be read.
 |---|---|---|
 | `marketing.drafts_announcements` | Ask. | Default: no. Nothing is ever sent to customers without the user either way. |
 | `marketing.audience`, `marketing.approver`, `marketing.max_per_week` | Ask, when the answer above is yes. | The user's own. |
+| `marketing.sender` | Read for the email service in `services.email_out`. | `send-resend` when that is Resend. Otherwise leave out, and the user sends by hand. |
+
+## `guide`
+
+| Setting | Running project | Recommend, and why |
+|---|---|---|
+| `guide.pages`, `guide.rules` | Read for a folder of how-to pages for the product's users, and a page of rules for writing them. Confirm with the user. | Leave the section out when none is found. Never propose a guide. |
+| `guide.videos` | Read for a list of help videos and a page on recording them safely. Ask where a finished video waits and who publishes it. | Leave out when none is found. `max_seconds` defaults to 90. |
 
 ## `cloud`
 
@@ -176,6 +186,7 @@ On a running project these are facts. On a new project the section is left out, 
 | `cloud.backups.keeps_days` | Read the infrastructure files for how long backups are kept. | Leave out when it is not written there. Never take it from what a provider usually does. |
 | `cloud.backups.restore_record` | Read for a document that records a restore done as a test. | Leave out when there is none. The backups rung is then missing, which is true. |
 | `cloud.security_review` | Read for a record of a security review. | Leave out when there is none. |
+| `cloud.production_data` | Read the scripts and documents for how the team reaches production's data by hand: a tunnel, a copy kept for reading, a console. A command goes in only if it already takes one read on its input, refuses writes and prints no secret. | Leave out when there is none. Never put one together yourself: it is on the list of what the project supplies. |
 
 ## `services`
 

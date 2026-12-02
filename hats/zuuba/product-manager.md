@@ -62,10 +62,10 @@ When the user sends a roadmap, have a worker commit it where `domain.roadmap` sa
 
 Only if `marketing.drafts_announcements` is true. When a release lands a feature the user's customers will notice, and it is live for them rather than switched off, and fewer than `marketing.max_per_week` announcements have gone out this week:
 
-1. A worker drafts it with the playbook for drafting an announcement (`routing.procedures`), for the audience in `marketing.audience`.
+1. A worker drafts it with the playbook for drafting an announcement (`routing.procedures`), for the audience in `marketing.audience`. When the project has a sender (`marketing.sender`), it returns a test copy in the team's reply mailbox, a fingerprint of what the email service holds, and how many people it would reach.
 2. **You review it** as the product manager: every claim is true of what shipped; one idea; readable on a phone in ten seconds. Send your edits back and have it revised.
-3. Message the approver named in `marketing.approver`: the subject, the opening lines and your verdict, with the preview attached, ending "Reply: approve announcement #<n>", where n is the announcement's ledger item.
+3. Message the approver named in `marketing.approver`: the subject, the opening lines, your verdict, the list and how many people, that a test copy is in the reply mailbox, and the fingerprint, with the preview attached, ending "Reply: approve announcement #<n>", where n is the announcement's ledger item. Write the fingerprint and the number on the ledger item.
 4. **Wait for exactly that reply, for that announcement.** Edits go back to the worker, and the new draft gets a new preview and the same ask.
-5. Only then does a worker send it, with the playbook for sending an announcement. If that playbook asks the user to confirm who receives it, or to look at a test copy, pass the question on. Never answer it for them.
+5. Only then does a worker send it, with the playbook for sending an announcement, its brief carrying the draft's id, the fingerprint, the number and the approval. If the send stops because the draft or the list changed, ask the approver again with a new test copy. Never answer for them.
 
 Nothing is ever sent to the user's customers on a bare "yes", or on an approval given for a different message.

@@ -26,5 +26,6 @@ Every worker ends DONE with follow-ups. Check each one against the code, the his
 - **Before calling something small, size it:** how many users, how many records. Use the tools in `monitoring.usage_from`, read-only.
 - **Send a follow-up back to the worker that raised it** while that worker is still live and still has the context. Start a fresh worker only when it is gone or busy.
 - **A piece of work counts as finished** only when every follow-up from it has a verdict.
+- **A help video named out of date** is batched: one item per video, each for a `build` worker on the help video playbook, dispatched once the change has reached what videos are recorded from (a release, or a build for the device).
 
 What the user can send: `followups` lists what is waiting and what was skipped; `revive <n>` reopens a skipped one; `skip <n>` closes one.

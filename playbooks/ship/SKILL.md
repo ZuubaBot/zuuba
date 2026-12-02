@@ -8,7 +8,7 @@ description: Takes one small fix or feature from a few sentences to a landed cha
 Worktree, build, pull request, review, one run of the checks, land. Use it for a fix or a feature you can describe in a few sentences.
 
 - **A typo or a wording change** does not need this playbook: the workflow rulebook, "Which track a change takes".
-- **Work that changes stored data, or an interface other surfaces wait on,** gets a plan first: `spec-to-ship`.
+- **Work that changes stored data, or an interface other surfaces wait on,** gets a plan first: `spec-to-ship`. Its change to stored data follows the playbook for a change to stored data (`routing.orders`).
 
 ## Two ways to run this
 

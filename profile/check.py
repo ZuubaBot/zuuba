@@ -270,6 +270,8 @@ def cross_checks(p):
         for key in ("announcement_draft", "announcement_send"):
             if key not in p["routing"]["procedures"]:
                 errors.append("routing.procedures.%s: is needed when Zuuba drafts announcements" % key)
+        if "announcements" not in p["code_home"]["documents"]:
+            errors.append("code_home.documents.announcements: is needed when Zuuba drafts announcements")
     return errors
 
 
