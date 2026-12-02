@@ -119,8 +119,13 @@ It carries on from the stage it reached. Each stage looks before it acts, so a s
 | launch, "do NOT send it" | The app does not stay up. | Stop. This build must not go out. Report it as a fault; the fix is a change of its own and a new release. |
 | launch, "says nothing about the build" | No emulator, no simulator, a tool missing. | The machine needs fixing, not the build. Report what the tool names. Do not skip the stage. |
 | upload | Expo's submission service refused, or the store did. | Report the words. Resume once the cause is dealt with. |
-| review | The store would not take the notes or the submission; a review is already under way; an agreement with the store is not accepted. | These are the user's: report the words and what the store asks for. Resume after. |
+| upload, the store already has this build number | Another build was sent with the same number. This build can never be sent. | Stop. A new build is needed, and that is the user's call, since it costs one: the number moves on through a change of its own, or at Expo on the user's word. |
+| review | The store would not take the notes or the submission; a review is already under way; an agreement with the store is not accepted; a right is missing. | These are the user's: report the words and what the store asks for, which the tool names. Resume after. After the account holder accepts an agreement, access can come and go for a minute: if the first look after still refuses, wait and look once more. |
 | verify | The store says the build is not in review: it is held for someone to send by hand, or it was rejected. | Report the store's words. Do not call it sent. |
+
+**A run a newer version has overtaken is not resumed.** If the store already holds a higher version in review or past it, sending this one would put an older app in front of the reviewer, or be refused. Say so and stop.
+
+**When a run ends, look at the tree.** The tool names any file the build left changed in it. Never commit one: a build can stamp a secret into the tree. Leave it for the user, and say so under "Outstanding".
 
 A version the App Store will not take again is a refusal before anything is built. The app's version is changed through a change of its own, like any other; under the manager, send `BLOCKED version spent` with the next free version the tool names.
 
@@ -128,7 +133,7 @@ A version the App Store will not take again is a refusal before anything is buil
 
 Read `direct-update.md` before the first one. In short:
 
-1. See what each installed version gets now, and decide which versions this update may reach.
+1. See what each installed version gets now, and decide which versions this update may reach. The tool refuses a version whose store build lacks something this commit changed under `release.mobile.store_build_paths`: pass those paths to it.
 2. Publish. During a server release, publish to the staging branch while the server side is still going out, and make it live the moment it has landed. Otherwise publish once it has landed.
 3. Ask Expo's update service what a phone gets. **Only that answer is "delivered".**
 
@@ -148,6 +153,6 @@ Then four parts, short, with no part left out:
 - **Apps:** for each platform, which way it went, the version, and the store's or the update service's own words.
 - **Reach:** who gets it and when. A store build: nobody until the store approves it and each person updates. A direct update: the installed versions it was published for, and the ones it does not reach.
 - **Started first:** that the build was started once before it was sent; for the App Store, that this was a simulator build of the same commit and not the signed file; or that it was not started, and on whose word.
-- **Outstanding:** what the store still asks of the user, anything not confirmed, anything left open.
+- **Outstanding:** what the store still asks of the user, anything not confirmed, files the build left changed in the tree, anything left open.
 
 Never say "in review" or "live" beyond the words the store gave. As a worker, the lines are your `DONE`, or your `BLOCKED` when a run stopped, with the four parts under them. Follow-ups and recommendations go at the end, under "Outstanding".

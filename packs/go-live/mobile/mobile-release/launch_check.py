@@ -183,6 +183,43 @@ def android(artifact, mob, expect_code=None, dry=False):
 
 # --- iOS --------------------------------------------------------------------
 
+THROWAWAY = "zuuba-launch-check-"
+
+
+def sweep(runtimes, dry):
+    """A run killed before it tidied up leaves its simulator behind, and each
+    one takes space for ever. Delete the ones whose run is gone and which are
+    shut down; a live run may be between making its simulator and starting it."""
+    for rows in runtimes.values():
+        for d in rows:
+            name, udid = str(d.get("name", "")), d.get("udid")
+            owner = name[len(THROWAWAY):]
+            if not name.startswith(THROWAWAY) or not owner.isdigit() or not udid or d.get("state") != "Shutdown":
+                continue
+            try:
+                os.kill(int(owner), 0)
+                continue
+            except OSError:
+                pass
+            if dry:
+                say("would: delete the simulator %s, left by a run that is gone" % name)
+            else:
+                say("deleting the simulator %s, left by a run that is gone" % name)
+                run(["xcrun", "simctl", "delete", udid])
+
+
+def crash_reports(process, since):
+    """A crash report written for the app since it started. The app can die and
+    be gone before its own log says why; the system's report still says so."""
+    folder = os.path.join(os.path.expanduser("~"), "Library", "Logs", "DiagnosticReports")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    found = [n for n in names if n.startswith(process) and os.path.getmtime(os.path.join(folder, n)) >= since - 1]
+    return ["the system wrote a crash report for it since it started (%s)" % ", ".join(sorted(found)[:3])] if found else []
+
+
 def ios(app, mob, dry=False):
     conf = m.platform_config(mob, "ios")
     try:
@@ -212,13 +249,14 @@ def ios(app, mob, dry=False):
             break
     if not kind:
         raise Failure("this machine has no iPhone simulator")
+    sweep(runtimes, dry)
     if dry:
         say("would: make a simulator (%s) for this run, install %s on it, start it and watch it for %d seconds, "
             "then delete the simulator" % (kind.rsplit(".", 1)[-1], bundle, hold_seconds(mob)))
         return
     # A simulator of its own, deleted afterwards. One somebody has used can hold a
     # signed-in session that outlives the app, and a healthy build then opens somewhere else.
-    made = run(["xcrun", "simctl", "create", "zuuba-launch-check-%d" % os.getpid(), kind]).stdout.strip()
+    made = run(["xcrun", "simctl", "create", THROWAWAY + str(os.getpid()), kind]).stdout.strip()
     if not re.match(r"^[0-9A-F-]{36}$", made):
         raise Failure("a simulator could not be made for this run")
     work = tempfile.mkdtemp(prefix="launch-check-")
@@ -235,6 +273,7 @@ def ios(app, mob, dry=False):
             watcher = subprocess.Popen(["xcrun", "simctl", "spawn", made, "log", "stream", "--style", "compact", "--level", "debug",
                                         "--predicate", 'process == "%s"' % process], stdout=fh, stderr=subprocess.DEVNULL)
         time.sleep(g.poll_seconds(2))
+        started_at = time.time()
         go = run(["xcrun", "simctl", "launch", made, bundle])
         if go.returncode != 0:
             raise Bad("it would not start: %s" % g.last_lines(go.stderr))
@@ -252,6 +291,7 @@ def ios(app, mob, dry=False):
                 os.kill(int(pid.group(1)), 0)
             except OSError:
                 extra.append("it is no longer running: it crashed as it opened")
+        extra += crash_reports(process, started_at)
         problems = judge(log, IOS_FATAL, mob, extra)
         if problems:
             raise Bad("; ".join(problems))

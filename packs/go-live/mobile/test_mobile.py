@@ -77,6 +77,7 @@ if cmd == "build":
          "appBuildVersion": "140" if platform == "android" else "45",
          "artifacts": {"applicationArchiveUrl": "%s/artifact/%s-%s" % (os.environ["STUB_SERVER"], platform, profile)}}
     world["builds"].append(b); save()
+    if os.environ.get("STUB_BUILD_WRITES"): open(os.environ["STUB_BUILD_WRITES"], "w").write("stamped by the build\n")
     if not os.environ.get("STUB_BUILD_SAYS_NOTHING"): print(json.dumps([b]))
     sys.exit(0)
 if cmd == "submit":
@@ -166,13 +167,19 @@ assert args[0] == "simctl", args
 sub = args[1]
 if sub == "list":
     print(json.dumps({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
-        {"name": "iPhone 18", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18"}]}})); sys.exit(0)
+        {"name": "iPhone 18", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18"}]
+        + ([{"name": "zuuba-launch-check-999999", "udid": "STALE-SIM", "state": "Shutdown", "deviceTypeIdentifier": "x"}]
+           if os.environ.get("STUB_STALE_SIM") else [])}})); sys.exit(0)
 if sub == "create": print("ABCDEF01-2345-6789-ABCD-EF0123456789"); sys.exit(0)
 if sub == "spawn":
     if not os.environ.get("STUB_APP_HANGS"): print("Demo: app.first_screen_shown", flush=True)
     if os.environ.get("STUB_APP_CRASHES"): print("Demo: *** Terminating app due to uncaught exception", flush=True)
     time.sleep(30); sys.exit(0)
-if sub == "launch": print("%s: %s" % (args[3], os.environ["STUB_APP_PID"])); sys.exit(0)
+if sub == "launch":
+    if os.environ.get("STUB_CRASH_REPORT"):
+        folder = os.path.join(os.environ["HOME"], "Library", "Logs", "DiagnosticReports"); os.makedirs(folder, exist_ok=True)
+        open(os.path.join(folder, "Demo-2026-12-02-101010.ips"), "w").write("crash")
+    print("%s: %s" % (args[3], os.environ["STUB_APP_PID"])); sys.exit(0)
 if sub in ("bootstatus", "install", "shutdown", "delete"): sys.exit(0)
 sys.exit(252)
 '''
@@ -274,10 +281,14 @@ class Stores(http.server.BaseHTTPRequestHandler):
             claims = self.signed(bearer, raw=True)
             if not claims or claims.get("aud") != "appstoreconnect-v1" or claims["exp"] - claims["iat"] > 1200 or world["apple"]["locked"]:
                 return 401, {"errors": [{"code": "NOT_AUTHORIZED", "detail": "bad token"}]}
+            if world["apple"].get("agreement"):
+                return 403, {"errors": [{"code": "FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED", "detail": "agreement"}]}
             return self.apple(world["apple"], method, path[len("/apple"):], query, body)
         if path.startswith("/google/"):
             if bearer != "token-not-to-be-seen":
                 return 401, {"error": {"status": "UNAUTHENTICATED", "message": "no"}}
+            if world["play"].get("forbidden"):
+                return 403, {"error": {"status": "PERMISSION_DENIED", "message": "The caller does not have permission"}}
             return self.google(world["play"], method, path[len("/google"):], query, body)
         return 404, {"error": "unmocked"}
 
@@ -564,6 +575,22 @@ class AskingTheStores(unittest.TestCase):
         self.assertIn("is PREPARE_FOR_SUBMISSION at the store: not in the review queue", p.lines[0])
         self.assertIn("it waits for someone to send it for review", p.lines[1])
 
+    def test_a_refusal_says_what_the_user_can_do_about_it(self):
+        w = World(self)
+        w.world["play"]["forbidden"] = True
+        w.world["apple"]["agreement"] = True
+        w.save()
+        p = self.ask(w)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("An agreement in App Store Connect waits for the account holder", p.stdout)
+        self.assertIn("The service account releaser@paperboat.example lacks a right", p.stdout)
+        self.assertNotIn(KEYS["rsa_text"].splitlines()[1], p.stdout + p.stderr)
+        w = World(self)
+        w.world["apple"]["locked"] = True
+        w.save()
+        p = w.tool("stores.py", "verify", "--ios", "--version", "1.4.0", "--build", "45")
+        self.assertIn("The store refused the key KEYID", p.stdout)
+
     def test_could_not_ask_is_neither_a_yes_nor_a_no(self):
         w = World(self)
         self.sent(w)
@@ -633,6 +660,13 @@ class StoreBuild(unittest.TestCase):
         self.assertLess(calls.index(next(c for c in calls if ":commit" in c)), len(calls) - 1)
         self.assertIn("state=exited", w.tool("store_build.py", "status", "--platform", "android").lines[0])
         self.assertIn("finished=build,launch,upload,review,verify", w.tool("store_build.py", "status", "--platform", "android").last)
+
+    def test_a_file_the_build_left_in_the_tree_is_named_and_never_committed(self):
+        w = World(self)
+        p = w.build("android", "--server-runs", w.B, STUB_BUILD_WRITES="build-info.json")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("the run left files changed in the tree (mobile/build-info.json). Never commit them", p.stderr)
+        self.assertEqual(git(w.repo, "rev-parse", "HEAD"), w.B)
 
     def test_ios_is_started_from_a_simulator_build_of_the_same_commit_then_sent(self):
         w = World(self)
@@ -844,6 +878,17 @@ class LaunchCheck(unittest.TestCase):
             plistlib.dump({"CFBundleIdentifier": "example.demo.app", "CFBundleExecutable": "Demo", "DTSDKName": sdk}, fh)
         return app
 
+    def test_ios_reads_the_systems_crash_report_and_clears_simulators_left_by_dead_runs(self):
+        w = World(self)
+        p = w.tool("launch_check.py", "ios", self.ios_app(w), STUB_CRASH_REPORT="1", STUB_STALE_SIM="1")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("the system wrote a crash report for it since it started (Demo-", p.last)
+        self.assertIn(["simctl", "delete", "STALE-SIM"], w.log("xcrun"))
+        w = World(self)
+        p = w.tool("launch_check.py", "ios", self.ios_app(w), "--dry-run", STUB_STALE_SIM="1")
+        self.assertNotIn(["simctl", "delete", "STALE-SIM"], w.log("xcrun"))
+        self.assertIn("would: delete the simulator zuuba-launch-check-999999", p.stderr)
+
     def test_ios_uses_a_simulator_of_its_own_and_deletes_it(self):
         w = World(self)
         p = w.tool("launch_check.py", "ios", self.ios_app(w))
@@ -867,9 +912,58 @@ class LaunchCheck(unittest.TestCase):
         self.assertEqual(w.log("xcrun"), [])
 
 
+NATIVE = "mobile/ios/** mobile/android/**"
+
+
+def installed(w, *versions, built_from=None):
+    """Store builds of these versions, made by Expo from commit A unless told otherwise."""
+    w.load()
+    for v in versions:
+        for platform in ("IOS", "ANDROID"):
+            w.world["builds"].append({"id": "store-%s-%s" % (v, platform), "platform": platform, "buildProfile": "store", "status": "FINISHED",
+                                      "polls": 0, "gitCommitHash": built_from or w.A, "appVersion": v, "appBuildVersion": "1"})
+    w.save()
+
+
 class DirectUpdate(unittest.TestCase):
     def publish(self, w, *more, **extra):
-        return w.tool("direct_update.py", "publish", "--commit", w.B, "--tree", w.repo, "--message", "release B", *more, **extra)
+        if not any(b["buildProfile"] == "store" and b["status"] == "FINISHED" for b in w.load()["builds"]):
+            installed(w, "1.4.0", "1.3.2")
+        return w.tool("direct_update.py", "publish", "--commit", w.B, "--tree", w.repo, "--message", "release B",
+                      "--store-build-paths", NATIVE, *more, **extra)
+
+    def test_no_version_is_reached_whose_store_build_lacks_what_changed_since(self):
+        w = World(self)
+        w.B = w.commit("B2", ("mobile/ios/Podfile", "a native part\n"))
+        installed(w, "1.4.0")
+        p = self.publish(w, "--stage")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("mobile/ios/Podfile changed, which only a store build can deliver", p.last)
+        self.assertIn("version 1.4.0", p.last)          # the version the commit declares is checked too
+        self.assertEqual((w.eas("env:exec"), w.eas("update")), ([], []))
+        w = World(self)
+        installed(w, "1.4.0")
+        p = self.publish(w, "--stage", "--runtimes", "1.4.0 1.2.0")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("Expo names no finished ios store build of version 1.2.0", p.last)
+        self.assertEqual(w.eas("update"), [])
+        w = World(self)
+        installed(w, "1.4.0", built_from=w.B)
+        p = w.tool("direct_update.py", "publish", "--commit", w.B, "--tree", w.repo, "--message", "release B", "--stage")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)    # the paths must be said
+        self.assertEqual(self.publish(w, "--stage").returncode, 0)
+
+    def test_a_staged_publish_that_did_not_finish_is_never_made_live_in_part(self):
+        w = World(self)
+        p = self.publish(w, "--stage", "--runtimes", "1.4.0 1.3.2", STUB_PUBLISH_FAILS_AT="3")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        p = w.tool("direct_update.py", "promote", "--message", "release B", "--server-runs", w.B)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("1.3.2/ios, 1.3.2/android never staged", p.last)
+        self.assertEqual(w.eas("update:republish"), [])
+        self.assertEqual(self.publish(w, "--stage", "--runtimes", "1.4.0 1.3.2").returncode, 0)
+        p = w.tool("direct_update.py", "promote", "--message", "release B", "--server-runs", w.B)
+        self.assertEqual((p.returncode, len(w.eas("update:republish"))), (0, 4), p.stdout + p.stderr)
 
     def test_a_dry_run_packs_and_publishes_nothing(self):
         w = World(self)

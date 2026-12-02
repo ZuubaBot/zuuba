@@ -69,6 +69,19 @@ def tree_at(tree, commit, besides=()):
                       % (tree, ", ".join(line[3:] for line in dirty.splitlines()[:5])))
 
 
+def report_left(tree, besides=()):
+    """What the build left changed in the tree, said by name. A build of the
+    app can stamp files in the tree it was given, and one such file has held a
+    secret: a session that later commits the tree would publish it."""
+    p = g.git(tree, "status", "--porcelain", check=False)
+    left = [line[3:] for line in p.stdout.splitlines()
+            if line.strip() and not any(line[3:].startswith(folder.rstrip("/") + "/") for folder in besides)]
+    if left:
+        say("note: the run left files changed in the tree (%s). Never commit them: such a file can hold a secret. "
+            "Leave them for the user, and say so in the report" % ", ".join(left[:10]))
+    return left
+
+
 def server_landed(repo, commit, args):
     """The apps go out after the server they call, never before. An app that
     reaches a phone first calls something production does not have, and an app
