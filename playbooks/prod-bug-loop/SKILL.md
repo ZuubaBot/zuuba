@@ -23,11 +23,11 @@ No step is skipped and none is taken out of order. A fix written before the caus
 
 These hold at every step.
 
-1. **You only read production.** The error and usage tools through their readers (`monitoring.errors_from`, `monitoring.usage_from`). Stored data only by the way the project has written down for reading it (`rulebooks.project_instructions` points to it), with the connection itself set to refuse writes wherever it can be. If the project has no written way, do not build one: ask.
-2. **You never change production data.** Not one record, not "just to test". A repair of data that is already wrong is the user's call, for that one repair, and it is proposed in your report, never run. Where the product has a job of its own that rebuilds the data, propose running that job over editing records by hand.
-3. **Not every read is harmless.** Some requests that look like reads finish a setup step, move an account along, or send a message. Read the code behind a request before you replay it in production. In doubt, read the same state from stored data.
-4. **Seeing production as one customer sees it means signing in as them.** For an account the profile lists in `monitoring.sign_in_accounts` you may, without asking. For any other account it is the user's call, each time. Either way: for a short time, recorded nowhere, and looking only. Never press anything that deletes, publishes, pays or sends.
-5. **Customers' records stay in production.** Build a reproduction from data shaped like theirs, not from a copy of it, unless the user says otherwise.
+1. **You only read production.** The error and usage tools through their readers (`monitoring.errors_from`, `monitoring.usage_from`). Stored data through the production data playbook (`routing.orders`), which says how it is reached and what may be read.
+2. **You never change production data.** Not one record, not "just to test". A repair of records the fault left wrong is prepared the way the production data playbook, "A write to production", says, proposed in your report, and never run from here.
+3. **Not every read is harmless.** Some requests that look like reads finish a setup step, move an account along, or send a message; the project's notes on its production data list the ones it knows (`cloud.production_data.notes`). Read the code behind a request before you replay it in production. In doubt, read the same state from stored data.
+4. **Seeing production as one customer sees it means signing in as them.** For an account the profile lists in `monitoring.sign_in_accounts` you may, without asking. For any other account it is the user's call, each time. Either way: for a short time, recorded nowhere, and looking only. Never press anything that deletes, publishes, pays or sends. "Seeing it as the customer sees it", in step 1, says how.
+5. **Customers' records stay in production.** A reproduction is built from data shaped like theirs (the production data playbook, "What may be read").
 6. **Never a name or an id from memory.** Check the names of tables and fields against the files that define them. Look up an account's ids live, every run: they drift.
 7. **A secret is never written down:** not in a file, a change, a report or a message.
 8. **Never widen access to production to make a read work.** A read that cannot connect is reported, not worked round.
@@ -60,9 +60,20 @@ Write the fault in one line: "On <surface>, at <screen>, <who> sees <what>; expe
 | Evidence | What it tells you |
 |---|---|
 | The records the code reads, for that account and that day | Whether the data is there, and in the shape the code expects |
+| What the server answers that account, for the exact request the screen makes | Whether the fault is in the answer, or in what the screen does with it |
+| The screen itself, signed in as that account | The state the customer sees, step by step, for a fault on a website |
 | The error tools, for that time, that account and those words | A matching trace usually names the file and the line |
 | The usage tools | How many others hit the same screen, and whether they fail too |
 | The release records around when it began (the tags that start with `release.tag_prefix`) | Whether a release brought it, and which change |
+
+### Seeing it as the customer sees it
+
+The two middle rows need a sign-in as that account (rule 4).
+
+- **The sign-in comes from the project's own command,** `monitoring.sign_in_command`, for the account and for minutes, not hours. Without it, ask. Never make one yourself from the product's own signing secret.
+- **A sign-in is a secret.** Use it and let it end. It goes into no file, log, change, report or message; take a fresh one rather than keep one.
+- **Ask the server what the screen asks,** with the same request, and compare its answer with what the screen should show. The same server answers the website and the apps, so this works for a fault in the apps too. Only requests you have read the code behind (rule 3).
+- **The apps on a phone cannot be driven this way.** For them, the server's answer, the stored data and the error tools are the evidence.
 
 **Then narrow.** Hold the evidence against each guess. Confirm one, or write new guesses from what the evidence showed and go round again. Say each round in one line: "round 2: guess 1 killed (the records are there); new guess 4: the screen hides the list when it holds a single entry."
 
@@ -71,7 +82,7 @@ Write the fault in one line: "On <surface>, at <screen>, <who> sees <what>; expe
 
 **Then make it happen at will, outside production:** a test, or the product running on your machine with data shaped like the affected account's, showing the same symptom for the reason you found. That is the reproduction. Until you have it, you have a theory.
 
-If it will not reproduce outside production, the difference is itself evidence: other data, another setting, the version production runs. Find the difference. If it still cannot be reproduced, say so plainly and stop as above. The user or the manager decides whether a fix may go ahead on evidence alone.
+If it will not reproduce outside production, the difference is itself evidence: other data, another setting, the version production runs. Find the difference. Something switched on only in production (a setting, a feature switch, a tool) is a suspect: take the same steps where it is off. The same fault there rules it out. If it still cannot be reproduced, say so plainly and stop as above. The user or the manager decides whether a fix may go ahead on evidence alone.
 
 ## Step 2: find the cause, not the nearest symptom
 
@@ -101,7 +112,9 @@ The fix is a normal change. Build it, check it and have it reviewed the way the 
 4. **Say what kind of change it is.** A fix that changes stored data or how people sign in, or that touches a subject in `monitoring.always_ask`, gets the review the workflow rulebook, "When a change needs its own reviewer", gives it. Being urgent waives nothing.
 5. **Say what must be released** for the fix to reach users: which surfaces, and whether the apps. The playbook for what a release touches (`routing.orders`) says how to tell.
 
-If records in production are already wrong because of the fault, mending them is not part of the change. List what is affected with a read, propose the repair, and leave it for the user.
+If records in production are already wrong because of the fault, mending them is not part of the change. List what is affected with a read, propose the repair (rule 2), and leave it for the user.
+
+If the fix changes the shape of stored data, it also follows the playbook for a change to stored data (`routing.orders`).
 
 ## Step 4: prove it
 
