@@ -1,6 +1,6 @@
-# Draft: Guards added to the mobile release after a step-by-step comparison with the source
+# 0037: Guards added to the mobile release after a step-by-step comparison with the source
 
-Drafted 2026-12-02 by the stream that compared the source product's store-submission and direct-update skills with `packs/go-live/mobile/` and `0032-mobile-release.md`. The integrator numbers it. Nothing in it has been run against a real store or a real Expo account.
+Decided 2026-12-02, on the owner's word that the first project's skills belong in Zuuba, by the work that compared the source product's store-submission and direct-update skills with `packs/go-live/mobile/` and `0032-mobile-release.md`. Nothing in it has been run against a real store or a real Expo account.
 
 ## Decision
 

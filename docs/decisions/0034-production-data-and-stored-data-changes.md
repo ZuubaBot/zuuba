@@ -1,6 +1,6 @@
-# Draft: production's stored data and changes to its shape ship as playbooks
+# 0034: Production's stored data and changes to its shape ship as playbooks
 
-Drafted 2026-12-02 by the stream that brought the first project's production-data skills into Zuuba. A draft: the integrator numbers it.
+Decided 2026-12-02, on the owner's word that the first project's skills belong in Zuuba, by the work that brought the first project's production-data skills into Zuuba.
 
 It changes two rows of `0012-stack-bound-playbooks.md` ("Reading production's database directly" and "Writing one database's migrations") and settles what that record left to later steps: where a project says how production's stored data is read. The owner has since said that every skill the first project has and Zuuba lacks belongs in Zuuba.
 
@@ -39,6 +39,6 @@ Nothing outside was read: neither playbook names a tool, a store or a provider, 
 
 - **The settings.** `cloud.production_data.read`, `.close`, `.write`, `.notes` and `monitoring.sign_in_command` are proposed and not yet in the profile format. Two default routes are proposed: `production_data` and `stored_data_change` under `routing.orders`.
 - **A command for the supported stack.** The go-live pack keeps an operator's door to the database. A `read` and `close` for that door belong beside the pack's release tools, once they have been run on a real account. Until then a project writes its own.
-- **A Zuuba guard for the two checks that need no knowledge of the store:** a clash of numbers among files under `release.stored_data_paths`, and an edit to one that has landed. Both need only git and the profile. Not built: the engine is the integrator's.
+- **A Zuuba guard for the two checks that need no knowledge of the store:** a clash of numbers among files under `release.stored_data_paths`, and an edit to one that has landed. Both need only git and the profile. Not built yet.
 - **The release manager's hat** could propose every release that carries a removing step, whatever releasing has earned. Today the worker asks before such a change lands, which comes first.
 - **More than one store.** One `cloud.production_data` is what one `cloud.database` allows.

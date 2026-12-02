@@ -1,6 +1,6 @@
-# Draft: Running the app on a device, and the device-testing pack
+# 0035: Running the app on a device, and the device-testing pack
 
-Drafted 2026-12-02 by the stream that brought the source product's device-testing skill into Zuuba. The integrator numbers it. Nothing in it has been run through Zuuba.
+Decided 2026-12-02, on the owner's word that the first project's skills belong in Zuuba, by the work that brought the source product's device-testing skill into Zuuba. Nothing in it has been run through Zuuba.
 
 ## Decision
 

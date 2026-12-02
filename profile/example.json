@@ -131,7 +131,7 @@
       "guards": [
         {
           "name": "migrations",
-          "command": "node scripts/check-migrations.mjs",
+          "command": "node scripts/check-data-change-order.mjs",
           "paths": [
             "db/migrations/"
           ]
@@ -171,7 +171,8 @@
       "plans": "docs/plans",
       "sign_offs": "docs/qa",
       "ux_reviews": "docs/ux",
-      "announcements": "docs/announcements"
+      "announcements": "docs/announcements",
+      "mockups": "docs/mockups"
     },
     "worktrees": {
       "idle_hours": 3

@@ -104,6 +104,7 @@ When every `auto` row is green by its own test file and the fixes have settled, 
 
 - **Red reopens step 4:** fix, run that one test file, then take the full run again on the changed code.
 - **No verdict until it is green.**
+- **If the feature changes the apps and the project has a device suite,** take the feature's one end-to-end run on a device as well, by the `device-test` playbook, once, after the full run is green. A row it proves passes only on a flow that passed the first time.
 - **Asked for the automated half only:** this one run is the whole of it. Nothing from end to end is run.
 
 ### Say what did not run, every time

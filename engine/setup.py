@@ -38,7 +38,8 @@ ZONE_LINK = "/etc/localtime"
 # tree, the folders its playbooks write documents into), so nothing need be
 # there beforehand.
 WRITTEN_LATER = ("code_home.merge.batch_worktree", "code_home.documents.specs", "code_home.documents.plans",
-                 "code_home.documents.sign_offs", "code_home.documents.ux_reviews", "rulebooks.decisions")
+                 "code_home.documents.sign_offs", "code_home.documents.ux_reviews",
+                 "code_home.documents.mockups", "code_home.documents.announcements", "rulebooks.decisions")
 
 
 def short(name):

@@ -560,6 +560,10 @@
             "announcements": {
               "$ref": "#/$defs/path",
               "description": "Optional. Where each announcement sent to your customers is recorded, one file each. Needed when Zuuba drafts announcements."
+            },
+            "mockups": {
+              "$ref": "#/$defs/path",
+              "description": "Mockups: the options shown to the user before a feature is built, their build notes, and the one chosen."
             }
           }
         },

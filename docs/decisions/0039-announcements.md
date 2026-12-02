@@ -1,6 +1,6 @@
-# Draft: Announcements to customers, drafted and sent
+# 0039: Announcements to customers, drafted and sent
 
-Drafted 2026-12-02 by the stream that brought the first project's announcement skills into Zuuba. Not yet confirmed by the owner. The integrator numbers it.
+Decided 2026-12-02, on the owner's word that the first project's skills belong in Zuuba, by the work that brought the first project's announcement skills into Zuuba.
 
 **Nothing in it has been run against a real email service.** The pack is tested against a stand-in for the service, written from its current documentation.
 

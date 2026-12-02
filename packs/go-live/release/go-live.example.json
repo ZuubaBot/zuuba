@@ -54,7 +54,7 @@
         "data_change": {
           "task_definition": "deploy/api-migrate-task.json",
           "container": "migrate",
-          "guard": "node scripts/check-migrations.mjs",
+          "guard": "node scripts/check-data-change-order.mjs",
           "capacity_provider": "FARGATE"
         }
       },

@@ -88,7 +88,7 @@ Almost all of this can be read.
 | `code_home.review.own_reviewer_over_lines`, `code_home.review.own_reviewer_from_files`, `code_home.review.large_change_lines`, `code_home.review.largest_change_lines` | Default. | The sizes Zuuba ran on. A project changes them after it has seen a few reviews, not before. |
 | `code_home.review.risk_paths` | Read where stored data is changed, where signing in and permissions are decided, and where money is handled. Propose the folders; the user confirms. | Never empty on a product with customers. These are the places where a small change does the most harm. |
 | `code_home.review.not_code` | Default, and add what the project generates: files marked as generated, lock files, recorded test output. | What is left out when a change is measured. A generated file would make every change look large. |
-| `code_home.documents` | Read where the project already keeps specs, plans and test notes. | Default folders where it keeps none. The playbooks write there. |
+| `code_home.documents` | Read where the project already keeps specs, plans, test notes and mockups. | Default folders where it keeps none. The playbooks write there. |
 | `code_home.documents.announcements` | Read for a folder of past announcements. | `docs/announcements`, when Zuuba drafts announcements. |
 | `code_home.worktrees.idle_hours`, `code_home.commits.vague_subject_lines`, `code_home.commits.vague_subject_files` | Default. | Proven values. |
 | `code_home.ledger.label` | Default. | One label of Zuuba's own, so its list never mixes with issues the project already has. |

@@ -36,3 +36,6 @@ This is "advise broadly, automate narrowly" (`docs/founding.md`). The architect 
 | `go-live/` | Cloud setup | Amazon Web Services, one architecture (`go-live/cloud/`) | Written and tested against a stand-in. Never run against a real account. |
 | `go-live/` | A server-side release | The same stack, from a machine or through the code host (`go-live/release/`) | Written and tested against stand-ins. Never run on a real account. |
 | `go-live/` | A mobile release | Expo's services, for the App Store and Google Play (`go-live/mobile/`) | Written and tested against stand-ins. Never run on a real store. |
+| `device-testing/` | Driving the app's end-to-end flows on a device | Maestro (`device-testing/run-maestro/`) | Written and tested against stand-ins. Never run through Zuuba. |
+| `help-video/` | Recording a help video | Maestro with iOS simulators; Playwright with Chromium; Kokoro; ffmpeg | The recorder's steps are written from a live project's practice. Its tools are not ported yet. |
+| `email/` | Sending announcements to customers | Resend, through its broadcasts (`email/send-resend/`) | Written and tested against a stand-in. Never run on a real account. |

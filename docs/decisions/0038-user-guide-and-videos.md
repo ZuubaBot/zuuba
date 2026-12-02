@@ -1,6 +1,6 @@
-# Draft: the user guide moves with the code, and help videos are drafts the user publishes
+# 0038: The user guide moves with the code, and help videos are drafts the user publishes
 
-Drafted 2026-12-02 by the stream that brought the first project's in-app guide and its help videos into Zuuba. A draft: the integrator numbers it.
+Decided 2026-12-02, on the owner's word that the first project's skills belong in Zuuba, by the work that brought the first project's in-app guide and its help videos into Zuuba.
 
 ## Decision
 

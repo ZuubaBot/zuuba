@@ -73,7 +73,8 @@
       "specs": "docs/specs",
       "plans": "docs/plans",
       "sign_offs": "docs/qa",
-      "ux_reviews": "docs/ux"
+      "ux_reviews": "docs/ux",
+      "mockups": "docs/mockups"
     },
     "worktrees": {
       "idle_hours": 3
@@ -102,7 +103,9 @@
       "deploy_impact": "deploy-impact",
       "production_data": "production-data",
       "stored_data_change": "stored-data-change",
-      "help_video": "help-video"
+      "help_video": "help-video",
+      "mockup": "mockup",
+      "device_test": "device-test"
     },
     "procedures": {
       "deploy": "deploy",

@@ -1,6 +1,6 @@
-# Draft: A mockup playbook ships, and mockups are kept in the project
+# 0036: A mockup playbook ships, and mockups are kept in the project
 
-Drafted 2026-12-02 by the stream that brought the source product's mockup skill into Zuuba. The integrator numbers it. It fills in what `0014-local-changes-and-mockup.md` left to later steps ("a general mockup playbook"), on the owner's word that the source's skills belong in Zuuba.
+Decided 2026-12-02, on the owner's word that the first project's skills belong in Zuuba, by the work that brought the source product's mockup skill into Zuuba. It fills in what `0014-local-changes-and-mockup.md` left to later steps ("a general mockup playbook"), on the owner's word that the source's skills belong in Zuuba.
 
 ## Decision
 

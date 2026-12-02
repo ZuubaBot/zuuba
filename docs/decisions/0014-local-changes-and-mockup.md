@@ -20,3 +20,7 @@ Decided 2026-11-30, in step 4 of `docs/founding.md`.
 
 - **A general mockup playbook,** once the profile can say where a project's design standard, theme and component catalogue are, and a driver can put a page in front of the user. The lessons to keep: build on the nearest real screen, never on a blank template; never invent a component where one exists; two views that truly differ, or "today" and "after" for a review; the user picks, never the worker; the build notes carry the surface matrix.
 - **Whether `merge-local-changes` should be renamed** to match the words the rest of Zuuba uses ("land"). It keeps its name for now so that the first project's users find it.
+
+## Changed since
+
+- 0036: the mockup playbook ships, and mockups are kept in the project (`code_home.documents.mockups`).
