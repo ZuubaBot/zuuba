@@ -76,3 +76,4 @@ Left out on purpose: <features switched off; anything you were unsure of>
 - If you saved the blocks to files so another job can take them by path, give each path.
 - As a worker, this is your `DONE`. Then the three parts: what was done, follow-ups, recommendations.
 - **You do not hand the text to a store, an email or a page yourself.** If the user says to use it, the job that publishes does that, under its own rules.
+- **An email to customers about what is new** is the announcement draft playbook's. It starts from these notes for its range and applies a stricter test of who can open each feature (its steps 1 and 2).
