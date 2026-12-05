@@ -17,8 +17,8 @@ Decided 2026-12-05, on the owner's word, after a review of whether Zuuba fits th
 1. **A hard building task runs the same model as building, at a higher effort.** The driver proposes it (`build_hard`). One model still builds, whatever the size; raising a size now changes what the retry runs on. A cheaper model for small tasks stays the user's choice.
 2. **A resumed worker carries on with the model, effort and advisor it was started on.** The engine records them when it starts a worker and passes them again on `resume`. A worker recorded before this resumes as it always did.
 3. **A worker is told its job and size when it starts,** and `zuuba context` lists the model and effort of every kind of job, the profile's fallbacks taken. The workflow rulebook says to start a helper from that list.
-4. **Every kind of work a playbook does has a kind of job,** in one table: the workflow rulebook, "Which kind of job does what". The manager's hat points at it instead of keeping a copy.
-5. **Setup always asks the user to review the model and effort for each kind of job,** on both ways in, and whether they want to change any. A driver carries the names its tool takes (`MODELS`, `EFFORTS`) for a user who does. The strongest model is not proposed or offered for review: the owner judged it too expensive for what it would add.
+4. **Every kind of work a playbook does has a kind of job,** in one table: the workflow rulebook, "Which kind of job does what". The manager's hat points at it instead of keeping a copy, and the format's description of each job says what kind of work it is without listing the table again.
+5. **Setup always asks the user to review the model and effort for each kind of job,** on both ways in, and whether they want to change any. A driver carries the names its tool takes (`MODELS`, `EFFORTS`) for a user who does. Setup recommends the proposal and never a model or an effort it does not hold. The strongest model is not proposed or recommended for review: the owner judged it too expensive. It stays among the names a user may choose.
 6. **Error triage is proposed at medium effort** on the same model.
 
 ## Why
@@ -34,12 +34,13 @@ Decided 2026-12-05, on the owner's word, after a review of whether Zuuba fits th
 ## Verified before designing
 
 - Claude Code's documentation, read 2026-12-05 (model configuration, the command line, background sessions, helpers, the advisor): the model names and what each stands for today; the effort levels, and that the current models default to medium when none is given; that a resumed session keeps the model it was saved on, and that nothing is said of effort; that a helper given no model or effort takes its parent's; that the advisor is still experimental.
-- Claude Code 2.1.337 on the owner's machine: a resume with a model, an effort and an advisor named is accepted (it went on to say no such session existed).
+- Claude Code 2.1.337 on the owner's machine: the command line accepts a resume with a model, an effort and an advisor named. It was tried against a session that did not exist, so it went no further than saying so.
 - Anthropic's price table, as Claude Code's reference for its API carried it on 2026-12-05: the strongest model at twice the per-token price of the default.
 
 ## Not verified
 
 - Whether a resumed background session keeps its effort when none is given. It no longer matters to Zuuba, which always gives one.
+- A real session resumed with an advisor named. The advisor's flag is not in the tool's own help; if a resume refused it, a worker with an advisor could not be resumed. Starting a session with it is in daily use.
 - That medium effort sorts errors better than low. It is a judgement on cost, not a measurement.
 
 ## Left to later steps

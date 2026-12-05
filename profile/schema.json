@@ -307,7 +307,7 @@
         },
         "jobs": {
           "type": "object",
-          "description": "The model for each kind of job. Model and effort names belong to the chosen tool and are passed to its driver unchanged.",
+          "description": "The model and effort for each kind of job. Which work runs as which kind is the workflow rulebook's table, \"Which kind of job does what\". Model and effort names belong to the chosen tool and are passed to its driver unchanged.",
           "additionalProperties": false,
           "required": [
             "manager",
@@ -326,7 +326,7 @@
             },
             "build": {
               "$ref": "#/$defs/job",
-              "description": "Building, and every round of fixes. The manager sizes each task; this is the model for one of ordinary size."
+              "description": "Building: any work that changes the product, and every round of fixes. The manager sizes each task; this is the model for one of ordinary size."
             },
             "build_small": {
               "$ref": "#/$defs/job",
@@ -338,11 +338,11 @@
             },
             "review": {
               "$ref": "#/$defs/job",
-              "description": "Reviewing a change. Falls back to build."
+              "description": "Judging work before it lands or is released: every review of a change, and what a release would touch. Falls back to build."
             },
             "procedure": {
               "$ref": "#/$defs/job",
-              "description": "Running a written procedure with no engineering in it: a release, housekeeping, a lookup."
+              "description": "Following a written procedure with no engineering in it: a release, release notes, an announcement, a full read of production errors, a look-up."
             },
             "log_reading": {
               "$ref": "#/$defs/job",
@@ -354,7 +354,7 @@
             },
             "research": {
               "$ref": "#/$defs/job",
-              "description": "Market research and vetting a roadmap. Falls back to build."
+              "description": "Research and judgement that changes nothing: market research, vetting a roadmap or an idea and writing its spec, reviewing how well a screen or a flow does its job. Falls back to build."
             }
           }
         }

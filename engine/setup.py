@@ -145,7 +145,7 @@ def read(args):
     if tool:
         note("ai_tool.driver", tool, "--tool" if args.tool else "the one AI tool Zuuba ships a driver for")
         if tools[tool]["jobs"]:
-            note("ai_tool.jobs", tools[tool]["jobs"], "the models this tool's driver proposes: the ones Zuuba was built with")
+            note("ai_tool.jobs", tools[tool]["jobs"], "the models and efforts this tool's driver proposes: the ones Zuuba was built with")
         first = next((f for f in tools[tool]["reads_first"] if os.path.isfile(os.path.join(checkout, f))), None)
         if first:
             note("rulebooks.project_instructions", first, "the file this AI tool reads first in a project, found in the checkout")

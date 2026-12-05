@@ -128,7 +128,7 @@ The profile says which model and effort do each kind of job (`ai_tool.jobs`). Th
 | The first review of a change, and every re-review of its fixes | `review` |
 | Saying what a release would touch, and whether releasing part of it alone is safe | `review` |
 | Running a written procedure with no engineering in it: a release, housekeeping in git, an inventory, a look-up, the app's flows on a device | `procedure` |
-| Writing release notes; drafting an announcement; sending one the user approved | `procedure` |
+| Writing release notes; drafting an announcement; sending one the user approved; reading production errors in full, for the morning report or when the user asks | `procedure` |
 | Reading and sorting production errors and support tickets on a schedule | `log_reading` |
 | Market research; vetting a roadmap; vetting an idea and writing its product spec; reviewing how well a screen or a flow does its job | `research` |
 
