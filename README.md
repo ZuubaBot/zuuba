@@ -44,7 +44,7 @@ Update Zuuba: run git pull in ~/zuuba, then run zuuba up in this project and sho
    ~/zuuba/bin/zuuba up --check
    ```
 
-3. **Bring the machine up.** Before your project has a profile, this puts the `zuuba` command and the playbooks in place and stops:
+3. **Bring the machine up.** Before your project has a profile, this puts the `zuuba` command and the playbooks in place and stops. If your Python came from python.org and its certificate installer never ran, it runs that installer, so Zuuba can reach Telegram:
 
    ```
    ~/zuuba/bin/zuuba up

@@ -73,6 +73,7 @@ The engine hands `save_secret` and `pair` only what the user typed at the machin
 | `run_job(job)` | Run the job once, now, the way the machine's own job runner runs it on its schedule, with the job runner's surroundings and not the caller's. Return `{"asked", "error"}`; the caller watches for what the job did. |
 | `put_on_path(name, target, check=False)` | Make `name` a command every shell on the machine finds, as a link to `target`. Never replace a file. Rows; the row also carries `folder`, where the command is. |
 | `install_program(program, packages=None, check=False)` | Make sure a program another driver needs is installed, with the machine's package manager and the package `packages` names for it. With no package manager, installing is the user's. Rows. |
+| `trust_roots(check=False)` | Make sure the Python the `zuuba` command runs on trusts the web's root certificates, so that it can reach the chat channel and every other web service. Fix it only the way that Python's own installer provides; otherwise it is the user's. Rows. |
 
 ## Rows
 

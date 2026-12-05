@@ -3,7 +3,8 @@
 Everything Zuuba knows about macOS is in this file: how free memory is read,
 how the machine is kept awake, how a job is made to run every few minutes
 (launchd), where a command goes so that every shell finds it, and how a
-missing program is installed (Homebrew). The engine calls the functions listed in drivers/README.md and
+missing program is installed (Homebrew), and how a python.org Python is given
+its root certificates. The engine calls the functions listed in drivers/README.md and
 nothing else.
 
 Settings (environment):
@@ -13,6 +14,7 @@ Settings (environment):
   ZUUBA_LAUNCH_AGENTS_DIR  where job files are written (tests)
   ZUUBA_NO_LAUNCHCTL       write the job file but do not load it (tests)
   ZUUBA_LAUNCHCTL          the launchctl binary (tests)
+  ZUUBA_APPLICATIONS_DIR   where a python.org Python's certificate installer is looked for (tests)
 """
 
 import os
@@ -219,3 +221,39 @@ def install_program(program, packages=None, check=False):
                      % (package, (p.stderr or p.stdout).strip().splitlines()[-1][:200] if (p.stderr or p.stdout).strip()
                         else "it gave no reason"))]
     return [_row(what, "changed", "installed %s with Homebrew" % package)]
+
+
+def _trusts_roots():
+    """Does the Python this runs on trust the web's root certificates of its
+    own? A Python from python.org trusts none until its certificate
+    installer has run, and then cannot reach any web service."""
+    import ssl
+    if ssl.create_default_context().cert_store_stats().get("x509_ca"):
+        return True
+    folder = ssl.get_default_verify_paths().capath
+    return bool(folder and os.path.isdir(folder) and os.listdir(folder))
+
+
+def trust_roots(check=False):
+    """Make sure the Python the `zuuba` command runs on trusts the web's root
+    certificates. A python.org Python ships a certificate installer beside
+    it in Applications; that is run, and nothing else is."""
+    what, python = "this Python's certificates", sys.executable
+    if _trusts_roots():
+        return [_row(what, "ok", "%s trusts the web's certificates" % python)]
+    version = "%d.%d" % sys.version_info[:2]
+    fixer = os.path.join(os.environ.get("ZUUBA_APPLICATIONS_DIR") or "/Applications", "Python " + version,
+                         "Install Certificates.command")
+    if not os.path.isfile(fixer):
+        return [_row(what, "todo", "%s trusts no root certificates, so it cannot reach the chat channel or any web "
+                                   "service, and it has no certificate installer beside it. Install Python %s from "
+                                   "python.org, or point SSL_CERT_FILE at a certificate bundle, then run this again"
+                     % (python, version))]
+    if check:
+        return [_row(what, "would", "%s trusts no root certificates (would run %s)" % (python, fixer))]
+    p = _run(["/bin/sh", fixer])
+    if p.returncode != 0 or not _trusts_roots():
+        said = (p.stderr or p.stdout).strip().splitlines()
+        return [_row(what, "failed", "%s did not give %s its certificates: %s"
+                     % (fixer, python, said[-1][:200] if said else "it gave no reason"))]
+    return [_row(what, "changed", "ran %s: %s now trusts the web's certificates" % (fixer, python))]
