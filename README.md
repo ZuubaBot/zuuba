@@ -106,11 +106,11 @@ The quick way is at the top of this page: [Get started right away](#get-started-
    zuuba up --name <machine>
    ```
 
-   It asks you for two things at the terminal, and only there: the token of a Telegram bot you create with BotFather, and the code that bot sends your phone. Neither is ever taken from a message.
+   It asks you for two things at the terminal, and only there: the token of a Telegram bot you create with BotFather, and the code that bot sends your phone. Neither is ever taken from a message. On a machine where the bot and your phone are already set up, it asks for nothing.
 
 6. **Say hello.** Message your bot `status`. From then on, tell it what you want built.
 
-A second machine is the same: clone Zuuba there and run `zuuba up --name <its name>`. Running `zuuba up` again at any time brings a machine up to date. `zuuba --help` lists every command, and `zuuba health` shows where your project stands.
+A second machine is the same: clone Zuuba there and run `zuuba up --name <its name>`. Bring up the machine your profile puts in charge first: a machine that stands by, brought up before it, waits and starts nothing. To let Zuuba read your error and usage tools, give each machine its own read-only keys, as the monitoring pack says under ["Where access is kept"](packs/monitoring/README.md#where-access-is-kept). Running `zuuba up` again at any time brings a machine up to date. `zuuba --help` lists every command, and `zuuba health` shows where your project stands.
 
 ## How it is built
 
