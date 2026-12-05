@@ -67,6 +67,9 @@ instead of in a model's judgement:
                        its relay), wait till it is gone, start a fresh one
                        through one watch pass (same lease, no failover)
   pair CODE            approve the code the chat channel sent you
+  say [TEXT] [--reply-to ID]   send the user a message written in Markdown,
+                       formatted the way the chat channel shows it (TEXT, or
+                       standard input when it is left out)
   watch                every few minutes from a background job: hold the lease
                        and keep the manager up, or stand by with the relay and
                        take over when the lease goes stale
@@ -124,6 +127,7 @@ import failover  # noqa: E402
 import gitguard  # noqa: E402
 import health  # noqa: E402
 import merge  # noqa: E402
+import refs  # noqa: E402
 import review  # noqa: E402
 import setup  # noqa: E402
 import shared  # noqa: E402
@@ -165,6 +169,17 @@ def cmd_pair(ctx, args):
         fail(str(e), 2)
 
 
+def cmd_say(ctx, args):
+    text = args.text if args.text is not None else sys.stdin.read()
+    if not text.strip():
+        fail("nothing to say: give the message, or pipe it in", 2)
+    try:
+        _, lease = refs.read(ctx.checkout, refs.LEASE)
+    except RuntimeError:
+        lease = None
+    out(ctx.answer(ctx.chat.send(text, failover.owner_id(ctx, lease), ctx.chat_dir, reply_to=args.reply_to)))
+
+
 HANDLERS = {
     "context": cmd_context, "profile": cmd_profile, "clock": timing.cmd_clock, "health": health.cmd_health,
     "load": cmd_load,
@@ -172,7 +187,8 @@ HANDLERS = {
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
     "power": shared.cmd_power, "hold": shared.cmd_hold, "start": workers.cmd_start,
-    "restart": failover.cmd_restart, "pair": cmd_pair, "watch": failover.cmd_watch, "lease": failover.cmd_lease,
+    "restart": failover.cmd_restart, "pair": cmd_pair, "say": cmd_say, "watch": failover.cmd_watch,
+    "lease": failover.cmd_lease,
     "install": failover.cmd_install, "rename": failover.cmd_rename,
     "checks": checks.cmd_checks, "review": review.cmd_review, "worktrees": worktrees.cmd_worktrees,
     "guard": gitguard.cmd_guard,
@@ -247,6 +263,9 @@ def parser():
     rs.add_argument("--dry-run", action="store_true", help="say what would be stopped; stop and start nothing")
     pp = sub.add_parser("pair")
     pp.add_argument("code")
+    sy = sub.add_parser("say")
+    sy.add_argument("text", nargs="?", help="the message; read from standard input when left out")
+    sy.add_argument("--reply-to", help="the id of the user's message this answers")
     wp = sub.add_parser("watch")
     wp.add_argument("--dry-run", action="store_true", help="move the lease but start and stop nothing")
     lp = sub.add_parser("lease")

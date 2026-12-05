@@ -33,7 +33,7 @@ INTERFACE = {
                 "watch_hint", "channel",
                 # what a machine needs before a session there can be Zuuba's (up.py)
                 "ready", "update", "install_skills", "install_hooks", "prepare_channel", "link_machines"),
-    "chat_channel": ("pair", "owner", "ensure_access", "notify",
+    "chat_channel": ("pair", "owner", "ensure_access", "notify", "send",
                      "secret_status", "save_secret", "instructions"),
     "machine": ("free_memory_percent", "keep_awake", "python_for_jobs", "install_job",
                 "this_machine", "job_status", "run_job", "put_on_path", "install_program"),

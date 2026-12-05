@@ -2,8 +2,8 @@
 
 Everything Zuuba knows about Telegram is in this file: how a phone is paired
 with the bot, who may message it, where the bot's token is kept and how to
-tell that it works, and how to send a message when no session is there to do
-it. The engine calls the functions listed in drivers/README.md and
+tell that it works, how to send a message when no session is there to do it,
+and how the Markdown the manager writes becomes Telegram's own formatting. The engine calls the functions listed in drivers/README.md and
 nothing else.
 
 The bot's token and the list of who may message it are in a state folder the
@@ -16,6 +16,7 @@ Settings (environment):
   ZUUBA_TELEGRAM_API   the Bot API's address (tests)
 """
 
+import html
 import json
 import os
 import re
@@ -189,3 +190,188 @@ def notify(text, owner_id, state_dir):
             return r.status == 200
     except OSError:
         return False
+
+
+# --- the manager's messages, formatted --------------------------------------------
+#
+# The manager writes the Markdown an AI writes anyway. Telegram shows that as
+# raw asterisks and pipes, and its own Markdown dialect refuses a message over
+# one unescaped full stop. So the Markdown is turned into the small set of HTML
+# Telegram reads (b, i, s, code, pre, a, blockquote), where only &, < and > need
+# escaping, and a message Telegram still refuses goes again as the plain text
+# it was written as. Headings become a bold line, list items a bullet, a table
+# a block of aligned columns.
+
+LIMIT = 4096   # Telegram's longest message, in characters
+
+_FENCE = re.compile(r"^\s*(```|~~~)\s*([\w+-]*)\s*$")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+_BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+_RULE = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
+_QUOTE = re.compile(r"^\s{0,3}>\s?(.*)$")
+_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_INLINE = [
+    (re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*"), "b"),
+    (re.compile(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"), "b"),
+    (re.compile(r"~~(?=\S)(.+?)(?<=\S)~~"), "s"),
+    (re.compile(r"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])"), "i"),
+    (re.compile(r"(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])"), "i"),
+]
+
+
+def _inline(text):
+    """One line of Markdown as Telegram HTML. Code and links are set aside
+    first so nothing inside them is read as formatting."""
+    kept = []
+
+    def keep(fragment):
+        kept.append(fragment)
+        return "\x00%d\x00" % (len(kept) - 1)
+
+    text = re.sub(r"`([^`\n]+)`", lambda m: keep("<code>%s</code>" % html.escape(m.group(1), quote=False)), text)
+    text = re.sub(r"\[([^\]\n]+)\]\((https?://[^\s)]+|mailto:[^\s)]+|tg://[^\s)]+)\)",
+                  lambda m: keep('<a href="%s">%s</a>' % (html.escape(m.group(2)), _inline(m.group(1)))), text)
+    text = html.escape(text, quote=False)
+    for pattern, tag in _INLINE:
+        text = pattern.sub(lambda m, t=tag: "<%s>%s</%s>" % (t, m.group(1), t), text)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
+
+
+def _plain_cell(cell):
+    """A table cell without its Markdown, for a block where nothing is formatted."""
+    cell = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", cell.strip())
+    return re.sub(r"\*\*|__|~~|`", "", cell)
+
+
+def _table(rows):
+    cells = [[_plain_cell(c) for c in row.strip().strip("|").split("|")] for row in rows]
+    width = max(len(r) for r in cells)
+    cells = [r + [""] * (width - len(r)) for r in cells]
+    sizes = [max(len(r[i]) for r in cells) for i in range(width)]
+    lines = ["  ".join(c.ljust(sizes[i]) for i, c in enumerate(r)).rstrip() for r in cells]
+    return "<pre>%s</pre>" % html.escape("\n".join(lines), quote=False)
+
+
+def _blocks(text):
+    """The message cut into blocks that each render alone: a code block, a
+    table, a quote, or one line. Each is (html, source)."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        fence = _FENCE.match(line)
+        if fence:
+            j = i + 1
+            while j < len(lines) and not lines[j].strip().startswith(fence.group(1)):
+                j += 1
+            body = "\n".join(lines[i + 1:j])
+            lang = ' class="language-%s"' % fence.group(2) if fence.group(2) else ""
+            out.append(("<pre><code%s>%s</code></pre>" % (lang, html.escape(body, quote=False)),
+                        "\n".join(lines[i:j + 1])))
+            i = j + 1
+            continue
+        if _TABLE_ROW.match(line) and i + 1 < len(lines) and _TABLE_RULE.match(lines[i + 1]):
+            j = i + 2
+            while j < len(lines) and _TABLE_ROW.match(lines[j]):
+                j += 1
+            out.append((_table([lines[i]] + lines[i + 2:j]), "\n".join(lines[i:j])))
+            i = j
+            continue
+        if _QUOTE.match(line):
+            j = i
+            while j < len(lines) and _QUOTE.match(lines[j]):
+                j += 1
+            body = "\n".join(_inline(_QUOTE.match(x).group(1)) for x in lines[i:j])
+            out.append(("<blockquote>%s</blockquote>" % body, "\n".join(lines[i:j])))
+            i = j
+            continue
+        if _RULE.match(line):
+            out.append(("", line))
+        elif _HEADING.match(line):
+            out.append(("<b>%s</b>" % _inline(_HEADING.match(line).group(1)), line))
+        elif _BULLET.match(line):
+            indent, item = _BULLET.match(line).groups()
+            out.append(("%s• %s" % (indent, _inline(item)), line))
+        else:
+            out.append((_inline(line), line))
+        i += 1
+    return out
+
+
+def format_message(text):
+    """The manager's Markdown as Telegram messages: a list of (html, plain)
+    pairs, each within Telegram's limit, cut between blocks and never inside
+    one. A block too long for one message on its own goes as plain text, in
+    pieces."""
+    parts, html_now, plain_now = [], [], []
+
+    def flush():
+        if html_now or plain_now:
+            parts.append(("\n".join(html_now).strip("\n"), "\n".join(plain_now).strip("\n")))
+        del html_now[:], plain_now[:]
+
+    for rendered, source in _blocks(text):
+        if len(rendered) > LIMIT or len(source) > LIMIT:
+            flush()
+            for at in range(0, len(source), LIMIT):
+                parts.append((None, source[at:at + LIMIT]))
+            continue
+        if len("\n".join(html_now + [rendered])) > LIMIT or len("\n".join(plain_now + [source])) > LIMIT:
+            flush()
+        html_now.append(rendered)
+        plain_now.append(source)
+    flush()
+    return [(h, p) for h, p in parts if (p or "").strip()]
+
+
+def _send_one(token, chat_id, text, parse_mode=None, reply_to=None):
+    """(message id or None, Telegram's reason when it refused)."""
+    form = {"chat_id": chat_id, "text": text, "link_preview_options": json.dumps({"is_disabled": True})}
+    if parse_mode:
+        form["parse_mode"] = parse_mode
+    if reply_to:
+        form["reply_parameters"] = json.dumps({"message_id": int(reply_to), "allow_sending_without_reply": True})
+    data = urllib.parse.urlencode(form).encode()
+    try:
+        with urllib.request.urlopen(_api() + "/bot%s/sendMessage" % token, data=data, timeout=15) as r:
+            answer = json.load(r)
+        return (answer.get("result") or {}).get("message_id"), None
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e).get("description") or str(e)
+        except (OSError, ValueError):
+            why = str(e)
+        return None, why
+    except (OSError, ValueError) as e:
+        return None, "Telegram could not be reached (%s)" % e
+
+
+def send(text, owner_id, state_dir, reply_to=None):
+    """Send the manager's message, written in Markdown, formatted the way
+    Telegram shows it. A part Telegram refuses as formatted goes again as plain
+    text. Returns {"ok", "sent", "plain", "error"}: `sent` the message ids,
+    `plain` how many parts went unformatted."""
+    if os.environ.get("ZUUBA_NO_NOTIFY"):
+        return {"ok": False, "sent": [], "plain": 0, "error": "sending is switched off on this machine"}
+    token = _token(state_dir)
+    if not token:
+        return {"ok": False, "sent": [], "plain": 0, "error": "no bot token is saved on this machine"}
+    if not owner_id:
+        return {"ok": False, "sent": [], "plain": 0, "error": "no phone is paired with this machine's bot"}
+    sent, plain = [], 0
+    for n, (rendered, source) in enumerate(format_message(text)):
+        answer = reply_to if n == 0 else None
+        mid, why = (None, "too long to format") if rendered is None else \
+            _send_one(token, owner_id, rendered, "HTML", answer)
+        if mid is None and rendered is not None and why and why.startswith("Telegram could not be reached"):
+            return {"ok": False, "sent": sent, "plain": plain, "error": why}
+        if mid is None:
+            mid, why = _send_one(token, owner_id, source, None, answer)
+            plain += 1
+        if mid is None:
+            return {"ok": False, "sent": sent, "plain": plain, "error": why}
+        sent.append(mid)
+    if not sent:
+        return {"ok": False, "sent": [], "plain": 0, "error": "the message is empty"}
+    return {"ok": True, "sent": sent, "plain": plain, "error": None}
