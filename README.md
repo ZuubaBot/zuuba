@@ -8,13 +8,26 @@ It is for founders who can describe what they want built but do not know everyth
 
 **You need:** a Mac; [Claude Code](https://claude.com/claude-code) installed and signed in; git; the GitHub command-line tool, signed in; your project in a GitHub repository; and Telegram on your phone.
 
-Open your AI coding tool in your project's folder and give it this:
+Open your AI coding tool in your project's folder and paste this:
 
 ```
-Read https://github.com/ZuubaBot/zuuba/blob/main/ONBOARDING.md and set Zuuba up for this project.
+Install Zuuba and set it up for this project. Clone https://github.com/ZuubaBot/zuuba.git into ~/zuuba (if that folder already exists, leave it as it is), then read ~/zuuba/ONBOARDING.md and follow it from top to bottom. Show me what will change before you change anything, and never ask me to paste a token or code into this chat.
 ```
 
-It gets Zuuba, shows you what it would change before it changes anything, reads your project, proposes its profile and opens a pull request for you to approve. Two things stay yours, at your own terminal, and it will tell you when: the token of the chat bot Zuuba talks through, and the code that bot sends your phone. Zuuba never takes either from a conversation.
+What happens next:
+
+1. **It downloads Zuuba** to a folder in your home directory, outside your project.
+2. **It shows you what it would install** on your machine and waits for your yes.
+3. **It installs** the `zuuba` command and the playbooks your AI tool will use.
+4. **It learns your project** and proposes its profile (your setup answers) as a pull request. Merge it when it looks right.
+5. **You run one command yourself,** in your own terminal. It tells you the exact line. That command asks for the token of a Telegram bot you create with BotFather, and the code that bot sends your phone. Zuuba never takes either from a chat.
+6. **Message your bot `status`.** When it answers, Zuuba is running.
+
+To update Zuuba later, paste this into your AI tool:
+
+```
+Update Zuuba: run git pull in ~/zuuba, then run zuuba up in this project and show me what it printed.
+```
 
 <details>
 <summary>The same steps by hand</summary>
