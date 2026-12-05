@@ -37,7 +37,7 @@ An AI tool driver also has `guide.md` beside it: how the manager does, in that t
 
 An AI tool driver may also carry `hooks/`: thin wrappers that hand that tool's hook input to a guard. A wrapper holds no rule.
 
-An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It may carry `JOB_OPTIONS` too: a choice for a kind of job that costs more than the default, each with a `why`, which setup offers and never proposes.
+An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It also carries `MODELS` and `EFFORTS`: the names the tool takes for a model and an effort, which setup shows a user who wants to change a job.
 
 An AI tool driver also carries `INSTRUCTION_FILES`: the files that tool reads first in a project, in the order it looks. Setup proposes the first one a project has as `rulebooks.project_instructions`.
 

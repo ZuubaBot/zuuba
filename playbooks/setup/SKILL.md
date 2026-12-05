@@ -56,12 +56,14 @@ The same answer carries everything a program can read without judgement. Use it 
 | `found` | Answers read from git, from the code host and from this machine. Each has the setting, the value and where it was read (`from`). |
 | `hints` | What it looked for and could not settle, and why. Each becomes something you read yourself or a question. |
 | `defaults` | The answers Zuuba proposes where a project has no reason to differ. Not a whole profile: it leaves out everything only the project can answer. |
-| `ai_tools` | The AI tools Zuuba has a driver for, and for each the model and effort it proposes for every kind of job, and the costlier choices it offers (`options`). |
+| `ai_tools` | The AI tools Zuuba has a driver for, and for each the model and effort it proposes for every kind of job, and the names it takes for a model and an effort (`models`, `efforts`). |
 | `zuuba` | Where Zuuba's own files are on this machine: the format, the defaults, an example of a whole profile, the checker. |
 
 1. **Read the format** (the file `zuuba` names as `format`). It describes every setting. A setting the format does not have cannot be in a profile.
 2. **Begin the proposal with `defaults`,** and lay everything in `found` over it.
 3. **Keep a note for every answer** of where it came from. You will show it in step 5.
+
+**The model and effort for each kind of job are always asked,** on both ways in, whatever was read or proposed: they decide what every task costs and how well it is done. In the round for `ai_tool`, show one table: the kind of job, what it does (from the format), the model and the effort proposed, and where each came from. Ask the user to review it and say whether they want to change any. A change takes the tool's own names, from `models` and `efforts`. Say plainly that a stronger model or a higher effort costs more on every task of that kind, and a weaker one costs review rounds. No answer is not a yes: ask once more, then leave the proposal as it is and list it under "What I could not read".
 
 ## 2. A project that is already running: learn first
 
@@ -92,7 +94,7 @@ Go through the sections in the order of the format. For each, give the user your
 | The answer | Comes from |
 |---|---|
 | Everything with a proven default | `defaults`. Say it is the default and give the one line of why from `sources.md`. |
-| The model for each kind of job | `ai_tools`, for the tool the user works in. They are the ones Zuuba was built with. Offer its `options` with their why; never propose a model name of your own. |
+| The model for each kind of job | `ai_tools`, for the tool the user works in, then asked as step 1 says. They are the ones Zuuba was built with. Never propose a model name of your own. |
 | What the product runs on and depends on (`cloud`, `services`) | The architect's hat, `hats/zuuba/architect.md`. It asks six questions first and compares providers on the day. Leave both sections out of the first profile: each choice arrives later as a change of its own, with its decision record. |
 | Everything else | The user. |
 

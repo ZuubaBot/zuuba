@@ -109,12 +109,12 @@ class Boundaries(unittest.TestCase):
         if hard:
             self.assertEqual(hard["model"], driver.DEFAULT_JOBS["build"]["model"])
             self.assertNotEqual(hard, driver.DEFAULT_JOBS["build"])
-        # Each choice the driver offers beside its proposal is a valid answer for a job that exists.
-        for kind, option in getattr(driver, "JOB_OPTIONS", {}).items():
-            self.assertIn(kind, context.JOBS)
-            self.assertTrue(option["why"])
-            chosen = dict(driver.DEFAULT_JOBS, **{kind: {f: v for f, v in option.items() if f != "why"}})
-            self.assertEqual(context.profile_check.check_profile(k.profile(**{"ai_tool.jobs": chosen})), [])
+        # The proposal uses only the names the driver says its tool takes.
+        for kind, job in driver.DEFAULT_JOBS.items():
+            self.assertIn(job["model"], driver.MODELS, kind)
+            self.assertIn(job.get("advisor") or job["model"], driver.MODELS, kind)
+            if job.get("effort"):
+                self.assertIn(job["effort"], driver.EFFORTS, kind)
 
     def test_the_kinds_of_job_the_engine_knows_are_the_ones_the_profile_format_has(self):
         with open(os.path.join(k.ROOT, "profile", "schema.json")) as fh:

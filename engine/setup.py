@@ -135,8 +135,9 @@ def read(args):
     for tool in shipped("ai_tool"):
         driver = load_driver(tool, "ai_tool")
         tools[tool] = {"jobs": getattr(driver, "DEFAULT_JOBS", None),
-                       # Offered with their why, never proposed: each costs more than the default.
-                       "options": getattr(driver, "JOB_OPTIONS", None) or {},
+                       # The names a user may change a job's model and effort to.
+                       "models": list(getattr(driver, "MODELS", ())),
+                       "efforts": list(getattr(driver, "EFFORTS", ())),
                        "reads_first": list(getattr(driver, "INSTRUCTION_FILES", ()))}
     tool = args.tool or (next(iter(tools)) if len(tools) == 1 else None)
     if tool and tool not in tools:

@@ -71,14 +71,10 @@ DEFAULT_JOBS = {
     "research": {"model": "opus", "effort": "high"},
 }
 
-# Choices setup offers for a job and never proposes: each costs more than the
-# default, so it is the user's yes. Checked against this tool's documentation
-# and its maker's price list on 2026-12-05.
-JOB_OPTIONS = {
-    "review": {"model": "fable", "effort": "high",
-               "why": "the strongest model this tool offers, for the job whose misses come back as more rounds; "
-                      "about twice the default's price per token on the day it was checked"},
-}
+# The names this tool takes for a model and for an effort, for a user who
+# changes a job's at setup. Read from its documentation on 2026-12-05.
+MODELS = ("fable", "opus", "sonnet", "haiku")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # How this tool starts each of Zuuba's own playbooks.
 PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
