@@ -65,7 +65,7 @@ When that command finishes, the manager is running and a watcher keeps it runnin
 2. Run `zuuba health` and show the user where the project stands: each rung met or not, and the next one Zuuba will propose.
 3. Tell the user, in a few lines: what was put on the machine, where the profile is, how to reach the manager, and that from now on they tell it what they want built. Running `zuuba up` again at any time brings the machine up to date.
 
-If the user has a second machine, the same steps apply there, with that machine's own name from the profile.
+If the user has a second machine, the same steps apply there, with that machine's own name from the profile. Bring up the machine the profile puts in charge first: one that stands by, brought up before it, waits and starts nothing.
 
 ## If something goes wrong
 
