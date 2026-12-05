@@ -27,7 +27,7 @@ Until step 2 has run, `zuuba` is not yet a command. Call it by its full path: th
 
 In the project's folder, run `zuuba up --check`. It changes nothing. It prints one line for each step, saying what it found and what a real run would do.
 
-Show the user those lines as they are, and say in one sentence what will change on their machine: a `zuuba` command, Zuuba's playbooks where your tool finds them, and Zuuba's guards wired into your tool and into the project's git hooks. Ask whether to go ahead.
+Show the user those lines as they are, and say in one sentence what will change on their machine: a `zuuba` command, Zuuba's playbooks where your tool finds them, and Zuuba's guards wired into your tool and into the project's git hooks. If a line says the Python Zuuba runs on trusts no root certificates, also say that `zuuba up` will run that Python's own certificate installer: a Python from python.org has none until it has run, and cannot reach the chat channel without them. Ask whether to go ahead.
 
 - A line that says the AI tool or the code host's tool is missing or not signed in: tell the user what to install or sign in to, and stop until it is done.
 - The folder is not a git repository, or has no remote on the code host: tell the user. Zuuba keeps its list of work and its record of who is in charge there, so it needs one.

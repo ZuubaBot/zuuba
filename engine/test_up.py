@@ -367,7 +367,7 @@ class Check(unittest.TestCase):
         self.assertEqual(sorted({s["step"] for s in r.json["steps"]}),
                          ["chat", "command", "hooks", "machine", "machines", "pairing", "restart", "skills", "tools"])
         self.assertEqual(states(r), {
-            "the AI tool": "ok", "the code host's tool": "ok", "the zuuba command": "would",
+            "the AI tool": "ok", "the code host's tool": "ok", "the zuuba command": "would", "this Python's certificates": "ok",
             "the manager's skill and the playbooks": "would", "the AI tool's hooks": "would", "git's own hooks": "would",
             "this machine": "would", "the watcher": "would", "messages between machines": "would",
             "the program bun": "would", "the chat bridge": "would", "the bridge in other sessions": "would",
@@ -432,7 +432,7 @@ class Up(unittest.TestCase):
             self.assertIn(user(a, ".local", "bin"), fh.read())
         self.assertEqual((w.lease()["holder"], a.names(), len(manager_starts(a))), ("maca", [MANAGER], 1))
         self.assertEqual(states(r), {
-            "the AI tool": "ok", "the code host's tool": "ok", "the zuuba command": "changed",
+            "the AI tool": "ok", "the code host's tool": "ok", "the zuuba command": "changed", "this Python's certificates": "ok",
             "the manager's skill and the playbooks": "changed", "the AI tool's hooks": "changed",
             "git's own hooks": "changed", "this machine": "changed", "the watcher": "ok",
             "messages between machines": "changed", "the program bun": "changed", "the chat bridge": "changed",
@@ -916,6 +916,34 @@ class OnTheMachine(unittest.TestCase):
         self.assertEqual(none["state"], "todo")
         self.assertRegex(none["found"], "Homebrew is not installed to get it with: install bun, then run this again")
 
+    def test_a_python_that_trusts_no_root_certificates_is_given_them_by_its_own_installer_and_no_other_way(self):
+        cert = os.path.join(self.box.dir, "cert.pem")
+        roots = dict(SSL_CERT_FILE=cert, SSL_CERT_DIR=os.path.join(self.box.dir, "no-certs"))
+        # Trusted already: nothing to do.
+        self.assertEqual(call(self.box, "macos", "trust_roots")[0]["state"], "ok")
+        # Trusting none, with no installer beside it: the user's, and it says how.
+        none = call(self.box, "macos", "trust_roots", **roots)[0]
+        self.assertEqual((none["what"], none["state"]), ("this Python's certificates", "todo"))
+        self.assertRegex(none["found"], "trusts no root certificates, so it cannot reach the chat channel.*SSL_CERT_FILE")
+        # With python.org's installer beside it: a check says so, a run runs it, and once is enough.
+        fixer = os.path.join(self.box.env["ZUUBA_APPLICATIONS_DIR"], "Python %d.%d" % sys.version_info[:2],
+                             "Install Certificates.command")
+        os.makedirs(os.path.dirname(fixer))
+        k.write_stub(fixer, '#!/bin/sh\necho ran >> "%s"\ncp /etc/ssl/cert.pem "$SSL_CERT_FILE"\n'
+                     % os.path.join(self.box.dir, "fixer.log"))
+        self.assertEqual(call(self.box, "macos", "trust_roots", True, **roots)[0]["state"], "would")
+        self.assertFalse(os.path.exists(cert))
+        self.assertEqual(call(self.box, "macos", "trust_roots", **roots)[0]["state"], "changed")
+        self.assertEqual(call(self.box, "macos", "trust_roots", **roots)[0]["state"], "ok")
+        with open(os.path.join(self.box.dir, "fixer.log")) as fh:
+            self.assertEqual(fh.read(), "ran\n")
+        # An installer that fails is a failure, with what it said.
+        os.unlink(cert)
+        k.write_stub(fixer, "#!/bin/sh\necho no network >&2\nexit 1\n")
+        failed = call(self.box, "macos", "trust_roots", **roots)[0]
+        self.assertEqual(failed["state"], "failed")
+        self.assertRegex(failed["found"], "did not give .* its certificates: no network")
+
     def test_the_secret_is_saved_beside_whatever_else_the_bridge_keeps_and_only_the_user_can_read_it(self):
         folder = chat(self.box)
         with open(os.path.join(folder, ".env"), "w") as fh:
@@ -1085,6 +1113,8 @@ class Sealed(unittest.TestCase):
         self.assertTrue(env["ZUUBA_HOME"].startswith(w.root + os.sep))
         self.assertTrue(env["TELEGRAM_STATE_DIR"].startswith(w.root + os.sep))
         self.assertTrue(env["ZUUBA_LAUNCH_AGENTS_DIR"].startswith(w.root + os.sep))
+        # A Python's certificate installer is only ever looked for in the test's own folder.
+        self.assertTrue(env["ZUUBA_APPLICATIONS_DIR"].startswith(w.root + os.sep))
         for tool in ("claude", "gh", "brew", "bun", "launchctl", "caffeinate", "zuuba"):
             found = shutil.which(tool, path=env["PATH"])
             self.assertTrue(found is None or found.startswith(a.bin + os.sep), "%s is the real one: %s" % (tool, found))

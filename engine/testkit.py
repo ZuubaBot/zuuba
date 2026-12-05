@@ -276,6 +276,7 @@ class Box:
             ZUUBA_CHECK_SLOT_DIR=os.path.join(dir, "slots"), ZUUBA_SID_TRIES="2",
             TELEGRAM_STATE_DIR=os.path.join(dir, "telegram"), ZUUBA_NO_NOTIFY="1",
             ZUUBA_LAUNCH_AGENTS_DIR=os.path.join(dir, "LaunchAgents"), ZUUBA_NO_LAUNCHCTL="1",
+            ZUUBA_APPLICATIONS_DIR=os.path.join(dir, "Applications"),
             ZUUBA_NO_KEEP_AWAKE="1", ZUUBA_NO_UPDATE="1", HOME=self.user_home)
         # The AI tool's own setting for where its settings are would lead out of that home again.
         self.env.pop("CLAUDE_CONFIG_DIR", None)

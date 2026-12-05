@@ -12,7 +12,8 @@ The steps, in order. Each says what it found, in one line:
   tools      the AI tool is installed and signed in; so is the code host's tool
   updates    the AI tool, Zuuba's own checkout and the project's checkout are
              brought up to date (a checkout only ever fast-forward)
-  command    `zuuba` is a command every shell on the machine finds
+  command    `zuuba` is a command every shell on the machine finds, and the
+             Python it runs on trusts the web's root certificates
   skills     the manager's skill and the shipped playbooks are where the AI
              tool looks for skills
   hooks      the AI tool's hooks are wired; git's hooks point at the guards
@@ -234,6 +235,9 @@ def step_command(run):
     rows = run.mach.put_on_path("zuuba", os.path.join(ROOT, "bin", "zuuba"), run.check)
     run.folder = next((r.get("folder") for r in rows if r.get("folder")), None)
     run.add("command", rows)
+    if not run.stopped:
+        # The chat channel's driver has certificates of its own to fall back on, so the run goes on without them.
+        run.add("command", run.mach.trust_roots(run.check), stop_on=())
 
 
 def shipped_skills():
