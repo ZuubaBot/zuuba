@@ -1384,7 +1384,7 @@
     },
     "job": {
       "type": "object",
-      "description": "The model for one kind of job.",
+      "description": "The model and effort for one kind of job.",
       "additionalProperties": false,
       "required": [
         "model"
