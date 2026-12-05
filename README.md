@@ -2,83 +2,35 @@
 
 **The CTO you hire.** Zuuba is an open-source engineering manager that runs your AI coding agents. It asks what you are building, sets the project up properly, tells you what comes next, briefs the agents that write the code, and ships their work safely.
 
-It is for founders who can describe what they want built but do not know everything a software project needs, in what order, or when it is safe to release.
+It is for founders who can describe what they want built but do not know everything a software project needs, in what order, or when it is safe to release. It already holds what you would otherwise have to research yourself: what to set up and in what order, how work is reviewed and tested, when a release is safe, what to watch once customers arrive. It comes from a real AI-native product that was built and run by AI agents, and it carries what that taught.
 
-Zuuba is a process as much as a tool: a way to build and shape a product. It already holds the things you would otherwise have to research for yourself: what to set up and in what order, how work is reviewed and tested, when a release is safe, what to watch once customers arrive. It comes from a real AI-native product that was built and tested by AI agents, and it carries what that taught.
-
-> **Status: early.** Everything described here is built and passes its tests against stand-ins for the real tools. It has not yet run a real project end to end; the first one is switching over now. Expect rough edges, and tell us what you hit. See [Contributing](#contributing).
-
-## Get started right away
-
-Open your AI coding tool in your project's folder and give it this:
-
-```
-Read https://github.com/ZuubaBot/zuuba/blob/main/ONBOARDING.md and set Zuuba up for this project.
-```
-
-It gets Zuuba, shows you what it would change before it changes anything, reads your project, proposes its profile and opens a pull request for you to approve. Two things stay yours, at your own terminal, and it will tell you when: the token of the chat bot Zuuba talks through, and the code that bot sends your phone. Zuuba never takes either from a conversation.
-
-What you need first, and the same steps by hand, are under [Run it for the first time](#run-it-for-the-first-time).
-
-## What Zuuba does
-
-Zuuba wears the hats a small company cannot afford to hire for.
-
-| Hat | What it does |
-|---|---|
-| Product manager | Vets an idea before anything is built: who has the problem, what the competition already offers, the case for and against, a verdict. Then writes the product spec, shows you mockups to pick from before anything is built, and says when a change is worth testing on part of your users first. Drafts announcements to your customers and sends nothing without your approval of that exact message. |
-| Architect | Recommends the cloud, the database, caching and the shape of the system for your problem, and says why. Covers the network and your domain, email in and out, payments and how your customers ask for help, and asks you before choosing anything that costs money. |
-| Engineering manager | Frames the work, picks the model and effort that fit each task, hands it to coding agents working in parallel, unsticks them, and takes every change through checks, review and QA before it merges. |
-| Senior engineer | Sets the bar for tests, review and QA, and decides which follow-ups matter. |
-| Release manager | Deploys in safe windows after a heads-up, ships mobile builds to the stores, and sends updates straight to installed apps when that is safe. |
-| On call | Reads production errors and support tickets on a schedule and decides what needs you, what needs a fix, and what is noise. A fault is reproduced, traced to its cause, fixed, and the fix proven. |
-| Cost controller | Reads your cloud bill on a schedule, says what moved and why, and proposes what to cut. |
-| Data analyst | Reads how your product is used, says where people get stuck or drop off, and proposes what to improve. |
-
-You talk to it in chat, from your phone. It reports back in a few plain lines.
-
-## How it is different
-
-- **It manages; it never writes code.** Coding agents do the building. Zuuba decides what they build, checks it, and lands it.
-- **It comes with proven defaults.** The workflow and testing rules it ships were worked out running a real product in production. You can change them, and you can always go back.
-- **It asks instead of assuming.** How many machines you have, how you want to be reached, what you are willing to spend, which cloud you use: all of it is a setup answer. On a project that is already running, it reads what is there first and asks you to confirm what it found.
-- **It earns trust in steps.** Every power starts at "propose", moves to "do it after a heads-up", and reaches "do it alone" only after clean runs. Money, production data and messages to your customers always need you.
-- **It explains itself.** Every recommendation carries one line of why, and the decision is written down in your project.
-- **It holds a budget.** AI spend has a daily cap and a cap per agent.
-- **It is not tied to one AI tool.** Claude Code is supported first. Other AI coding tools follow.
-
-## What it can do today
-
-- **Take orders by chat.** You message it from your phone (Telegram first). It answers in a few plain lines and keeps quiet during the hours you set.
-- **Run coding agents in parallel.** It splits work into tasks that can land on their own, runs as many agents as each of your machines can take, and keeps two of them out of the same files.
-- **Pick the model and effort for each task.** You say which model does each kind of job (planning, building, review, releases, reading errors) and how hard it thinks. It sizes each building task: a risky one, or one an agent already failed at, gets more thinking on the same model, and a cheaper model for small tasks is yours to switch on. The helpers an agent starts, and an agent picked up again after it stopped, keep the settings of their job. Setup shows you the model and effort proposed for each job and asks whether you want to change any.
-- **Hold a budget.** A daily cap on AI spend, a cap for each agent, and a stop when an agent is burning money in a loop.
-- **Land work behind one set of checks.** Finished changes are tested together before any of them merges. A change that needs a reviewer of its own cannot merge without one, and an approval covers exactly the code that was reviewed.
-- **Release in the hours you allow.** It proposes first, and earns the right to release after a heads-up only through clean releases. It never undoes a release without you.
-- **Show you before it builds.** A new screen starts as mockups built on your real screens, kept in your project, and nothing is built until you pick one.
-- **Test the apps on a device.** It runs your app's end-to-end flows on a simulator or emulator, one run per device, and tells a flaky flow from a broken one.
-- **Keep your user guide current.** If your product has how-to pages, every change updates them in the same change, and a program, not an AI, finds which pages a change touched. Help videos are recorded as drafts for you to publish.
-- **Handle production data with care.** Reading production data goes through your own command, so no agent ever holds the database password. Every write needs your word for that one write, and a change to how data is stored is made safe while the old code still runs.
-- **Tell your customers what is new.** It drafts the announcement, sends you a test copy and how many people it will reach, and sends only on your approval of that exact message.
-- **Watch production.** It reads your errors on a schedule and sorts each one: needs you, needs a fix, worth watching, or known noise. A real fault goes through a fixed loop: reproduce it, find the cause, fix it, prove the fix.
-- **Read what customers say and do.** Support tickets, how the product is used, and the cloud bill, each on a schedule, each ending in a proposal you can accept or decline.
-- **Keep itself running.** If the machine it runs on goes quiet, another of your machines takes over and tells you.
-- **Learn a project that already exists.** Setup reads what is there, shows you each answer with where it found it, and asks only for the rest.
-- **Tell you what your project needs next.** A health check places the project on a ladder of eight rungs, from code review to security, and proposes the next one.
-
-What it ships with: the manager and its roles, 24 playbooks for the agents (from a product spec and its mockups to a release and its announcement), two rulebooks you can change and always restore, guards that refuse unsafe actions whichever tool tried them, readers for four monitoring tools, a spec for a support system your agents can build, a pack for going live on one cloud that prints its plan before it makes anything, and packs for device tests, announcement emails and help videos.
-
-## How it works with your AI
-
-- **It adds its skills; it does not make them up as it goes.** Zuuba ships 25 skills ready-made: the manager itself, and 24 playbooks your agents follow, from writing a product spec to releasing and announcing it. Bringing a machine up puts them where your AI tool looks for skills. Your project can still point at playbooks of its own.
-- **Your agents follow one workflow, and the important parts are enforced.** The workflow and testing rules ship as two rulebooks that every playbook points at. The rules that matter most are checked by a program, not left to an AI to remember: a change that needs a reviewer cannot merge without one, the checks run once for each state of the code, and a change that is too big is refused.
-- **It drives your AI tool from outside and guides it from inside.** From outside, Zuuba's engine starts your AI tool's sessions in the background (one manager, and one worker for each task), picks the model and effort for each, stops them, and reads what each is asking and what it has spent. From inside, each session follows the skill it was started with and asks the engine whenever an answer has to be exact. Your chat bot is connected to the manager's session only, so that is the one you talk to.
-
-## Run it for the first time
+## Get started
 
 **You need:** a Mac; [Claude Code](https://claude.com/claude-code) installed and signed in; git; the GitHub command-line tool, signed in; your project in a GitHub repository; and Telegram on your phone.
 
-The quick way is at the top of this page: [Get started right away](#get-started-right-away). These are the same steps by hand.
+Open your AI coding tool in your project's folder and paste this:
+
+```
+Install Zuuba and set it up for this project. Clone https://github.com/ZuubaBot/zuuba.git into ~/zuuba (if that folder already exists, leave it as it is), then read ~/zuuba/ONBOARDING.md and follow it from top to bottom. Show me what will change before you change anything, and never ask me to paste a token or code into this chat.
+```
+
+What happens next:
+
+1. **It downloads Zuuba** to a folder in your home directory, outside your project.
+2. **It shows you what it would install** on your machine and waits for your yes.
+3. **It installs** the `zuuba` command and the playbooks your AI tool will use.
+4. **It learns your project** and proposes its profile (your setup answers) as a pull request. Merge it when it looks right.
+5. **You run one command yourself,** in your own terminal. It tells you the exact line. That command asks for the token of a Telegram bot you create with BotFather, and the code that bot sends your phone. Zuuba never takes either from a chat.
+6. **Message your bot `status`.** When it answers, Zuuba is running.
+
+To update Zuuba later, paste this into your AI tool:
+
+```
+Update Zuuba: run git pull in ~/zuuba, then run zuuba up in this project and show me what it printed.
+```
+
+<details>
+<summary>The same steps by hand</summary>
 
 1. **Get Zuuba** onto the machine, anywhere outside your project:
 
@@ -98,58 +50,133 @@ The quick way is at the top of this page: [Get started right away](#get-started-
    ~/zuuba/bin/zuuba up
    ```
 
-4. **Give your project its profile.** Open a Claude Code session in your project and type `/setup`. On a project that is already running it reads what is there; on a new one it asks. It shows you the proposed profile and opens a pull request. Nothing is in force until you merge it.
+4. **Give your project its profile.** Open a Claude Code session in your project and type `/setup`. On a project that is already running it reads what is there; on a new one it asks. It opens a pull request with the proposed profile; nothing is in force until you merge it.
 
-5. **Start the manager.** Use the name setup gave this machine in the profile:
+5. **Start the manager,** using the name setup gave this machine in the profile:
 
    ```
    zuuba up --name <machine>
    ```
 
-   It asks you for two things at the terminal, and only there: the token of a Telegram bot you create with BotFather, and the code that bot sends your phone. Neither is ever taken from a message. On a machine where the bot and your phone are already set up, it asks for nothing.
+   It asks you, at the terminal only, for the token of a Telegram bot you create with BotFather and the code that bot sends your phone. On a machine where both are already set up, it asks for nothing.
 
-6. **Say hello.** Message your bot `status`. From then on, tell it what you want built.
+6. **Say hello.** Message your bot `status`.
 
-A second machine is the same: clone Zuuba there and run `zuuba up --name <its name>`. Bring up the machine your profile puts in charge first: a machine that stands by, brought up before it, waits and starts nothing. To let Zuuba read your error and usage tools, give each machine its own read-only keys, as the monitoring pack says under ["Where access is kept"](packs/monitoring/README.md#where-access-is-kept). Running `zuuba up` again at any time brings a machine up to date. `zuuba --help` lists every command, and `zuuba health` shows where your project stands.
+A second machine is the same: clone Zuuba there and run `zuuba up --name <its name>`. Bring up the machine your profile puts in charge first. To let Zuuba read your error and usage tools, give each machine its own read-only keys, as the monitoring pack says under ["Where access is kept"](packs/monitoring/README.md#where-access-is-kept). Running `zuuba up` again at any time brings a machine up to date, and `zuuba --help` lists every command.
+
+</details>
+
+## How to use it
+
+There are two ways, and you can mix them: run Zuuba's playbooks yourself inside your AI coding tool, or let the manager run the work while you give orders from your phone.
+
+### Inside your AI coding tool
+
+Installing Zuuba puts its playbooks where your AI tool looks for skills, so every session in your project has them. Open a session in your project's folder and type the command, or just say what you want in your own words, and your AI tool picks the playbook. Each runs on the work you point it at and stops for your approval where it matters.
+
+Three commands control the manager from any session: `/zuuba` starts it, or tells you where it is running and how to watch it; `/zuuba status` lists the open work; `/zuuba stop` stops it on every machine.
+
+### From your phone
+
+The manager is a session that runs in the background on your machine. It hands work to coding agents, each in a session of its own, and you talk to it in the chat bot setup connected. Anything you write in plain words is an order:
+
+```
+Let customers download their invoices as a PDF.
+```
+
+What happens next:
+
+1. **It checks the idea.** For something new, it says who has the problem, what competitors already offer, and whether to build it. Nothing is built until you reply `approve spec <n>`.
+2. **It shows you before it builds.** A new screen comes as mockups built on your real screens; you pick one.
+3. **Agents build it.** Zuuba splits the work, runs agents in parallel, and takes every change through review and tests before it merges.
+4. **It releases.** It messages you when a release is ready and waits for `deploy`. Once releases have run clean, it gives you a heads-up instead and goes ahead unless you reply `hold`.
+5. **It watches production.** Errors, support tickets, usage and the cloud bill are read on a schedule, and each finding comes to you as a proposal.
+
+Every piece of work is an issue in your repository, so you can follow it on GitHub too. Zuuba messages you when it needs a decision, when work lands and when it releases; it sends progress reports at the times you set and a morning report, and keeps quiet during your quiet hours unless there is a production incident.
+
+To steer the manager:
+
+| Send | What it does |
+|---|---|
+| `status` | Every open piece of work, one line each |
+| `pause` / `resume` | Stop starting new work / start again |
+| `hold <n>` / `drop <n>` | Park one item / close it |
+| `followups` | What is waiting and what was skipped |
+| `health` | Where the project stands and the next thing it needs |
+| `bill` / `analytics` | Review the cloud bill / how the product is used, now |
+| `usage` / `budget <n>` | Today's AI spend / set the daily cap |
+| `move to <machine>` | Hand the manager to another of your machines |
+
+A bare `yes` or `ok` answers the one decision waiting, and asks which if there are several. Nothing goes to your customers without your approval of that exact message.
+
+### Every playbook, in the order work goes
+
+| Stage | You want | In your AI tool | From your phone |
+|---|---|---|---|
+| Start | Set Zuuba up for your project | `/setup` or "set up Zuuba" | — |
+| | Turn a vague request into a clear one | `/brief` or "brief this" | Done for every order |
+| | All of it, from idea to shipped | `/build` or "build this idea" | Any order in plain words |
+| Idea | Vet an idea and write its spec | `/product-spec` or "should we build this" | Any new idea; `approve spec <n>` · `research` for a market scan |
+| Design | Design options for a new screen | `/mockup` or "mock this up" | Comes with any new screen |
+| | Improve a screen people struggle with | `/ux-review` or "review this screen" | Plain words |
+| Build | Build from a written spec | `/spec-to-ship` or "build out this spec" | Plain words |
+| | Build and merge a small fix | `/ship` or "ship this" | Plain words |
+| | Change how data is stored | `/stored-data-change` or "add a column" | Part of building |
+| | Land everything uncommitted in your checkout | `/merge-local-changes` or "land my working tree" | — |
+| Check | Review a change | `/review` or "review this PR" | Before every merge |
+| | Test a feature and sign it off | `/qa` or "QA this" | Before every release |
+| | Run the app's flows on a simulator or device | `/device-test` or "check it on a device" | Part of QA |
+| | Keep the user guide current | `/user-guide` or "update the guide" | With every change |
+| Release | See what a release will touch | `/deploy-impact` or "is it safe to release this alone" | In every release message |
+| | Write release notes for users | `/release-notes` or "what's new text" | With every mobile release |
+| | Release, or undo a release | `/deploy`, "deploy" or "rollback" | `deploy` · `hold` · `rollback` · `pause releases` · `release mobile` |
+| Tell people | Draft an announcement to customers | `/announcement-draft` or "announce this" | Plain words |
+| | Send an approved announcement | `/announcement-send` | `approve announcement #<n>` |
+| | Make a help video | `/help-video` or "make a help video" | — |
+| | Write prompts for a promo video | `/promo-video` or "promo video" | — |
+| Production | Read errors and usage | `/log-triage` or "any errors today" | `triage` · `tickets` for support · `ack <n>` for known noise |
+| | Fix a production bug | `/prod-bug-loop` or "why is this broken in production" | `fix <n>` |
+| | Check or fix production data | `/production-data` or "query production" | Plain words; every write needs your yes |
+
+## What Zuuba does
+
+Zuuba wears the hats a small company cannot afford to hire for.
+
+| Hat | What it does |
+|---|---|
+| Product manager | Vets an idea, writes the spec, shows you mockups to pick from, says when a change is worth trying on part of your users first, and drafts announcements to your customers. |
+| Architect | Recommends the cloud, the database, caching and the shape of the system, plus your domain, email, payments and support channel, and says why. Asks before choosing anything that costs money. |
+| Engineering manager | Frames the work, picks the model and effort for each task, runs coding agents in parallel without two in the same files, unsticks them, and lands their work behind one set of checks. |
+| Senior engineer | Sets the bar for tests, review and QA, including end-to-end runs on a simulator or device, keeps your user guide current with every change, and decides which follow-ups matter. |
+| Release manager | Releases in the hours you allow, ships mobile builds to the stores, and sends updates straight to installed apps when that is safe. |
+| On call | Sorts production errors and support tickets into needs you, needs a fix, worth watching, or noise. A real fault is reproduced, traced to its cause, fixed, and the fix proven. |
+| Cost controller | Reads your cloud bill, says what moved and why, and proposes what to cut. |
+| Data analyst | Reads how your product is used, says where people get stuck or leave, and proposes what to improve. |
+
+It ships with the manager and these roles, 24 playbooks for the agents, two rulebooks, guards, and optional packs for going live, monitoring, support, device tests, announcement emails and help videos.
+
+## How it is different
+
+- **It manages; it never writes code.** Coding agents do the building. Zuuba decides what they build, checks it, and lands it.
+- **The important rules are enforced by a program,** not left to an AI to remember: a change that needs a reviewer cannot merge without one, an approval covers exactly the code reviewed, and a change that is too big is refused.
+- **It comes with proven defaults.** The workflow and testing rules were worked out running a real product. You can change them and always go back.
+- **It asks instead of assuming.** Machines, how to reach you, spend, which cloud: all setup answers. On a running project it reads what is there first and asks you to confirm.
+- **It earns trust in steps.** Every power starts at "propose", moves to "after a heads-up", and reaches "alone" only after clean runs. Money, production data and messages to your customers always need you.
+- **It holds a budget.** A daily cap on AI spend, a cap per agent, and a stop for an agent burning money in a loop.
+- **It keeps itself running.** If the machine in charge goes quiet, another of yours takes over and tells you.
+- **It is not tied to one AI tool.** Claude Code and Telegram are supported first; others follow.
 
 ## How it is built
 
-- **Engine:** a plain program with no AI inside. It answers what must be answered the same way every time: is there capacity, what has been spent, which machine is in charge, what is safe to merge together, may a release start.
-- **Hats:** the manager's judgement, one page for each role, in plain text.
+- **Engine:** a plain program with no AI inside. It starts and stops your AI tool's sessions (one manager, one worker per task) and answers what must be the same every time: is there capacity, what has been spent, which machine is in charge, what is safe to merge together, may a release start.
+- **Hats:** the manager's judgement, one page per role, in plain text.
 - **Playbooks and rulebooks:** what the coding agents follow, and the workflow and testing rules behind them.
-- **Guards:** checks that refuse an unsafe action, run from git and from your code host first, so they hold whichever tool wrote the code.
+- **Guards:** checks that refuse an unsafe action, run from git and your code host, so they hold whichever tool wrote the code.
 - **Profile:** your answers to setup, one file in your own repository. Nothing about your project is written anywhere else.
 - **Drivers:** the only parts that know a specific AI tool, chat channel or machine type.
-- **Packs:** optional stacks for going live, monitoring, support, device tests, announcement emails and help videos, with one supported choice per slot and written steps for adding another.
+- **Packs:** optional stacks, one supported choice per slot, with written steps for adding another.
 
 The full reasoning is in [docs/founding.md](docs/founding.md), and every decision since is in [docs/decisions](docs/decisions).
-
-## Where it stands
-
-| Part | State |
-|---|---|
-| The profile, the engine and its drivers | Built and tested |
-| The manager's roles, the playbooks, the rulebooks, the guards | Built and tested against stand-ins |
-| Setup and the one-command install | Built and tested against stand-ins |
-| The architect, cost controller and data analyst roles; the health check | Written; their judgement is new and not yet proven on a project |
-| Monitoring readers (Amazon CloudWatch, Sentry, PostHog, the Amazon Web Services bill) | Written; not yet run on a real account |
-| Going live on Amazon Web Services, with mobile apps through Expo (cloud setup, release tools, mobile release) | Written; never run on a real account or store |
-| Production data, mockups, device tests, the user guide and announcements (playbooks added from the first product, 2026-12-02) | Written and tested against stand-ins |
-| Device tests with Maestro; announcement emails with Resend | Written; never run through Zuuba on a real device or account |
-| Recording help videos | The steps are written; the recording tools are not ported yet |
-| A first real product running on it | Next |
-| A new project taken from nothing to live | After that |
-| A second AI tool, a second chat channel | Later |
-
-To run the tests, which need only the Python a Mac ships with:
-
-```
-python3 -m unittest discover -s profile -p 'test_*.py'
-python3 -m unittest discover -s engine -p 'test_*.py'
-python3 -m unittest discover -s packs/monitoring -p 'test_*.py'
-```
-
-Every pack with tools, and the user guide's check, has tests beside it, run the same way from its own folder. [AGENTS.md](AGENTS.md) lists every command.
 
 ## Why I built it
 
@@ -165,19 +192,11 @@ Ahmad Barbary
 
 Contributions are welcome, from people who write code and from people who do not.
 
-Useful now:
-
 - **Tell us where the design is wrong.** Read [docs/founding.md](docs/founding.md) and open an issue.
 - **Tell us what you got stuck on** when you built something with AI coding agents. Those are the gaps Zuuba should close.
+- **Build something:** a driver for another AI tool or chat channel, a pack for a service you run in production, a playbook, a rung for the health check, or clearer documentation.
 
-Useful as the build lands:
-
-- A driver for another AI coding tool or another chat channel.
-- A pack for a cloud, database or monitoring service you run in production.
-- A playbook, or a rung for the project health check.
-- Clearer documentation.
-
-How to contribute is in [CONTRIBUTING.md](CONTRIBUTING.md).
+How to contribute is in [CONTRIBUTING.md](CONTRIBUTING.md). The tests need only the Python a Mac ships with; [AGENTS.md](AGENTS.md) lists every command.
 
 ## Licence
 
