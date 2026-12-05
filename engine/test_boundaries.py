@@ -23,7 +23,7 @@ ENGINE = sorted(p for p in glob.glob(os.path.join(k.ENGINE, "*.py"))
 DRIVERS = sorted(glob.glob(os.path.join(k.ROOT, "drivers", "*", "driver.py")))
 
 # Words that belong to one AI tool, one chat channel or one kind of machine.
-THEIRS = re.compile(r"claude|anthropic|opus|sonnet|haiku|telegram|bot api|launchd|launchctl|plist|caffeinate|"
+THEIRS = re.compile(r"claude|anthropic|opus|sonnet|haiku|\bfable\b|telegram|bot api|launchd|launchctl|plist|caffeinate|"
                     r"memory_pressure|macos|\bmacs?\b", re.I)
 # The code host is not behind a driver, but only these modules may speak to it:
 # the merge batch, and the one module the guards ask it through.
@@ -103,7 +103,24 @@ class Boundaries(unittest.TestCase):
         self.assertLessEqual(needed, set(driver.DEFAULT_JOBS))
         self.assertLessEqual(set(driver.DEFAULT_JOBS), needed | set(context.JOB_FALLBACK))
         # One model builds, whatever the size, until a project says otherwise: that is what was proven.
-        self.assertFalse({"build_small", "build_hard"} & set(driver.DEFAULT_JOBS))
+        # A hard task may get more effort on it; a cheaper model for small tasks is the user's choice.
+        self.assertNotIn("build_small", driver.DEFAULT_JOBS)
+        hard = driver.DEFAULT_JOBS.get("build_hard")
+        if hard:
+            self.assertEqual(hard["model"], driver.DEFAULT_JOBS["build"]["model"])
+            self.assertNotEqual(hard, driver.DEFAULT_JOBS["build"])
+        # Each choice the driver offers beside its proposal is a valid answer for a job that exists.
+        for kind, option in getattr(driver, "JOB_OPTIONS", {}).items():
+            self.assertIn(kind, context.JOBS)
+            self.assertTrue(option["why"])
+            chosen = dict(driver.DEFAULT_JOBS, **{kind: {f: v for f, v in option.items() if f != "why"}})
+            self.assertEqual(context.profile_check.check_profile(k.profile(**{"ai_tool.jobs": chosen})), [])
+
+    def test_the_kinds_of_job_the_engine_knows_are_the_ones_the_profile_format_has(self):
+        with open(os.path.join(k.ROOT, "profile", "schema.json")) as fh:
+            schema = json.load(fh)
+        self.assertEqual(set(context.JOBS), set(schema["properties"]["ai_tool"]["properties"]["jobs"]["properties"]))
+        self.assertLessEqual(set(context.JOB_FALLBACK), set(context.JOBS))
 
     def test_a_driver_missing_a_function_is_refused_by_name(self):
         with self.assertRaisesRegex(RuntimeError, "telegram driver does not provide: sessions, start"):

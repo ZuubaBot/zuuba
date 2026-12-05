@@ -6,8 +6,9 @@ lands their changes behind one run of the checks, and reports to the user.
 Everything in that which must give the same answer every time lives here
 instead of in a model's judgement:
 
-  context              which project and machine this is, and the names Zuuba
-                       uses for its sessions there
+  context              which project and machine this is, the names Zuuba uses
+                       for its sessions there, and the model and effort each
+                       kind of job runs on
   profile              the profile in force, and which copy it came from
   clock                the time in the project's own time zone, whether these are
                        quiet hours, and everything the profile schedules
@@ -18,7 +19,8 @@ instead of in a model's judgement:
                        start a worker session in the background on the model
                        the profile gives that job (refuses a duplicate name, a
                        machine at capacity, a spent budget)
-  resume NAME --message M   continue a worker whose process stopped, with M
+  resume NAME --message M   continue a worker whose process stopped, with M,
+                       on the model and effort it was started on
   stop NAME            stop a worker and wait until it is gone
   pending              every session in the project waiting on input (and what
                        it asks), and every one that went idle with a final
@@ -143,7 +145,9 @@ def cmd_context(ctx, _args):
                     # The rulebooks in force (the shipped default, or the project's copy) and the project's additions.
                     "rulebooks": ctx.rulebooks(),
                     "names": {"manager": ctx.manager, "relay": ctx.relay() if ctx.name else None,
-                              "worker": "%s-w-<issue>-<words>" % ctx.slug}}))
+                              "worker": "%s-w-<issue>-<words>" % ctx.slug},
+                    # What to start a helper on: its kind of job's model and effort.
+                    "jobs": ctx.jobs()}))
 
 
 def cmd_profile(ctx, _args):

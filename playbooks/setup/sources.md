@@ -67,8 +67,10 @@ Nothing in a repository says what its owner will spend.
 | Setting | Running project | Recommend, and why |
 |---|---|---|
 | `ai_tool.driver` | Engine: the tool Zuuba has a driver for. With more than one, the tool the user works in. | The tool the user already pays for and knows. |
-| `ai_tool.jobs` | Read the project's instructions for which model it already uses for which kind of work, and propose those. Otherwise the tool's entry in `ai_tools`. | The driver's proposal: the models Zuuba was built with. A model name is the tool's own word; never propose one from memory. |
-| `ai_tool.jobs.build_small`, `ai_tool.jobs.build_hard`, and an advisor on any job | Leave out. | Out of the box one model builds, whatever the size. That is what was proven. A cheaper model for small tasks is the user's choice, made when they ask. |
+| `ai_tool.jobs` | Read the project's instructions for which model it already uses for which kind of work, and propose those. Otherwise the tool's entry in `ai_tools`. | The driver's proposal: the models and efforts Zuuba was built with. A model name is the tool's own word; never propose one from memory. |
+| `ai_tool.jobs.build_hard` | The driver's proposal, when it has one. | The same model as building, thinking harder: a task that is risky, or that a worker already failed at, then runs on something different. |
+| The tool's `options` in `ai_tools` | Offer each once, with its `why`, after the proposal. Take it only on the user's yes. | It costs more than the default. Whether that is worth it is the user's money, so it is never the default. |
+| `ai_tool.jobs.build_small`, and an advisor on any job | Leave out. | Out of the box one model builds, whatever the size. That is what was proven. A cheaper model for small tasks is the user's choice, made when they ask. |
 
 ## `code_home`
 

@@ -126,6 +126,10 @@ class Read(unittest.TestCase):
         self.assertEqual((f["ai_tool.driver"]["value"], f["ai_tool.jobs"]["value"]), ("claude-code", driver.DEFAULT_JOBS))
         self.assertEqual(f["rulebooks.project_instructions"]["value"], "AGENTS.md")
         self.assertEqual(r.json["ai_tools"]["claude-code"]["reads_first"], list(driver.INSTRUCTION_FILES))
+        # The choices that cost more are offered beside the proposal, never laid into it.
+        self.assertEqual(r.json["ai_tools"]["claude-code"]["options"], driver.JOB_OPTIONS)
+        for kind, option in driver.JOB_OPTIONS.items():
+            self.assertNotEqual(f["ai_tool.jobs"]["value"].get(kind), option)
         both = project(self, files=("AGENTS.md", "CLAUDE.md"))
         self.assertEqual(found(both.run("setup", "read"))["rulebooks.project_instructions"]["value"], "CLAUDE.md")
         none = project(self).run("setup", "read")
