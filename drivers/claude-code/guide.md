@@ -38,7 +38,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 - **A worktree of your own:** the `EnterWorktree` tool. It makes the tree on a new branch cut from the repository's default branch as the code host has it. If the project's main branch is not the default branch, make the worktree with git and enter it by its path.
 - **Leaving it:** `ExitWorktree`, removing the tree once the change has landed and keeping it otherwise. It will not remove a tree with uncommitted files or with commits that are not on the branch it started from. Never discard them to get past that without the user.
-- **Starting a helper:** the `Agent` tool. Give it both a model and an effort, from the profile's entry for the helper's kind of job. A helper given neither may take yours.
+- **Starting a helper:** the `Agent` tool. Give it both a model and an effort: `zuuba context` lists them under `jobs`, by the helper's kind of job. A helper given neither runs on your model and effort.
 - **A helper in a worktree of its own:** ask for worktree isolation on the same call.
 - **Sending fixes back to the same helper:** `SendMessage` to the name or id it was started under. It carries on with everything it knew.
 - **A long command:** start it in the background and act when it finishes. To wait on a condition, the `Monitor` tool. Never a loop of sleeps, and never start the command a second time because it is quiet.
@@ -51,7 +51,9 @@ Two hooks in `drivers/claude-code/hooks/` carry Zuuba's guards into a session: a
 
 ## Models
 
-- The profile's model and effort names are Claude Code's own (`opus`, `sonnet`, `haiku`; `low` to `xhigh`). The engine passes them on; you never type them.
+- The profile's model and effort names are Claude Code's own: `fable`, `opus`, `sonnet`, `haiku`; `low`, `medium`, `high`, `xhigh`, `max`. The engine passes them on; you type them only into a helper's start, copied from `zuuba context`.
+- **Always give an effort.** Left out, Claude Code takes its own default for that model, medium for the current ones, which is below what most jobs were proven on.
+- **A resumed worker** carries on with the model and effort it was started on: the engine passes both again.
 - **An advisor** on a job means the worker runs on its own model and may consult the stronger one. A worker's helpers inherit it. It is an experimental feature of Claude Code: a session that cannot attach its advisor starts without it, so do not count on it for work that needs the stronger model. Size that work `hard` instead.
 
 ## Playbooks
@@ -63,4 +65,4 @@ A playbook is a skill: a folder with a `SKILL.md`. `zuuba up` links the manager'
 
 ---
 
-Checked against Claude Code's documentation on 2026-11-30: skills, background sessions, scheduled tasks, messaging between sessions, channels and the advisor. Three things the engine relies on are proven in daily use but not written there: starting a background session on a `/skill` prompt, giving one a permission mode and an effort, and stopping one by name (the engine falls back to its id). Also checked that day for `zuuba up`: where skills live, that a skill entry may be a link, personal over project, skills in a worktree; the plugin commands; the setting that lets sessions on two machines message each other; how the tool updates itself and says whether it is signed in.
+Checked against Claude Code's documentation on 2026-12-05: the model names and what each stands for, the effort levels and each model's default, that a resumed session keeps its model and that the documentation says nothing of its effort, that a helper given no model or effort takes its parent's, and the advisor (still experimental). The command line accepted a resume with a model, an effort and an advisor named (tried that day against a session that did not exist, so it went no further); a real session resumed with them has not been tried. The advisor's flag is not in the tool's own help. Checked on 2026-11-30: skills, background sessions, scheduled tasks, messaging between sessions, channels and the advisor. Three things the engine relies on are proven in daily use but not written there: starting a background session on a `/skill` prompt, giving one a permission mode and an effort, and stopping one by name (the engine falls back to its id). Also checked that day for `zuuba up`: where skills live, that a skill entry may be a link, personal over project, skills in a worktree; the plugin commands; the setting that lets sessions on two machines message each other; how the tool updates itself and says whether it is signed in.

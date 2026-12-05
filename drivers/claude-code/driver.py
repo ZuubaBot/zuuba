@@ -56,17 +56,25 @@ CHANNEL_NEEDS = {"telegram": [{"program": "bun", "packages": {"homebrew": "oven-
 INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md")
 
 # The model for each kind of job that setup proposes for this tool: the ones
-# Zuuba was built with. A project's profile holds its own answers.
+# Zuuba was built with. A project's profile holds its own answers. One model
+# builds, whatever the size; a hard task gets more effort on it, so raising a
+# task's size after a failure changes what the retry runs on.
 DEFAULT_JOBS = {
     "manager": {"model": "opus", "effort": "medium"},
     "plan": {"model": "opus", "effort": "xhigh"},
     "build": {"model": "opus", "effort": "high"},
+    "build_hard": {"model": "opus", "effort": "xhigh"},
     "review": {"model": "opus", "effort": "xhigh"},
     "procedure": {"model": "sonnet", "effort": "high"},
-    "log_reading": {"model": "haiku", "effort": "low"},
+    "log_reading": {"model": "haiku", "effort": "medium"},
     "relay": {"model": "sonnet"},
     "research": {"model": "opus", "effort": "high"},
 }
+
+# The names this tool takes for a model and for an effort, for a user who
+# changes a job's at setup. Read from its documentation on 2026-12-05.
+MODELS = ("fable", "opus", "sonnet", "haiku")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # How this tool starts each of Zuuba's own playbooks.
 PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
@@ -146,10 +154,19 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
             "short_id": m.group(1) if m else None}
 
 
-def resume(session_id, name, message, cwd):
+def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None):
     """Continue a session whose process has stopped, with `message` as its
-    next prompt. A live session has an inbox of its own and is not resumed."""
-    p = _run(["--bg", "--resume", session_id, "--name", name, "--permission-mode", "auto", "--", message], cwd)
+    next prompt. A live session has an inbox of its own and is not resumed.
+    `model`, `effort` and `advisor` are the ones it was started with: the tool
+    keeps a resumed session's model, but says nothing of its effort."""
+    cmd = ["--bg", "--resume", session_id, "--name", name, "--permission-mode", "auto"]
+    if model:
+        cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
+    if advisor:
+        cmd += ["--advisor", advisor]
+    p = _run(cmd + ["--", message], cwd)
     return {"ok": p.returncode == 0,
             "error": None if p.returncode == 0 else "claude --bg --resume failed: " + (p.stderr or p.stdout).strip()[:400]}
 

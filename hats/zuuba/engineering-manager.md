@@ -17,16 +17,9 @@ If `spawn` answers `ok` false but `spawned` true, the worker started without bei
 
 ## Choosing the model
 
-The profile says which model does each kind of job (`ai_tool.jobs`). You never name a model. You choose the **kind of job** and, for building, the **size**; the engine starts the model the user set for that.
+The profile says which model and effort do each kind of job (`ai_tool.jobs`). You never name a model. You choose the **kind of job** and, for building, the **size**; the engine starts the model and effort the user set for that, tells the worker its job and size, and resumes a stopped worker on what it started on.
 
-| The work | `--job` |
-|---|---|
-| Writing the plan for a large piece of work, before any of it is built | `plan` |
-| Building, and every round of fixes | `build`, with a size |
-| Reviewing a change | `review` |
-| Running a written procedure with no engineering in it: a release, housekeeping, a lookup | `procedure` |
-| Reading and sorting production errors | `log_reading` |
-| Market research; vetting a roadmap | `research` |
+Which kind each piece of work is: the workflow rulebook, "Which kind of job does what". The kind there is the `--job`. Work that fits none of its rows is building.
 
 For building, size the task before you dispatch it:
 

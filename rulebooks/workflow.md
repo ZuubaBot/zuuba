@@ -113,25 +113,28 @@ A helper trusts its brief completely. Every wrong name in a brief becomes wrong 
 2. **Give the command to run; never only forbid one.** "Do not run the slow tests" leaves the helper to guess which those are, and it guesses wrong. Name the command for the one file it is there to test, from the project's test map (the testing rulebook, "The project's own test map").
 3. **Point at a rule; never copy it into the brief.** Never put together a test command of your own in a brief.
 4. **Pass review findings on word for word,** with the reviewer's own file and line for each.
-5. **Say which kind of job it is** and start it on the model the profile gives that kind ("Which kind of job does what").
+5. **Say which kind of job it is** and start it on the model and effort the profile gives that kind ("Which kind of job does what").
 6. **Say what must come back:** a verdict in the reviewer's two words, or the three-part report (what was done, follow-ups, recommendations).
 
 ## Which kind of job does what
 
-The profile says which model does each kind of job (`ai_tool.jobs`). This page names the kind and never a model.
+The profile says which model and effort do each kind of job (`ai_tool.jobs`). This page names the kind and never a model.
 
 | The work | Kind of job |
 |---|---|
 | Writing the plan for a large piece of work, and the contract its parts share | `plan` |
-| Building, and every round of fixes | `build`, at the size of the task |
+| Building, and every round of fixes; finding and fixing a production fault; design options for a screen before it is built; a help video | `build`, at the size of the task |
+| Signing a feature off, since a failing check is fixed in the product's code | `build`, at the size of the feature |
 | The first review of a change, and every re-review of its fixes | `review` |
-| Running a written procedure with no engineering in it: a release, housekeeping in git, an inventory, a look-up | `procedure` |
-| Reading and sorting production errors | `log_reading` |
-| Market research; vetting a roadmap | `research` |
+| Saying what a release would touch, and whether releasing part of it alone is safe | `review` |
+| Running a written procedure with no engineering in it: a release, housekeeping in git, an inventory, a look-up, the app's flows on a device | `procedure` |
+| Writing release notes; drafting an announcement; sending one the user approved; reading production errors in full, for the morning report or when the user asks | `procedure` |
+| Reading and sorting production errors and support tickets on a schedule | `log_reading` |
+| Market research; vetting a roadmap; vetting an idea and writing its product spec; reviewing how well a screen or a flow does its job | `research` |
 
-Building has three sizes: small, standard and hard. A profile may give each its own model (`build_small`, `build` and `build_hard` under `ai_tool.jobs`). A helper builds at the size your own task was given. With no size given, take standard, and hard when the change falls under the risk trigger.
+Building has three sizes: small, standard and hard. A profile may give each its own model and effort (`build_small`, `build` and `build_hard` under `ai_tool.jobs`). A helper builds at the size your own task was given; a Zuuba worker is told its job and size when it starts. With no size given, take standard, and hard when the change falls under the risk trigger.
 
-- **Start every helper on the model and the effort the profile gives its kind of job, and give both.** A helper started without them may take yours, which is not what the profile says.
+- **Start every helper on the model and the effort the profile gives its kind of job, and give both.** A helper started without them takes yours, which is not what the profile says. `zuuba context` lists both for every kind of job (`jobs`), with the profile's fallbacks already taken.
 - **The first review sets the number of rounds.** What it misses comes back as a second and a third review of the same change. That is why `review` deserves the strongest setting the profile has.
 - **The plan is written by a `plan` job.** If your session is not running on what the profile gives `plan`, do not write the plan yourself: gather the facts, hand them to a `plan` helper, check what comes back against the code, and take it for approval.
 - **A procedure runs the procedure, never the engineering inside it.** Code that must be written (a red to fix, a test to update) goes to a `build` helper, and its change takes the reviews. The procedure carries on once that change has landed.

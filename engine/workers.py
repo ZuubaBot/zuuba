@@ -80,21 +80,26 @@ def cmd_spawn(ctx, args):
     os.makedirs(ctx.path("briefs"), exist_ok=True)
     brief_path = ctx.path("briefs", name + ".md")
     shutil.copyfile(args.brief, brief_path)
-    prompt = ("You are a Zuuba worker named %s. Read your brief at %s and carry it out. "
-              "The brief overrides any playbook step it names." % (name, brief_path))
+    # The worker is told its own job and size, so that a helper it starts for
+    # the same work runs on the same settings (the workflow rulebook).
+    started_for = "the %s job" % args.job + (" at size %s" % args.size if args.job == "build" else "")
+    prompt = ("You are a Zuuba worker named %s, started for %s. Read your brief at %s and carry it out. "
+              "The brief overrides any playbook step it names." % (name, started_for, brief_path))
     kind = args.job if args.size == "standard" else "build_" + args.size
     job = ctx.job(kind)
+    settings = {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor")}
     cwd = args.cwd or ctx.checkout
-    started = ctx.ai.start(name, prompt, cwd, job["model"], job.get("effort"), advisor=job.get("advisor"))
+    started = ctx.ai.start(name, prompt, cwd, settings["model"], settings["effort"], advisor=settings["advisor"])
     if not started["ok"]:
         out(ctx.answer({"ok": False, "spawned": False, "error": started["error"]}))
         return
     # The session id is what `resume` continues and what the budget is charged
-    # to, so a worker without one is reported as a failure, not a success.
-    sid = record_session(ctx, name, {"brief": brief_path, "cwd": cwd})
+    # to, so a worker without one is reported as a failure, not a success. The
+    # settings it started on are kept, so a resumed worker carries on with them.
+    sid = record_session(ctx, name, dict(settings, brief=brief_path, cwd=cwd, job=kind))
     result = {"ok": sid is not None, "spawned": True, "name": name, "id": started["short_id"],
-              "session_id": sid, "brief": brief_path, "job": kind, "model": job["model"],
-              "effort": job.get("effort"), "advisor": job.get("advisor")}
+              "session_id": sid, "brief": brief_path, "job": kind, "model": settings["model"],
+              "effort": settings["effort"], "advisor": settings["advisor"]}
     if sid is None:
         result["error"] = ("started, but its session id never appeared in the AI tool's list; "
                            "resume and the budget cannot see it: stop it and spawn again")
@@ -106,7 +111,7 @@ def cmd_resume(ctx, args):
 
     A live worker is messaged by the manager directly; a stopped one has no
     inbox, so it is continued in the background under the same session id with
-    the message as its next prompt."""
+    the message as its next prompt, on the model and effort it was started on."""
     entry = load_registry(ctx).get(args.name)
     sid = (entry or {}).get("session_id")
     if not sid:
@@ -115,7 +120,8 @@ def cmd_resume(ctx, args):
     if any(s["session_id"] == sid and live(s) for s in ctx.ai.sessions()):
         out(ctx.answer({"ok": False, "resumed": False, "error": "%s is still running; message it directly" % args.name}))
         return
-    r = ctx.ai.resume(sid, args.name, args.message, (entry or {}).get("cwd") or ctx.checkout)
+    r = ctx.ai.resume(sid, args.name, args.message, entry.get("cwd") or ctx.checkout,
+                      entry.get("model"), entry.get("effort"), entry.get("advisor"))
     if not r["ok"]:
         out(ctx.answer({"ok": False, "resumed": False, "error": r["error"]}))
         return

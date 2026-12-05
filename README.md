@@ -51,7 +51,7 @@ You talk to it in chat, from your phone. It reports back in a few plain lines.
 
 - **Take orders by chat.** You message it from your phone (Telegram first). It answers in a few plain lines and keeps quiet during the hours you set.
 - **Run coding agents in parallel.** It splits work into tasks that can land on their own, runs as many agents as each of your machines can take, and keeps two of them out of the same files.
-- **Pick the model for each task.** You say which model does which kind of job; it sizes each task and never spends a stronger model than the task needs.
+- **Pick the model and effort for each task.** You say which model does each kind of job (planning, building, review, releases, reading errors) and how hard it thinks. It sizes each building task: a risky one, or one an agent already failed at, gets more thinking on the same model, and a cheaper model for small tasks is yours to switch on. The helpers an agent starts, and an agent picked up again after it stopped, keep the settings of their job. Setup shows you the model and effort proposed for each job and asks whether you want to change any.
 - **Hold a budget.** A daily cap on AI spend, a cap for each agent, and a stop when an agent is burning money in a loop.
 - **Land work behind one set of checks.** Finished changes are tested together before any of them merges. A change that needs a reviewer of its own cannot merge without one, and an approval covers exactly the code that was reviewed.
 - **Release in the hours you allow.** It proposes first, and earns the right to release after a heads-up only through clean releases. It never undoes a release without you.
@@ -72,7 +72,7 @@ What it ships with: the manager and its roles, 24 playbooks for the agents (from
 
 - **It adds its skills; it does not make them up as it goes.** Zuuba ships 25 skills ready-made: the manager itself, and 24 playbooks your agents follow, from writing a product spec to releasing and announcing it. Bringing a machine up puts them where your AI tool looks for skills. Your project can still point at playbooks of its own.
 - **Your agents follow one workflow, and the important parts are enforced.** The workflow and testing rules ship as two rulebooks that every playbook points at. The rules that matter most are checked by a program, not left to an AI to remember: a change that needs a reviewer cannot merge without one, the checks run once for each state of the code, and a change that is too big is refused.
-- **It drives your AI tool from outside and guides it from inside.** From outside, Zuuba's engine starts your AI tool's sessions in the background (one manager, and one worker for each task), picks the model for each, stops them, and reads what each is asking and what it has spent. From inside, each session follows the skill it was started with and asks the engine whenever an answer has to be exact. Your chat bot is connected to the manager's session only, so that is the one you talk to.
+- **It drives your AI tool from outside and guides it from inside.** From outside, Zuuba's engine starts your AI tool's sessions in the background (one manager, and one worker for each task), picks the model and effort for each, stops them, and reads what each is asking and what it has spent. From inside, each session follows the skill it was started with and asks the engine whenever an answer has to be exact. Your chat bot is connected to the manager's session only, so that is the one you talk to.
 
 ## Run it for the first time
 

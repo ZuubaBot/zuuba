@@ -18,7 +18,7 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 |---|---|
 | `sessions()` | List every session on this machine as dicts with `name`, `session_id`, `short_id`, `state`, `waiting_for`, `cwd`, `started_at`, `pid`, `kind`. `state` is one of `working`, `waiting` (on a person), `idle` (turn finished), `ended`. Raise `RuntimeError` if the tool cannot be asked. |
 | `start(name, prompt, cwd, model, effort=None, channel=None, advisor=None)` | Start a session in the background under that name. With `channel`, bridge that chat channel into this session and no other. With `advisor`, let the session consult that stronger model; a tool that cannot pair models ignores it. Return `{"ok", "error", "output", "short_id"}`. |
-| `resume(session_id, name, message, cwd)` | Continue a session whose process has stopped, with `message` as its next prompt. Return `{"ok", "error"}`. |
+| `resume(session_id, name, message, cwd, model=None, effort=None, advisor=None)` | Continue a session whose process has stopped, with `message` as its next prompt, on the model, effort and advisor it was started with when they are given. Return `{"ok", "error"}`. |
 | `stop(target)` | Stop a session by name, short id or session id. Return whether the tool said it stopped. |
 | `asking(session_id)` | What a waiting session wants: `{"kind": "question_dialog", "questions"}`, `{"kind": "permission_prompt", "tool", "detail"}`, `{"kind": "last_message", "text"}`, or `None`. |
 | `final_message(session_id)` | `(key, text)` of the last thing a session said, the key being the same every time that message is read; `(None, None)` if there is none. |
@@ -37,7 +37,7 @@ An AI tool driver also has `guide.md` beside it: how the manager does, in that t
 
 An AI tool driver may also carry `hooks/`: thin wrappers that hand that tool's hook input to a guard. A wrapper holds no rule.
 
-An AI tool driver also carries `DEFAULT_JOBS`: the model for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults.
+An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It also carries `MODELS` and `EFFORTS`: the names the tool takes for a model and an effort, which setup shows a user who wants to change a job.
 
 An AI tool driver also carries `INSTRUCTION_FILES`: the files that tool reads first in a project, in the order it looks. Setup proposes the first one a project has as `rulebooks.project_instructions`.
 

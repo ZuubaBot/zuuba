@@ -108,7 +108,7 @@
       },
       "log_reading": {
         "model": "haiku",
-        "effort": "low"
+        "effort": "medium"
       },
       "relay": {
         "model": "sonnet"

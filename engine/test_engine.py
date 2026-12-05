@@ -21,6 +21,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import context  # noqa: E402
 import testkit as k  # noqa: E402
 from testkit import sandbox, session  # noqa: E402
 
@@ -108,18 +109,25 @@ class Spawn(unittest.TestCase):
         self.assertEqual(call[:9], ["--bg", "--name", "demo-w-12-fix-cart", "--permission-mode", "auto",
                                     "--model", "opus", "--effort", "high"])
         self.assertRegex(call[-1], r"Read your brief at .*demo-w-12-fix-cart\.md")
+        # It is told its own job and size, for the helpers it starts.
+        self.assertIn("started for the build job at size standard.", call[-1])
         self.assertEqual(call[-2], "--")
         with open(r.json["brief"]) as fh:
             self.assertEqual(fh.read(), "do the thing\n")
-        self.assertEqual(sb.state("workers.json")["demo-w-12-fix-cart"]["session_id"], "sess-demo-w-12-fix-cart")
+        entry = sb.state("workers.json")["demo-w-12-fix-cart"]
+        self.assertEqual(entry["session_id"], "sess-demo-w-12-fix-cart")
+        # What it started on is kept, for a resume.
+        self.assertEqual((entry["job"], entry["model"], entry["effort"], entry["advisor"]), ("build", "opus", "high", None))
 
     def test_the_job_picks_the_model_from_the_profile(self):
         sb = sandbox(self)
         sb.run("spawn", "demo-w-1-triage", "--brief", sb.brief(), "--job", "log_reading")
         sb.run("spawn", "demo-w-2-look", "--brief", sb.brief(), "--job", "research")
         a, b = sb.bg_calls()
-        self.assertEqual(a[5:9], ["--model", "haiku", "--effort", "low"])
+        self.assertEqual(a[5:9], ["--model", "haiku", "--effort", "medium"])
         self.assertEqual(b[5:9], ["--model", "opus", "--effort", "high"])
+        # A job that is not building has no size to be told.
+        self.assertIn("started for the log_reading job. Read", a[-1])
         # A job the profile leaves out falls back: research to build.
         sb.set(**{"ai_tool.jobs.research": None, "ai_tool.jobs.build": {"model": "big"}})
         sb.run("spawn", "demo-w-3-look", "--brief", sb.brief(), "--job", "research")
@@ -136,6 +144,7 @@ class Spawn(unittest.TestCase):
         self.assertEqual(a[5:9], ["--model", "small", "--advisor", "big"])   # consults the stronger model
         self.assertEqual(b[5:9], ["--model", "big", "--effort", "max"])
         self.assertNotIn("--advisor", b)
+        self.assertIn("started for the build job at size hard.", b[-1])
         # A size the profile does not price falls back to the ordinary building model.
         sb = sandbox(self)
         plain = sb.run("spawn", "demo-w-3-copy", "--brief", sb.brief(), "--size", "small")
@@ -181,8 +190,35 @@ class Spawn(unittest.TestCase):
         call = sb.bg_calls()[-1]
         self.assertEqual(call[call.index("--resume") + 1], "sess-demo-w-5-x")
         self.assertEqual(call[-2:], ["--", "LANDED"])
+        # It carries on with the model and effort it was started on.
+        self.assertEqual(call[call.index("--model") + 1:call.index("--model") + 4], ["opus", "--effort", "high"])
+        self.assertNotIn("--advisor", call)
 
         self.assertFalse(sb.run("resume", "demo-w-9-never", "--message", "x").json["resumed"])
+
+    def test_a_resumed_worker_keeps_its_size_and_an_advisor_and_an_old_record_names_nothing(self):
+        sb = sandbox(self, **{"ai_tool.jobs.build_small": {"model": "small", "advisor": "big"},
+                              "ai_tool.jobs.build_hard": {"model": "big", "effort": "max"}})
+        sb.run("spawn", "demo-w-6-typo", "--brief", sb.brief(), "--size", "small")
+        sb.run("spawn", "demo-w-7-auth", "--brief", sb.brief(), "--size", "hard")
+        # The profile changes while they are stopped: each still carries on as it was started.
+        sb.set(**{"ai_tool.jobs.build_hard": {"model": "other", "effort": "low"}})
+        sb.set_sessions([session("demo-w-6-typo", status="exited"), session("demo-w-7-auth", status="exited")])
+        sb.run("resume", "demo-w-6-typo", "--message", "LANDED")
+        sb.run("resume", "demo-w-7-auth", "--message", "LANDED")
+        small, hard = sb.bg_calls()[-2:]
+        self.assertEqual(small[small.index("--model"):-2], ["--model", "small", "--advisor", "big"])
+        self.assertEqual(hard[hard.index("--model"):-2], ["--model", "big", "--effort", "max"])
+        # A worker recorded before its settings were kept resumes as it always did.
+        registry = sb.state("workers.json")
+        for field in ("job", "model", "effort", "advisor"):
+            registry["demo-w-6-typo"].pop(field)
+        with open(os.path.join(sb.home, "workers.json"), "w") as fh:
+            json.dump(registry, fh)
+        sb.set_sessions([session("demo-w-6-typo", status="exited")])
+        self.assertTrue(sb.run("resume", "demo-w-6-typo", "--message", "LANDED").json["resumed"])
+        old = sb.bg_calls()[-1]
+        self.assertFalse({"--model", "--effort", "--advisor"} & set(old))
 
 
 class Pending(unittest.TestCase):
@@ -543,6 +579,12 @@ class Profile(unittest.TestCase):
             "testing": os.path.join(sb.repo, "docs/testing.md"),
             "testing_additions": os.path.join(sb.repo, "docs/test-map.md")})
         self.assertTrue(os.path.isfile(answer["rulebooks"]["workflow"]))
+        # Every kind of job, with the profile's fallbacks taken, for whoever starts a helper.
+        jobs = answer["jobs"]
+        self.assertEqual(set(jobs), set(context.JOBS))
+        self.assertEqual(jobs["review"], {"model": "opus", "effort": "xhigh", "advisor": None})
+        self.assertEqual(jobs["build_hard"], jobs["build"])   # left out of this profile: building's
+        self.assertEqual(jobs["relay"], {"model": "sonnet", "effort": None, "advisor": None})
 
     def test_the_project_is_found_from_a_worktree_or_from_its_state_folder(self):
         sb = sandbox(self)

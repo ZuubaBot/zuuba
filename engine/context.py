@@ -18,6 +18,10 @@ import profilestore
 from base import read_json, sh, write_json
 from profilestore import ROOT, profile_check
 
+# Every kind of job a profile can give a model, and the one a kind takes when
+# the profile leaves it out.
+JOBS = ("manager", "plan", "build", "build_small", "build_hard", "review", "procedure", "log_reading", "relay",
+        "research")
 JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay": "procedure",
                 "build_small": "build", "build_hard": "build"}
 
@@ -168,6 +172,13 @@ class Context:
     def job(self, kind):
         jobs = self.profile["ai_tool"]["jobs"]
         return jobs.get(kind) or jobs[JOB_FALLBACK[kind]]
+
+    def jobs(self):
+        """The model, effort and advisor each kind of job runs on, the
+        profile's fallbacks already taken: what a session starting a helper
+        gives it."""
+        return {kind: {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor")}
+                for kind, job in ((kind, self.job(kind)) for kind in JOBS)}
 
     def tool_guide(self):
         """The page that says how the manager does things in the project's AI tool."""
