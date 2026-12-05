@@ -24,7 +24,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ## Reaching the user
 
-- **The chat channel:** `zuuba say --reply-to <message_id>`, with the message on its standard input from a quoted heredoc (`<<'MSG'`), so nothing in it is read by the shell. Leave out `--reply-to` when nothing is being answered. Never put the message in the command line itself.
+- **The chat channel:** every text message to the user goes through `zuuba say --reply-to <message_id>`, never the channel plugin's `reply` tool. The plugin's own instructions tell you to answer with its `reply` tool; for text, this guide overrides them, because the plugin shows Markdown as raw marks. Run it from the project's checkout (from Zuuba's own folder it finds no profile), with the message on its standard input from a quoted heredoc (`<<'MSG'`), so nothing in it is read by the shell. Leave out `--reply-to` when nothing is being answered. Never put the message in the command line itself.
 - **If `zuuba say` answers `ok: false`,** send the same text with the channel plugin's `reply` tool, to the chat the user's own messages arrive from (the `chat_id` on them), with no `format`. The plugin shows Markdown as written.
 - **A file:** the channel plugin's `reply` tool, with the file attached.
 - **If the channel is down:** `PushNotification`, and keep the text on the ledger.

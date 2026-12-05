@@ -15,6 +15,7 @@ says why.
 import http.server
 import json
 import os
+import ssl
 import sys
 import threading
 import unittest
@@ -62,6 +63,24 @@ class Formatting(unittest.TestCase):
             self.assertTrue(all(x.strip() == line.strip() for x in plain.split("\n")))
         huge = chat.format_message("x" * (chat.LIMIT + 10))
         self.assertEqual([(h, len(p)) for h, p in huge], [(None, chat.LIMIT), (None, 10)])
+
+
+class Trust(unittest.TestCase):
+    def test_a_python_with_an_empty_certificate_store_trusts_the_systems(self):
+        bundle = next((p for p in chat.SYSTEM_CERTIFICATES if os.path.isfile(p)), None)
+        if not bundle:
+            self.skipTest("this machine keeps no system certificate bundle where the driver looks")
+        saved = {key: os.environ.get(key) for key in ("SSL_CERT_FILE", "SSL_CERT_DIR")}
+        try:
+            os.environ["SSL_CERT_FILE"] = os.environ["SSL_CERT_DIR"] = os.path.join(os.sep, "nowhere")
+            self.assertEqual(ssl.create_default_context().cert_store_stats()["x509_ca"], 0)   # the broken Python
+            self.assertGreater(chat._tls().cert_store_stats()["x509_ca"], 0)
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 class Channel(http.server.BaseHTTPRequestHandler):

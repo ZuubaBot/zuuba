@@ -20,6 +20,7 @@ import html
 import json
 import os
 import re
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -119,6 +120,32 @@ def _api():
     return os.environ.get("ZUUBA_TELEGRAM_API") or "https://api.telegram.org"
 
 
+# Where an operating system keeps the certificates it trusts, for a Python
+# that brought an empty store of its own (python.org's macOS build does until
+# its "Install Certificates" step is run): macOS and the BSDs, then Debian.
+SYSTEM_CERTIFICATES = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt")
+
+
+def _tls():
+    """Python's own trust, or the system's when Python's store is empty.
+    Without this, such a Python refuses every certificate Telegram shows."""
+    context = ssl.create_default_context()
+    if context.cert_store_stats().get("x509_ca"):
+        return context
+    for path in (os.environ.get("SSL_CERT_FILE"),) + SYSTEM_CERTIFICATES:
+        if path and os.path.isfile(path):
+            try:
+                context.load_verify_locations(cafile=path)
+                return context
+            except (OSError, ssl.SSLError):
+                continue
+    return context
+
+
+def _open(url, data=None, timeout=10):
+    return urllib.request.urlopen(url, data=data, timeout=timeout, context=_tls())
+
+
 def secret_status(state_dir):
     """Does this machine hold a bot token that Telegram accepts? Returns
     {"ok", "account", "problem"}: ok True with the bot's name, False when no
@@ -130,7 +157,7 @@ def secret_status(state_dir):
     if os.environ.get("ZUUBA_NO_NOTIFY"):
         return {"ok": True, "account": None, "problem": None}
     try:
-        with urllib.request.urlopen(_api() + "/bot%s/getMe" % token, timeout=10) as r:
+        with _open(_api() + "/bot%s/getMe" % token) as r:
             answer = json.load(r)
         name = (answer.get("result") or {}).get("username") if answer.get("ok") else None
     except urllib.error.HTTPError:
@@ -186,7 +213,7 @@ def notify(text, owner_id, state_dir):
     base = _api()
     data = urllib.parse.urlencode({"chat_id": owner_id, "text": text}).encode()
     try:
-        with urllib.request.urlopen(base + "/bot%s/sendMessage" % token, data=data, timeout=10) as r:
+        with _open(base + "/bot%s/sendMessage" % token, data=data) as r:
             return r.status == 200
     except OSError:
         return False
@@ -334,7 +361,7 @@ def _send_one(token, chat_id, text, parse_mode=None, reply_to=None):
         form["reply_parameters"] = json.dumps({"message_id": int(reply_to), "allow_sending_without_reply": True})
     data = urllib.parse.urlencode(form).encode()
     try:
-        with urllib.request.urlopen(_api() + "/bot%s/sendMessage" % token, data=data, timeout=15) as r:
+        with _open(_api() + "/bot%s/sendMessage" % token, data=data, timeout=15) as r:
             answer = json.load(r)
         return (answer.get("result") or {}).get("message_id"), None
     except urllib.error.HTTPError as e:
