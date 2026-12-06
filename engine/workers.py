@@ -177,8 +177,9 @@ def cmd_pending(ctx, args):
 
     --new (only with --peek) leaves out what an earlier --new already reported,
     so a relay can send the manager each waiting session once, on its own wake,
-    without being asked. What a run reports is remembered until the next run:
-    a session that stops waiting and later asks again is reported again. The
+    without being asked. What a run reports is remembered until the next run.
+    A waiting session is the same row while its ask is (the driver's call_id
+    tells a question asked again apart), else while what it waits for is. The
     manager's own PENDING still uses --peek alone and sees everything, so a
     message that did not arrive is not lost."""
     if args.new and not args.peek:
@@ -202,7 +203,7 @@ def cmd_pending(ctx, args):
         base = {"name": name, "kind": s["kind"], "worker": bool(ctx.worker_re.match(name)),
                 "waiting_for": s["waiting_for"], "cwd": s["cwd"]}
         if s["state"] == "waiting":
-            rows.append(dict(base, ask=ctx.ai.asking(sid)))
+            rows.append(dict(base, session_id=sid, ask=ctx.ai.asking(sid)))
             continue
         if s["state"] != "idle" or name == ctx.manager or name.startswith(ctx.relay_prefix):
             continue
@@ -221,15 +222,17 @@ def cmd_pending(ctx, args):
 
 def only_new(ctx, rows):
     """The rows an earlier `pending --new` did not report. A finished message
-    is the same row while its key is; a waiting session while its ask is."""
+    is the same row while its key is; a waiting session while its ask and
+    what it waits for are."""
     def ident(row):
-        return (row.get("session_id") or row["name"],
-                row.get("key") or hashlib.sha1(json.dumps(row["ask"], sort_keys=True).encode("utf-8")).hexdigest()[:16])
+        what = row.get("key") or json.dumps([row["ask"], row["waiting_for"]], sort_keys=True)
+        return "%s|%s" % (row.get("session_id") or row["name"],
+                          hashlib.sha1(what.encode("utf-8")).hexdigest()[:16])
     sent_path = ctx.path("sent.json")
     sent = read_json(sent_path)
-    now = dict(ident(row) for row in rows)
-    write_json(sent_path, now)
-    return [row for row in rows if sent.get(ident(row)[0]) != ident(row)[1]]
+    now = [(ident(row), row) for row in rows]
+    write_json(sent_path, {i: True for i, _ in now})
+    return [row for i, row in now if i not in sent]
 
 
 # --- the manager and the relay ----------------------------------------------------
