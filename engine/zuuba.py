@@ -25,6 +25,8 @@ instead of in a model's judgement:
   pending              every session in the project waiting on input (and what
                        it asks), and every one that went idle with a final
                        message not reported before
+                       (--peek: mark nothing seen; --peek --new: only what an
+                       earlier --new did not report, for a relay's own wake)
   usage [--hours N]    AI spend per session over the window
   budget [--set-...]   today's spend by the manager and its workers against the
                        profile's budget; --set-* saves a new number to the
@@ -234,6 +236,8 @@ def parser():
     pd = sub.add_parser("pending")
     pd.add_argument("--peek", action="store_true", help="report finished sessions without marking them seen")
     pd.add_argument("--ack", nargs="+", metavar="ID=KEY", help="mark these finished messages seen")
+    pd.add_argument("--new", action="store_true",
+                    help="with --peek: leave out what an earlier --new already reported (a relay's own wake)")
     up = sub.add_parser("usage")
     up.add_argument("--hours", type=float, default=24)
     up.add_argument("--top", type=int, default=12)

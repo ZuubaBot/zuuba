@@ -7,6 +7,8 @@ driver.
 """
 
 import datetime as dt
+import hashlib
+import json
 import os
 import shutil
 import time
@@ -171,7 +173,16 @@ def cmd_pending(ctx, args):
     Seen messages are remembered, so each finished message is reported once.
     --peek reports without remembering (a relay uses it: its reply crosses
     machines and may not arrive); --ack ID=KEY remembers one once the manager
-    has it."""
+    has it.
+
+    --new (only with --peek) leaves out what an earlier --new already reported,
+    so a relay can send the manager each waiting session once, on its own wake,
+    without being asked. What a run reports is remembered until the next run:
+    a session that stops waiting and later asks again is reported again. The
+    manager's own PENDING still uses --peek alone and sees everything, so a
+    message that did not arrive is not lost."""
+    if args.new and not args.peek:
+        fail("--new only goes with --peek: what it reports is never marked seen", 2)
     seen_path = ctx.path("seen.json")
     seen = read_json(seen_path)
     if args.ack:
@@ -203,7 +214,22 @@ def cmd_pending(ctx, args):
     if newly_seen and not args.peek:
         seen.update(newly_seen)
         write_json(seen_path, seen)
+    if args.new:
+        rows = only_new(ctx, rows)
     out(ctx.answer({"ok": True, "waiting": rows}))
+
+
+def only_new(ctx, rows):
+    """The rows an earlier `pending --new` did not report. A finished message
+    is the same row while its key is; a waiting session while its ask is."""
+    def ident(row):
+        return (row.get("session_id") or row["name"],
+                row.get("key") or hashlib.sha1(json.dumps(row["ask"], sort_keys=True).encode("utf-8")).hexdigest()[:16])
+    sent_path = ctx.path("sent.json")
+    sent = read_json(sent_path)
+    now = dict(ident(row) for row in rows)
+    write_json(sent_path, now)
+    return [row for row in rows if sent.get(ident(row)[0]) != ident(row)[1]]
 
 
 # --- the manager and the relay ----------------------------------------------------

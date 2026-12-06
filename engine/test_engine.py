@@ -291,6 +291,32 @@ class Pending(unittest.TestCase):
         self.assertEqual(sb.run("pending", "--ack", "b1=k1").json["acked"], 1)
         self.assertEqual(sb.run("pending", "--peek").json["waiting"], [])
 
+    def test_new_reports_each_waiting_session_once_and_marks_nothing_seen(self):
+        sb = sandbox(self)
+        waiting = session("demo-w-5-q", sessionId="q5", status="waiting", waitingFor="input needed")
+        sb.set_sessions([waiting, session("mine-b2", sessionId="b2", status="idle", kind="interactive", cwd=sb.repo)])
+        sb.transcript("q5", [asst([{"type": "tool_use", "id": "t5", "name": "AskUserQuestion",
+                                    "input": {"questions": [{"question": "Which?"}]}}])])
+        sb.transcript("b2", [said("k1", "Follow-ups: one.")])
+        first = sb.run("pending", "--peek", "--new")
+        self.assertEqual(first.status, 0, first)
+        self.assertEqual(sorted(w["name"] for w in first.json["waiting"]), ["demo-w-5-q", "mine-b2"])
+        self.assertEqual(sb.run("pending", "--peek", "--new").json["waiting"], [])  # already sent
+        self.assertEqual(len(sb.run("pending", "--peek").json["waiting"]), 2)  # the manager's poll still sees both
+        sb.transcript("b2", [said("k2", "Which option, A or B?")])
+        self.assertEqual([w["name"] for w in sb.run("pending", "--peek", "--new").json["waiting"]], ["mine-b2"])
+        # Answered, then asking the same again: sent again.
+        sb.set_sessions([session("demo-w-5-q", sessionId="q5"), session("mine-b2", sessionId="b2", status="idle",
+                                                                          kind="interactive", cwd=sb.repo)])
+        self.assertEqual(sb.run("pending", "--peek", "--new").json["waiting"], [])
+        sb.set_sessions([waiting])
+        self.assertEqual([w["name"] for w in sb.run("pending", "--peek", "--new").json["waiting"]], ["demo-w-5-q"])
+
+    def test_new_without_peek_is_refused(self):
+        r = sandbox(self).run("pending", "--new")
+        self.assertEqual(r.status, 2, r)
+        self.assertRegex(r.json["error"], "--peek")
+
     def test_a_final_message_with_no_id_is_keyed_by_its_text(self):
         sb = sandbox(self)
         sb.set_sessions([session("mine-n", sessionId="n1", status="idle", kind="interactive", cwd=sb.repo)])

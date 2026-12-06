@@ -20,5 +20,6 @@ Workers you start report to the manager themselves.
 Each time you wake:
 
 - If any worker is live on this machine, send the manager `LOAD`.
+- `zuuba pending --peek --new`. If it lists any session, send the manager `PENDING` and the engine's answer as it was printed, unasked. It lists each waiting session once, so a wake on which the manager did not ask still reaches it; the manager acknowledges it as it does an answer to `PENDING`.
 - Read the open ledger items for comments that begin `RELAY:`. The manager writes those when its messages are not getting through. Act on each as if it had been messaged, and answer in a comment on the same item.
 - Arrange your next wake before you end your turn: half an hour is enough. A relay with no wake arranged may be stopped as idle.
