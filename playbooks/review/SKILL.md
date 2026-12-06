@@ -96,9 +96,9 @@ Both runs of the checks on a change belong to its author: one before the first r
 
 ## A second round
 
-A fix is new code and gets the same bar. When you are asked to review fixes:
+A fix is new code and gets the same bar. A review of fixes starts fresh, from its brief: the range of the fix commits, the earlier findings and what to confirm (the workflow rulebook, "Who reviews and who merges"). When you are asked to review fixes:
 
-- **Read the fix commits,** and confirm that each finding from the round before is closed.
+- **Read the fix commits in that range,** and confirm that each earlier finding is closed.
 - **Do not read the whole change again.**
 - **A fix that opens a new problem** is a new finding, graded like any other.
 
@@ -136,7 +136,7 @@ Exactly this:
 After the verdict:
 
 - **`MERGE`:** report it and stop. Whoever lands the change records the review with `zuuba review record <pr>`; you do not.
-- **`FIX REQUIRED`:** report the findings, each with its file and line, to whoever started you. Expect a second round on the fixes.
+- **`FIX REQUIRED`:** report the findings, each with its file and line, to whoever started you. The fixes get a fresh review of their own ("A second round").
 - **An answer without one of the two verdict words is not a review.** If you cannot finish, say so plainly, so that nobody takes silence for approval.
 
 ## Rules
