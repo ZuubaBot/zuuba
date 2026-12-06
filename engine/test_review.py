@@ -118,7 +118,9 @@ class Size(unittest.TestCase):
         change(sb, 7, [("src/cart.py", 1001, 0)])
         r = sb.run("review", "size", "--pr", "7").json
         self.assertTrue(r["large"])
-        self.assertRegex(r["notes"][0], "1001 lines of code is a large change .more than 1000.*as several")
+        self.assertRegex(r["notes"][0], "1001 lines of code is a large change .more than 1000.: it still lands as one "
+                                        "change up to 1500")
+        self.assertNotIn("several", r["notes"][0])
         change(sb, 8, [("src/cart.py", 1000, 0)])
         self.assertEqual(sb.run("review", "size", "--pr", "8").json["notes"], [])
 

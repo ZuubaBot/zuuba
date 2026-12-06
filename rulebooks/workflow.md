@@ -77,6 +77,7 @@ Why these two: the risk kinds are where a one-line mistake does the most harm an
 This is the one home of how many changes a piece of work lands as. Playbooks that build defer to it.
 
 - **Aim for at most `code_home.review.large_change_lines` lines of code in one change.** Split a larger piece of work into changes that can each land alone: for example the contract first, then the side that serves it, then each side that uses it.
+- **Split when planning, never once built.** A built change between `large_change_lines` and `largest_change_lines` lands as one change. Splitting finished work pays for another review and another run of the checks.
 - **Past `code_home.review.largest_change_lines`, the change must say why it is one change, or how it will be split.** The guard refuses it otherwise, when the change is opened and again when it merges. Its refusal says what to write.
 - **Measure with `zuuba review size`,** the same count the review triggers use.
 

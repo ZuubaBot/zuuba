@@ -521,7 +521,7 @@
             "large_change_lines": {
               "type": "integer",
               "minimum": 1,
-              "description": "Past this many lines of code, the author is told the change is large and should land as several."
+              "description": "What a change is planned at. Past this many lines of code, the author is told the change is large; once built it still lands as one change up to largest_change_lines."
             },
             "largest_change_lines": {
               "type": "integer",
