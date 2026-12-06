@@ -503,7 +503,7 @@ def asking(session_id):
             elif row.get("type") == "assistant" and block.get("type") == "text" and block.get("text", "").strip():
                 text = block["text"].strip()
     if asked and asked["id"] not in answered:
-        return {"kind": "question_dialog", "questions": asked["questions"]}
+        return {"kind": "question_dialog", "questions": asked["questions"], "call_id": asked["id"]}
     # Any other tool call left without a result (in a parallel batch it need
     # not be the last one): the session waits on a permission prompt, which
     # only the user can answer.
@@ -511,7 +511,7 @@ def asking(session_id):
     if open_calls:
         inp = open_calls[-1].get("input") or {}
         return {"kind": "permission_prompt", "tool": open_calls[-1].get("name"),
-                "detail": str(inp.get("command") or inp.get("file_path") or "")[:300]}
+                "detail": str(inp.get("command") or inp.get("file_path") or "")[:300], "call_id": open_calls[-1].get("id")}
     if text:
         return {"kind": "last_message", "text": text[-2000:]}
     return None

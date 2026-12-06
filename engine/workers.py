@@ -7,6 +7,8 @@ driver.
 """
 
 import datetime as dt
+import hashlib
+import json
 import os
 import shutil
 import time
@@ -171,7 +173,17 @@ def cmd_pending(ctx, args):
     Seen messages are remembered, so each finished message is reported once.
     --peek reports without remembering (a relay uses it: its reply crosses
     machines and may not arrive); --ack ID=KEY remembers one once the manager
-    has it."""
+    has it.
+
+    --new (only with --peek) leaves out what an earlier --new already reported,
+    so a relay can send the manager each waiting session once, on its own wake,
+    without being asked. What a run reports is remembered until the next run.
+    A waiting session is the same row while its ask (the driver's call_id
+    tells a question asked again apart) and what it waits for are. The
+    manager's own PENDING still uses --peek alone and sees everything, so a
+    message that did not arrive is not lost."""
+    if args.new and not args.peek:
+        fail("--new only goes with --peek: what it reports is never marked seen", 2)
     seen_path = ctx.path("seen.json")
     seen = read_json(seen_path)
     if args.ack:
@@ -191,7 +203,7 @@ def cmd_pending(ctx, args):
         base = {"name": name, "kind": s["kind"], "worker": bool(ctx.worker_re.match(name)),
                 "waiting_for": s["waiting_for"], "cwd": s["cwd"]}
         if s["state"] == "waiting":
-            rows.append(dict(base, ask=ctx.ai.asking(sid)))
+            rows.append(dict(base, session_id=sid, ask=ctx.ai.asking(sid)))
             continue
         if s["state"] != "idle" or name == ctx.manager or name.startswith(ctx.relay_prefix):
             continue
@@ -203,7 +215,24 @@ def cmd_pending(ctx, args):
     if newly_seen and not args.peek:
         seen.update(newly_seen)
         write_json(seen_path, seen)
+    if args.new:
+        rows = only_new(ctx, rows)
     out(ctx.answer({"ok": True, "waiting": rows}))
+
+
+def only_new(ctx, rows):
+    """The rows an earlier `pending --new` did not report. A finished message
+    is the same row while its key is; a waiting session while its ask and
+    what it waits for are."""
+    def ident(row):
+        what = row.get("key") or json.dumps([row["ask"], row["waiting_for"]], sort_keys=True)
+        return "%s|%s" % (row.get("session_id") or row["name"],
+                          hashlib.sha1(what.encode("utf-8")).hexdigest()[:16])
+    sent_path = ctx.path("sent.json")
+    sent = read_json(sent_path)
+    now = [(ident(row), row) for row in rows]
+    write_json(sent_path, {i: True for i, _ in now})
+    return [row for i, row in now if i not in sent]
 
 
 # --- the manager and the relay ----------------------------------------------------

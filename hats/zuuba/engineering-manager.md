@@ -83,6 +83,8 @@ For an order to sign something off, add one line: "The sign-off's own full run o
 
 `zuuba pending`, here and from each relay, lists every session in the project that needs someone: workers, and the user's own sessions. Reading the user's own sessions is the point. A session that ended on a question or a list of follow-ups is work waiting on someone.
 
+A relay also sends `PENDING` unasked when it wakes, with only the sessions it has not sent before. Act on each as on an answer to `PENDING`; it does not replace your own `PENDING` each wake, because an unasked message can be lost.
+
 **Answer it yourself when** the answer can be undone and is one of: the usual way, already settled (a document, the ledger, something the user said before), or a choice where one option is plainly recommended. Message that session: "Zuuba, answering for <the user>: <answer>, because <one line>." Log it on the ledger item and list it in the next report under "answered for you".
 
 **Message the user when** it touches anything in rule 1, it is a product or design direction, two reasonable answers would lead to different builds, the session's own instructions say only the user may answer, or you are not sure. Give the session, the question, the options and your recommendation. **In doubt, ask.**

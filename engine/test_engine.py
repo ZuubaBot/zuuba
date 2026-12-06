@@ -291,6 +291,63 @@ class Pending(unittest.TestCase):
         self.assertEqual(sb.run("pending", "--ack", "b1=k1").json["acked"], 1)
         self.assertEqual(sb.run("pending", "--peek").json["waiting"], [])
 
+    def test_new_reports_each_waiting_session_once_and_marks_nothing_seen(self):
+        sb = sandbox(self)
+        waiting = session("demo-w-5-q", sessionId="q5", status="waiting", waitingFor="input needed")
+        sb.set_sessions([waiting, session("mine-b2", sessionId="b2", status="idle", kind="interactive", cwd=sb.repo)])
+        sb.transcript("q5", [asst([{"type": "tool_use", "id": "t5", "name": "AskUserQuestion",
+                                    "input": {"questions": [{"question": "Which?"}]}}])])
+        sb.transcript("b2", [said("k1", "Follow-ups: one.")])
+        first = sb.run("pending", "--peek", "--new")
+        self.assertEqual(first.status, 0, first)
+        self.assertEqual(sorted(w["name"] for w in first.json["waiting"]), ["demo-w-5-q", "mine-b2"])
+        self.assertEqual(sb.run("pending", "--peek", "--new").json["waiting"], [])  # already sent
+        self.assertEqual(len(sb.run("pending", "--peek").json["waiting"]), 2)  # the manager's poll still sees both
+        sb.transcript("b2", [said("k2", "Which option, A or B?")])
+        self.assertEqual([w["name"] for w in sb.run("pending", "--peek", "--new").json["waiting"]], ["mine-b2"])
+        # Answered, then asking the same again: sent again.
+        sb.set_sessions([session("demo-w-5-q", sessionId="q5"), session("mine-b2", sessionId="b2", status="idle",
+                                                                          kind="interactive", cwd=sb.repo)])
+        self.assertEqual(sb.run("pending", "--peek", "--new").json["waiting"], [])
+        sb.set_sessions([waiting])
+        self.assertEqual([w["name"] for w in sb.run("pending", "--peek", "--new").json["waiting"]], ["demo-w-5-q"])
+
+    def test_new_tells_the_same_question_asked_again_apart(self):
+        sb = sandbox(self, [session("demo-w-6-m", sessionId="m6", status="waiting", waitingFor="input needed")])
+
+        def ask(call):
+            return asst([{"type": "tool_use", "id": call, "name": "AskUserQuestion",
+                          "input": {"questions": [{"question": "Run the migration now?"}]}}])
+        sb.transcript("m6", [ask("t1")])
+        self.assertEqual(len(sb.run("pending", "--peek", "--new").json["waiting"]), 1)
+        # Answered "not yet", and asked again before the relay's next wake.
+        sb.transcript("m6", [ask("t1"), user([{"type": "tool_result", "tool_use_id": "t1", "content": "Not yet"}]), ask("t2")])
+        self.assertEqual(len(sb.run("pending", "--peek", "--new").json["waiting"]), 1)
+
+    def test_new_tracks_sessions_by_id_not_by_name(self):
+        sb = sandbox(self)
+        wait = dict(status="waiting", waitingFor="input needed", kind="interactive", cwd=sb.repo)
+        sb.set_sessions([session("proj-4b", sessionId="a", **wait), session("proj-4b", sessionId="b", **wait)])
+        sb.transcript("a", [said("a1", "Keep the old file?")])
+        sb.transcript("b", [said("b1", "Which branch?")])
+        self.assertEqual(len(sb.run("pending", "--peek", "--new").json["waiting"]), 2)
+        self.assertEqual(sb.run("pending", "--peek", "--new").json["waiting"], [])  # neither again
+        # The same name, a new session, the same question: still new.
+        sb.set_sessions([session("proj-4b", sessionId="c", **wait)])
+        sb.transcript("c", [said("c1", "Keep the old file?")])
+        self.assertEqual([w["session_id"] for w in sb.run("pending", "--peek", "--new").json["waiting"]], ["c"])
+
+    def test_new_with_no_transcript_goes_by_what_the_session_waits_for(self):
+        sb = sandbox(self, [session("demo-w-7-n", sessionId="n7", status="waiting", waitingFor="permission")])
+        self.assertEqual(len(sb.run("pending", "--peek", "--new").json["waiting"]), 1)
+        sb.set_sessions([session("demo-w-7-n", sessionId="n7", status="waiting", waitingFor="input needed")])
+        self.assertEqual(len(sb.run("pending", "--peek", "--new").json["waiting"]), 1)
+
+    def test_new_without_peek_is_refused(self):
+        r = sandbox(self).run("pending", "--new")
+        self.assertEqual(r.status, 2, r)
+        self.assertRegex(r.json["error"], "--peek")
+
     def test_a_final_message_with_no_id_is_keyed_by_its_text(self):
         sb = sandbox(self)
         sb.set_sessions([session("mine-n", sessionId="n1", status="idle", kind="interactive", cwd=sb.repo)])
@@ -305,7 +362,7 @@ class Pending(unittest.TestCase):
             asst([{"type": "tool_use", "id": "t9", "name": "Bash", "input": {"command": "git push origin HEAD"}}]),
         ])
         self.assertEqual(sb.run("pending").json["waiting"][0]["ask"],
-                         {"kind": "permission_prompt", "tool": "Bash", "detail": "git push origin HEAD"})
+                         {"kind": "permission_prompt", "tool": "Bash", "detail": "git push origin HEAD", "call_id": "t9"})
 
     def test_a_blocked_call_inside_a_parallel_batch_is_a_permission_prompt(self):
         sb = sandbox(self, [session("demo-w-8-p", sessionId="s8", status="waiting", waitingFor="permission")])
@@ -315,7 +372,7 @@ class Pending(unittest.TestCase):
             user([{"type": "tool_result", "tool_use_id": "x2", "content": "ok"}]),
         ])
         self.assertEqual(sb.run("pending").json["waiting"][0]["ask"],
-                         {"kind": "permission_prompt", "tool": "Bash", "detail": "rm -rf build"})
+                         {"kind": "permission_prompt", "tool": "Bash", "detail": "rm -rf build", "call_id": "x1"})
 
 
 class Spend(unittest.TestCase):
