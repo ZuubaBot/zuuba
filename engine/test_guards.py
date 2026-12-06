@@ -317,6 +317,7 @@ class ToolLayer(unittest.TestCase):
         answer = self.hook(a, "git push -u origin feature && gh pr create --fill")
         self.assertNotIn("permissionDecision", answer)
         self.assertRegex(answer["additionalContext"], "1600 lines of code is a large change.*One change because")
+        self.assertIn("never split finished work", answer["additionalContext"])
         # Measured where the command will run: a `cd` in front of it is followed.
         self.assertIn("additionalContext", self.hook(a, "cd %s && gh pr create --fill" % a.repo, cwd=a.dir) or {})
         self.assertIsNone(self.hook(a, "gh pr create --fill", cwd=a.dir))    # not inside any tree: nothing to measure
@@ -331,7 +332,8 @@ class ToolLayer(unittest.TestCase):
         sb.run("review", "record", "7")
         answer = self.hook(sb, "gh pr merge 7")
         self.assertNotIn("permissionDecision", answer)
-        self.assertRegex(answer["additionalContext"], "1200 lines of code is a large change")
+        self.assertRegex(answer["additionalContext"], "1200 lines of code is a large change.*lands as one change")
+        self.assertNotIn("several", answer["additionalContext"])
 
     def test_a_new_session_starts_the_cleanup_without_waiting_or_printing(self):
         w = World(self)

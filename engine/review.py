@@ -87,14 +87,21 @@ def triggers(ctx, size):
 
 
 def ceiling(ctx, size, description):
-    """(note, refusal) for the size of one change: past the large size it is
-    told to land as several; past the largest it must say why it is one."""
+    """(note, refusal) for the size of one change. The large size is what a
+    change is planned at: past it, a built change is still one change up to
+    the largest, never split once built. Past the largest it must say why it
+    is one."""
     rules = ctx.profile["code_home"]["review"]
     lines = size["lines"]
     if lines <= rules["large_change_lines"]:
         return None, None
-    note = ("%d lines of code is a large change (more than %d): land it as several changes that each merge on "
-            "their own" % (lines, rules["large_change_lines"]))
+    if lines <= rules["largest_change_lines"]:
+        note = ("%d lines of code is a large change (more than %d): it still lands as one change up to %d. "
+                "Plan the next one smaller" % (lines, rules["large_change_lines"], rules["largest_change_lines"]))
+    else:
+        note = ("%d lines of code is a large change (more than %d) and past %d: it lands as one change with a "
+                "\"One change because: ...\" line in its description; never split finished work"
+                % (lines, rules["large_change_lines"], rules["largest_change_lines"]))
     if lines <= rules["largest_change_lines"] or (description is not None and ONE_CHANGE.search(description)):
         return note, None
     return note, ("%d lines of code is past the largest one change may be (%d), and its description does not say "
