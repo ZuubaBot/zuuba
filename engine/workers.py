@@ -178,8 +178,8 @@ def cmd_pending(ctx, args):
     --new (only with --peek) leaves out what an earlier --new already reported,
     so a relay can send the manager each waiting session once, on its own wake,
     without being asked. What a run reports is remembered until the next run.
-    A waiting session is the same row while its ask is (the driver's call_id
-    tells a question asked again apart), else while what it waits for is. The
+    A waiting session is the same row while its ask (the driver's call_id
+    tells a question asked again apart) and what it waits for are. The
     manager's own PENDING still uses --peek alone and sees everything, so a
     message that did not arrive is not lost."""
     if args.new and not args.peek:
