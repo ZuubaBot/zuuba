@@ -10,7 +10,7 @@ Decided by the owner 2026-11-30.
 
 ## Why
 
-- The owner has no bill limit on the first project and watches the bill by hand, all the time. A founder with less experience would not know to look, and a cloud bill is where a small project gets hurt without warning.
+- An experienced owner watches the cloud bill by hand, all the time. A founder with less experience would not know to look, and a cloud bill is where a small project gets hurt without warning.
 - The founding principle "it never runs away with spend" already covered Zuuba's own AI spend. This extends it to the spend Zuuba's work causes.
 
 ## Left to later steps

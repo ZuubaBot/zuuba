@@ -18,7 +18,7 @@ def at(hhmm, day=26):
     return "2026-11-%02dT%s:00+00:00" % (day, hhmm)   # 26 November 2026 is a Thursday
 
 
-RUSH = {"release.never": [{"from": "12:00", "to": "14:00", "why": "lunch rush"}]}
+RUSH = {"release.never": [{"from": "12:00", "to": "14:00", "why": "busy hours"}]}
 
 
 class Clock(unittest.TestCase):
@@ -83,7 +83,7 @@ class Release(unittest.TestCase):
         self.assertRegex(early["why_not"][0], "outside the release windows .07:00 to 22:00.")
         self.assertEqual(early["next_open"], "2026-11-26T07:00+00:00")
         rush = self.check(a, "12:30")
-        self.assertRegex(rush["why_not"][0], "no release may start .12:00 to 14:00: lunch rush.")
+        self.assertRegex(rush["why_not"][0], "no release may start .12:00 to 14:00: busy hours.")
         self.assertEqual(rush["next_open"], "2026-11-26T14:00+00:00")
         late = self.check(a, "22:00")
         self.assertEqual((late["may_start"], late["next_open"]), (False, "2026-11-27T07:00+00:00"))
