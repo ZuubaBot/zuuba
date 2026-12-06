@@ -35,7 +35,7 @@ Ask only for what is missing.
 Decide this silently. A helper starts cold and has to learn again what you already know from the conversation, so the number of helpers is the cost that matters.
 
 - **You, by default.** Steps 1 to 8, yourself.
-- **A helper builds only when** two or more independent pieces should run at the same time, or your context is already heavy and the task is fully specified, or the task is long and this session is needed for something else. Start it for a `build` job of the right size, and brief it the way the workflow rulebook, "Briefing a helper" says. Remember its name: every round of fixes goes back to the same helper.
+- **A helper builds only when** two or more independent pieces should run at the same time, or your context is already heavy and the task is fully specified, or the task is long and this session is needed for something else. Start it for a `build` job of the right size, and brief it the way the workflow rulebook, "Briefing a helper" says. Remember its name: a round of fixes may go back to it (step 6).
 - **A reviewer of its own** whenever step 5 says the change needs one. Never by feel, and never left out because the diff looks fine.
 
 You name the kind of job and never a model: the workflow rulebook, "Which kind of job does what".
@@ -82,8 +82,8 @@ You name the kind of job and never a model: the workflow rulebook, "Which kind o
 
 ## 6. The fix loop
 
-- **Send the findings to whoever built the change,** with the reviewer's own file and line for each, word for word. If a helper built it, message that same helper. A fresh one would read the diff and the code again from nothing.
-- **A fix is new code and gets the same bar.** Review again after the fixes are pushed. The second round covers the fix commits and confirms that each first-round finding is closed. It is not a full re-read.
+- **Who takes each round of fixes:** the workflow rulebook, "Who reviews and who merges".
+- **Review again after the fixes are pushed,** with a fresh reviewer briefed the way that section says.
 - **Three rounds at most.** If the change is still not clean, stop and ask.
 
 ## 7. Land it
@@ -117,7 +117,7 @@ The reviews are closed, the fixes are pushed, and nothing is left to change.
 
 - **Do not start a helper for work you could do yourself.** It pays a cold start to learn what you already know.
 - **Do not skip the reviewer on a change you did not measure,** and do not spend one on a change that is all documents.
-- **Do not start a fresh helper for a round of fixes** while the one that built the change can still be reached.
+- **Do not send logic fixes to a fresh helper, and do not resume a reviewer for a re-review:** the workflow rulebook, "Who reviews and who merges".
 - **Do not take a run of the checks outside its two moments,** and do not put together a stand-in for one by hand.
 - **Do not wait on a helper by checking it again and again.** Wait for it to finish.
 

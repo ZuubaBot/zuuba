@@ -46,7 +46,7 @@ Every session that changes the project follows this: the user's own sessions, th
 Not "because it is a feature". You already hold the context of the task; a fresh helper starts cold and learns again what you know, and all it buys is isolation, which a worktree of your own gives you anyway.
 
 - **Start a helper when it buys something or when a review trigger fires, never by feel.** And never skip a reviewer that a trigger called for because the diff looks fine.
-- **Keep the helper for the rounds of fixes.** They go back to the same helper, which still holds the context, never to a fresh one.
+- **Who takes a round of fixes,** and who reviews it, is in "Who reviews and who merges".
 
 ## When a change needs its own reviewer
 
@@ -94,7 +94,13 @@ Why: the larger a change, the more often its first review comes back with fixes,
   - If the second run dies too, wait for the load to clear before a third. Say so in one line and do other work meanwhile.
   - After three failed runs, do not merge on your own read. Report the change as blocked on review and leave it open.
   - Tell the replacement what the first run had already covered.
-- **Re-review the fixes.** A fix is new code and gets the same bar. The second round covers the fix commits and confirms that each earlier finding is closed; it is not a full read again.
+- **Who takes a round of fixes depends on what it fixes.**
+  - Logic fixes go back to the builder that built the change.
+  - A round whose findings are tests only, or copy and wording only, may go to a fresh builder when the first builder's context is heavy. Brief it with the findings word for word, with the reviewer's file and line for each ("Briefing a helper").
+  - Why: a resumed builder carries its whole build context into every call of a small round, so a small round costs about what the build did.
+- **Re-review the fixes with a fresh `review` job,** never by resuming the reviewer that found them. A fix is new code and gets the same bar.
+  - Brief it in a few lines: the range of the fix commits, the earlier findings word for word, and what to confirm.
+  - It covers the fix commits only and confirms that each earlier finding is closed; it is not a full read again.
 - **Tell the reviewer to check your claims, not to trust them.** Any statement of fact in the brief ("that number is free", "it was already failing on the main branch", "the tests pass") is worked out again by the reviewer.
 - **Never override a required check or a required review to merge,** and never merge with the powers of an administrator.
 - **A check that is still waiting to run is not a pass.** Wait for it. A check the code host runs by itself and that goes red on your change is respected: do not merge over it, and do not redo it by hand.

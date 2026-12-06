@@ -124,7 +124,7 @@ The rule for when a change needs a reviewer of its own is the workflow rulebook,
 
 - **Small is not the same as mechanical.** A slice that adds any branching, any state or any business rule gets a reviewer.
 - **One reviewer reads the whole wave,** after it is built and before it lands. It sees the slices together and catches what reviews of single slices cannot: a shape one slice writes and another reads. Give it the dossier.
-- **Findings go back to the builder that built the wave,** never to a fresh one. Three rounds at most (`ship`, step 6).
+- **Who takes each round of fixes, and who reviews them again:** the workflow rulebook, "Who reviews and who merges". Three rounds at most (`ship`, step 6).
 
 ### Checks, by wave
 
@@ -147,7 +147,7 @@ After every wave has landed:
 - **Do not run slices that share files side by side.** Put them in order.
 - **Do not make more slices than the work has.** Do not give each slice its own pull request.
 - **Do not call a slice mechanical because it is small.**
-- **Do not start a cold reviewer for each small slice,** or a cold builder for each round of fixes.
+- **Do not start a cold reviewer for the first review of each small slice:** one reviewer reads the wave. That is not about re-reviews of fixes, which the workflow rulebook, "Who reviews and who merges" covers.
 - **Do not make a builder explore again** what the dossier already anchors.
 - **Do not size the build against your own session.** The machine's worktrees and its check queue are shared with every other session on it.
 
