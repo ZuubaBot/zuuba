@@ -347,6 +347,12 @@ class MultiToolIntegration(unittest.TestCase):
         self.assertEqual((one.status, list(one.json["tools"])), (0, ["antigravity"]), one)
         self.assertEqual(a.run("tools", "--tool", "abacus").status, 2)
 
+    def test_antigravity_change_guard_passes_through_with_empty_stdout(self):
+        hook = os.path.join(k.ROOT, "drivers", "antigravity", "hooks", "change_guard.py")
+        payload = json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls -la"}}, "cwd": k.ROOT})
+        p = subprocess.run([sys.executable, hook], input=payload, capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+
 
 if __name__ == "__main__":
     unittest.main()
