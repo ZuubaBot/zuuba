@@ -759,6 +759,10 @@
             "announcement_send": {
               "$ref": "#/$defs/playbook",
               "description": "Sending an announcement you approved."
+            },
+            "refresh_tools": {
+              "$ref": "#/$defs/playbook",
+              "description": "Checking every shipped AI tool provider for new releases, models, and capability updates, and proposing driver, guide, and profile updates."
             }
           }
         }

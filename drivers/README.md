@@ -41,6 +41,8 @@ An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kin
 
 An AI tool driver also carries `INSTRUCTION_FILES`: the files that tool reads first in a project, in the order it looks. Setup proposes the first one a project has as `rulebooks.project_instructions`.
 
+An AI tool driver also carries `SOURCES`: a dict mapping topic names (`models`, `cli`, `hooks`, `changelog`, etc.) to official documentation URLs that `zuuba tools` and the `refresh-tools` playbook check when refreshing models, capabilities and guides. A driver whose tool caches its live model list locally may also define `local_models()` returning that catalog (or `None`).
+
 Sending a message to a live session is not here: the manager does that with the tool's own means, from inside its session. The engine only resumes a stopped one.
 
 ## Chat channel

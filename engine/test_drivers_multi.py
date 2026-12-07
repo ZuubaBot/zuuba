@@ -315,6 +315,38 @@ class MultiToolIntegration(unittest.TestCase):
         self.assertTrue(a.run("stop", "demo-w-2-tri").json["stopped"])
         self.assertEqual(a.run("load").json["workers"], [])
 
+    def test_tools_command_lists_all_shipped_drivers_sources_local_models_and_profile(self):
+        w = World(self, **{
+            "ai_tool.jobs.review": {"driver": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+        })
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        # Seed a local Codex models_cache.json inside the sealed temporary HOME
+        cache_path = user(a, ".codex", "models_cache.json")
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        with open(cache_path, "w") as fh:
+            json.dump({"models": [
+                {"slug": "gpt-6.2-sol", "visibility": "list", "default_reasoning_level": "low",
+                 "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]},
+                {"slug": "gpt-hidden", "visibility": "hide"},
+            ]}, fh)
+        r = a.run("tools")
+        self.assertEqual((r.status, r.json["ok"]), (0, True), r)
+        tools_map = r.json["tools"]
+        self.assertEqual(sorted(tools_map), ["antigravity", "claude-code", "codex"])
+        for name, info in tools_map.items():
+            self.assertTrue(os.path.isfile(info["driver_file"]), name)
+            self.assertTrue(os.path.isfile(info["guide_file"]), name)
+            self.assertTrue(info["sources"], name)
+            self.assertRegex(info["guide_checked"] or "", r"^20\d{2}-\d{2}-\d{2}$", name)
+        self.assertEqual(tools_map["codex"]["local_models"],
+                         [{"slug": "gpt-6.2-sol", "default_effort": "low", "efforts": ["low", "high"]}])
+        self.assertEqual(r.json["project_profile"]["driver"], "claude-code")
+        self.assertEqual(r.json["project_profile"]["jobs"]["review"]["driver"], "codex")
+        # Single-tool filter and unknown-tool refusal
+        one = a.run("tools", "--tool", "antigravity")
+        self.assertEqual((one.status, list(one.json["tools"])), (0, ["antigravity"]), one)
+        self.assertEqual(a.run("tools", "--tool", "abacus").status, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

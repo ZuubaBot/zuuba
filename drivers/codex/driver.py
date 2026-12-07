@@ -60,6 +60,14 @@ DEFAULT_JOBS = {
 
 PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
 
+# Official documentation sources checked when refreshing models, flags and guides.
+SOURCES = {
+    "models": "https://developers.openai.com/codex/models",
+    "cli": "https://developers.openai.com/codex/cli/reference",
+    "hooks": "https://developers.openai.com/codex/hooks",
+    "changelog": "https://developers.openai.com/codex/changelog",
+}
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 ZUUBA_ROOT = os.path.dirname(os.path.dirname(HERE))
 OUR_HOOK = re.compile(r"/drivers/codex/hooks/[a-z_]+\.py")
@@ -83,6 +91,32 @@ def _state_dir():
 
 def _registry_path():
     return os.path.join(_state_dir(), "registry.json")
+
+
+def local_models():
+    """Visible model slugs and supported reasoning efforts from Codex's local
+    model cache (`$CODEX_HOME/models_cache.json`), or None when absent."""
+    path = os.path.join(_config_dir(), "models_cache.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    models = data.get("models") if isinstance(data, dict) else data
+    if not isinstance(models, list):
+        return None
+    found = []
+    for m in models:
+        if not isinstance(m, dict) or m.get("visibility") != "list":
+            continue
+        levels = m.get("supported_reasoning_levels") or []
+        efforts = [e.get("effort") for e in levels if isinstance(e, dict) and e.get("effort")] if isinstance(levels, list) else []
+        found.append({
+            "slug": m.get("slug") or m.get("id") or m.get("name"),
+            "default_effort": m.get("default_reasoning_level"),
+            "efforts": efforts,
+        })
+    return found
 
 
 def binary():

@@ -60,6 +60,15 @@ DEFAULT_JOBS = {
 
 PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
 
+# Official documentation sources checked when refreshing models, flags and guides.
+SOURCES = {
+    "sitemap": "https://antigravity.google/llms.txt",
+    "cli": "https://antigravity.google/docs/cli/reference.md",
+    "plugins": "https://antigravity.google/docs/plugins.md",
+    "hooks": "https://antigravity.google/docs/hooks.md",
+    "changelog": "https://antigravity.google/docs/changelog.md",
+}
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 ZUUBA_ROOT = os.path.dirname(os.path.dirname(HERE))
 

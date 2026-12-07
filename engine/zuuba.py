@@ -94,6 +94,10 @@ instead of in a model's judgement:
                        for a proposed profile, with where it was read; and
                        whether a proposed profile is valid, written in the
                        engine's own layout when it is
+  tools [--tool NAME]  every shipped AI tool driver: its declared models,
+                       efforts, default jobs, token weights, official doc
+                       sources, local readiness, local model catalog, and when
+                       its guide was last checked
   rename NAME          give this machine another of the profile's names: the
                        lease and the relay follow, so nothing fails over
 
@@ -135,6 +139,7 @@ import setup  # noqa: E402
 import shared  # noqa: E402
 import spend  # noqa: E402
 import timing  # noqa: E402
+import tools  # noqa: E402
 import up  # noqa: E402
 import workers  # noqa: E402
 import worktrees  # noqa: E402
@@ -197,7 +202,7 @@ HANDLERS = {
 }
 # Commands that run before the project has a profile at all. Each finds the
 # project itself, and is handed only what was typed.
-WITHOUT_PROFILE = {"up": up.cmd_up, "setup": setup.cmd_setup}
+WITHOUT_PROFILE = {"up": up.cmd_up, "setup": setup.cmd_setup, "tools": tools.cmd_tools}
 # What git sets for a hook it runs. They pin every git command to the tree the
 # hook was started in; the engine looks at other trees too, so they are taken
 # out of the environment and handed to the one guard that needs them.
@@ -308,6 +313,8 @@ def parser():
     su.add_argument("action", choices=["read", "check"])
     su.add_argument("file", nargs="?", help="check: the proposed profile (default: the one in the tree this is run in)")
     su.add_argument("--tool", help="read: the AI tool the project uses, when Zuuba ships more than one")
+    tl = sub.add_parser("tools")
+    tl.add_argument("--tool", help="inspect one shipped AI tool driver (default: all)")
     gd = sub.add_parser("guard")
     gd.add_argument("action", choices=["commit-subject", "push"])
     gd.add_argument("target", help="commit-subject: the file holding the message; push: the remote's name")

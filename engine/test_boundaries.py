@@ -117,6 +117,12 @@ class Boundaries(unittest.TestCase):
                 self.assertIn(job.get("advisor") or job["model"], driver.MODELS, "%s:%s" % (tool, kind))
                 if job.get("effort"):
                     self.assertIn(job["effort"], driver.EFFORTS, "%s:%s" % (tool, kind))
+            # Every AI tool driver declares official documentation sources for `zuuba tools`.
+            sources = getattr(driver, "SOURCES", None)
+            self.assertIsInstance(sources, dict, tool)
+            self.assertGreaterEqual(len(sources), 2, tool)
+            for label, url in sources.items():
+                self.assertTrue(str(url).startswith("https://"), "%s:%s" % (tool, label))
 
     def test_the_kinds_of_job_the_engine_knows_are_the_ones_the_profile_format_has(self):
         with open(os.path.join(k.ROOT, "profile", "schema.json")) as fh:
