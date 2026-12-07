@@ -100,20 +100,16 @@ def main():
         command = args_obj.get("CommandLine") or args_obj.get("command") or ""
         cwd = event.get("cwd") or (event.get("workspacePaths") or [None])[0] or os.getcwd()
     except (ValueError, KeyError, TypeError, AttributeError):
-        print("{}")
         return
     if not isinstance(command, str) or "gh" not in command or not os.path.isdir(cwd):
-        print("{}")
         return
     found = find(command, cwd)
     if not found:
-        print("{}")
         return
     what, args, cwd = found
     if what == "merge":
         change = change_named(args)
         if change is False:
-            print("{}")
             return
         status, result = zuuba(["review", "check"] + ([change] if change else []), cwd)
         if status == 3 and result and result.get("why_not"):
@@ -124,7 +120,6 @@ def main():
                 % (" ".join(result["why_not"]), result.get("pr", "<pr>"), result.get("pr", "<pr>")))
             print(json.dumps({"decision": "deny", "reason": reason}))
             return
-    print("{}")
 
 
 if __name__ == "__main__":
