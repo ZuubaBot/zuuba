@@ -1,0 +1,38 @@
+# The manager's guide to Antigravity
+
+Zuuba's hats say what to do in plain words and never name a tool. This page says how each of those things works when a worker or session runs in Antigravity (`agy` CLI or Antigravity desktop). Read it once when you start.
+
+## Starting, watching and stopping sessions
+
+- **Workers** run as detached `agy -p --output-format stream-json` sessions tracked by the driver (or via the local `ConversationService` when `ANTIGRAVITY_LS_ADDRESS` is active), using the job's model tier from `zuuba context`.
+- **Continue a finished worker:** `zuuba resume <name> --message "<text>"` runs `agy --resume` on the recorded conversation id.
+- **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine marks it ended.
+- **Show the user how to inspect a session:** `agy --resume <name>`.
+- **Pending answers:** `zuuba pending` reads open `ask_question` calls or the final response from `transcript.jsonl`.
+
+## In-session tools (helpers, timers and questions)
+
+- **Starting a helper:** `invoke_subagent()` (with `Model` set from `zuuba context`: `flash_lite`, `flash`, or `pro`, and `Workspace` set to `branch` or `share` when editing in isolation).
+- **Messaging a helper:** `send_message()` using its conversation id.
+- **Timers and schedules:** `schedule` (`DurationSeconds` for a wake timer, `CronExpression` for recurring jobs).
+- **Asking the user a question with choices** (only in the user's own session): `ask_question`.
+
+## Playbooks, instructions and guards
+
+- `zuuba up` installs a single live plugin at `~/.gemini/config/plugins/zuuba/` (`plugin.json`, symlinked `skills/`, and root `hooks.json`), leaving user-owned skills and `~/.gemini/config/hooks.json` untouched.
+- Antigravity reads `GEMINI.md` and `AGENTS.md` in a project.
+- Two hooks in `drivers/antigravity/hooks/` run via the plugin: `PreToolUse` on the shell command tool checks `gh pr merge` through `zuuba review check`, and `SessionStart` triggers `zuuba worktrees clean` in the background.
+
+## Models and effort
+
+- Supported model tiers: `pro`, `flash`, `flash_lite`.
+- Supported efforts: `low`, `medium`, `high`.
+- Keep `log_reading` on `flash_lite` and deterministic procedures on `flash` to minimize token spend; reserve `pro` for planning, building, and review.
+
+## Limits
+
+- Antigravity has no built-in Telegram chat bridge or automatic cross-machine session inbox. Run Antigravity as a worker driver alongside a primary manager driver that supports your chat channel, or run without a chat channel (`zuuba start --no-channel`).
+
+---
+
+Checked against Antigravity's plugin, hooks, Conversations API, and `transcript.jsonl` schema on 2026-12-07.

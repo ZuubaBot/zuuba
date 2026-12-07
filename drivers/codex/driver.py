@@ -1,0 +1,695 @@
+"""codex: the AI tool driver for OpenAI Codex CLI.
+
+Everything Zuuba knows about Codex is in this file: how `codex exec` starts,
+tracks, resumes and stops background sessions, where Codex keeps rollout
+transcripts and usage counters, how skills and hooks are installed into
+`$CODEX_HOME`, and the models and reasoning efforts Codex takes. The engine
+calls the functions listed in drivers/README.md and nothing else.
+
+Settings (environment):
+  ZUUBA_CODEX         the codex binary (default: `codex` on PATH, or the
+                      bundled Codex CLI inside ChatGPT.app / Codex.app when
+                      `$CODEX_HOME` already exists on this machine)
+  CODEX_HOME          Codex's own setting for its config, skills, hooks and
+                      sessions (default ~/.codex)
+  ZUUBA_CODEX_SESSIONS  where rollout transcripts live (default $CODEX_HOME/sessions)
+"""
+
+import datetime as dt
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import time
+import uuid
+
+NAME = "codex"
+
+APP_BINS = (
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+    "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
+)
+
+INSTRUCTION_FILES = ("AGENTS.md",)
+
+# Models and reasoning efforts verified from codex-cli 0.173.0-alpha.4.1
+# (`~/.codex/models_cache.json`) on 2026-12-07.
+MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+
+# Token-optimized defaults following decision 0040:
+# - One model builds (`gpt-6.2-sol`); hard work raises effort (`xhigh`).
+# - Top reasoning model (`gpt-6.2-astra`) is reserved for planning and review.
+# - Fast affordable tier (`gpt-6-luna`) handles log reading (medium) and relay.
+DEFAULT_JOBS = {
+    "manager": {"model": "gpt-6.2-sol", "effort": "medium"},
+    "plan": {"model": "gpt-6.2-astra", "effort": "high"},
+    "build": {"model": "gpt-6.2-sol", "effort": "high"},
+    "build_hard": {"model": "gpt-6.2-sol", "effort": "xhigh"},
+    "review": {"model": "gpt-6.2-astra", "effort": "high"},
+    "procedure": {"model": "gpt-6.2-sol", "effort": "medium"},
+    "log_reading": {"model": "gpt-6-luna", "effort": "medium"},
+    "relay": {"model": "gpt-6-luna", "effort": "low"},
+    "research": {"model": "gpt-6.2-sol", "effort": "high"},
+}
+
+PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ZUUBA_ROOT = os.path.dirname(os.path.dirname(HERE))
+OUR_HOOK = re.compile(r"/drivers/codex/hooks/[a-z_]+\.py")
+
+# OpenAI token weights relative to a fresh input token.
+WEIGHTS = {"input": 1.0, "cache_write": 1.0, "cache_read": 0.1, "output": 4.0}
+EMPTY = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "calls": 0, "iet": 0.0}
+
+
+def _config_dir():
+    return os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+
+
+def _sessions_dir():
+    return os.environ.get("ZUUBA_CODEX_SESSIONS") or os.path.join(_config_dir(), "sessions")
+
+
+def _state_dir():
+    return os.path.join(_config_dir(), "zuuba-sessions")
+
+
+def _registry_path():
+    return os.path.join(_state_dir(), "registry.json")
+
+
+def binary():
+    override = os.environ.get("ZUUBA_CODEX")
+    if override:
+        return override
+    on_path = shutil.which("codex")
+    if on_path:
+        return on_path
+    # Only fall back to macOS app bundles when Codex is already configured in
+    # this HOME, so sealed tests with a fresh temporary HOME never reach the
+    # host machine's desktop app.
+    if os.path.isdir(_config_dir()):
+        for candidate in APP_BINS:
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return "codex"
+
+
+def _run(args, cwd=None):
+    return subprocess.run([binary()] + args, cwd=cwd, capture_output=True, text=True)
+
+
+def _row(what, state, found):
+    return {"what": what, "state": state, "found": found}
+
+
+def _last_line(p):
+    lines = [line.strip() for line in ((p.stdout or "") + "\n" + (p.stderr or "")).splitlines() if line.strip()]
+    return lines[-1][:200] if lines else "it said nothing"
+
+
+def _load_registry():
+    path = _registry_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_registry(data):
+    path = _registry_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.zuuba-%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def _pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _read_jsonl(path, tail_bytes=400_000):
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - tail_bytes))
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _thread_id_from_log(log_path):
+    if not log_path or not os.path.isfile(log_path):
+        return None
+    for row in _read_jsonl(log_path, tail_bytes=64_000):
+        if row.get("type") == "thread.started":
+            tid = row.get("thread_id") or row.get("session_id")
+            if tid:
+                return str(tid)
+        if row.get("type") == "session_meta":
+            tid = (row.get("payload") or {}).get("id")
+            if tid:
+                return str(tid)
+    return None
+
+
+def _rollout_path(session_id):
+    if not session_id:
+        return None
+    hits = glob.glob(os.path.join(_sessions_dir(), "**", "*%s*.jsonl" % session_id), recursive=True)
+    if hits:
+        return sorted(hits)[-1]
+    return None
+
+
+def _log_for_session(session_id):
+    for entry in _load_registry().values():
+        if isinstance(entry, dict) and entry.get("session_id") == session_id:
+            log = entry.get("log")
+            if log and os.path.isfile(log):
+                return log
+    return None
+
+
+# --- sessions -------------------------------------------------------------------
+
+def sessions():
+    """Every Codex session Zuuba started on this machine, in the engine's terms."""
+    reg = _load_registry()
+    changed = False
+    found = []
+    for name, entry in sorted(reg.items()):
+        if not isinstance(entry, dict):
+            continue
+        sid = entry.get("session_id")
+        if entry.get("provisional_id") and entry.get("log"):
+            real_id = _thread_id_from_log(entry["log"])
+            if real_id and real_id != sid:
+                sid = real_id
+                entry["session_id"] = real_id
+                entry["short_id"] = real_id[:8]
+                entry["provisional_id"] = False
+                changed = True
+        pid = entry.get("pid")
+        alive = _pid_alive(pid)
+        if entry.get("stopped"):
+            state = "ended"
+        elif alive:
+            state = "working"
+        else:
+            state = "idle"
+        found.append({
+            "name": str(entry.get("name") or name),
+            "session_id": sid,
+            "short_id": entry.get("short_id") or (sid[:8] if sid else None),
+            "state": state,
+            "waiting_for": None,
+            "cwd": entry.get("cwd"),
+            "started_at": entry.get("started_at"),
+            "pid": pid if alive else None,
+            "kind": entry.get("kind") or "bg",
+        })
+    if changed:
+        _save_registry(reg)
+    return found
+
+
+def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
+    """Start a background Codex worker via `codex exec --json`."""
+    if channel:
+        return {"ok": False, "error": "Codex has no built-in bridge for the %s channel" % channel,
+                "output": "", "short_id": None}
+    os.makedirs(_state_dir(), exist_ok=True)
+    provisional = uuid.uuid4().hex
+    short = provisional[:8]
+    safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
+    log_path = os.path.join(_state_dir(), "%s-%s.jsonl" % (safe, short))
+    cmd = [binary(), "exec", "--json", "-m", model, "-s", "workspace-write", "--approve-for-me", "-C", cwd]
+    if effort:
+        cmd += ["-c", 'model_reasoning_effort="%s"' % effort]
+    cmd += ["--", prompt]
+    try:
+        log_fh = open(log_path, "wb")
+    except OSError as e:
+        return {"ok": False, "error": "could not open session log: %s" % e, "output": "", "short_id": None}
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    except OSError as e:
+        log_fh.close()
+        return {"ok": False, "error": "codex exec failed: %s" % e, "output": "", "short_id": None}
+    log_fh.close()
+
+    # Wait briefly for Codex to emit thread.started (or fail fast on bad args).
+    real_id = None
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:
+        real_id = _thread_id_from_log(log_path)
+        if real_id:
+            break
+        if proc.poll() is not None:
+            break
+        time.sleep(0.05)
+
+    if proc.poll() not in (None, 0) and not real_id:
+        try:
+            err_text = open(log_path, encoding="utf-8", errors="replace").read().strip()[:400]
+        except OSError:
+            err_text = "exit %d" % proc.returncode
+        return {"ok": False, "error": "codex exec failed: " + err_text, "output": err_text[:300], "short_id": None}
+
+    sid = real_id or provisional
+    short = sid[:8]
+    reg = _load_registry()
+    reg[name] = {
+        "name": name,
+        "session_id": sid,
+        "short_id": short,
+        "provisional_id": real_id is None,
+        "pid": proc.pid,
+        "cwd": cwd,
+        "model": model,
+        "effort": effort,
+        "log": log_path,
+        "kind": "bg",
+        "stopped": False,
+        "started_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+    _save_registry(reg)
+    return {"ok": True, "error": None, "output": "started pid %d" % proc.pid, "short_id": short}
+
+
+def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None):
+    """Continue a stopped Codex session with `codex exec resume`."""
+    os.makedirs(_state_dir(), exist_ok=True)
+    safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
+    log_path = os.path.join(_state_dir(), "%s-%s-resume-%d.jsonl" % (safe, session_id[:8], int(time.time())))
+    cmd = [binary(), "exec", "resume", session_id, "--json"]
+    if model:
+        cmd += ["-m", model]
+    if effort:
+        cmd += ["-c", 'model_reasoning_effort="%s"' % effort]
+    cmd += ["--", message]
+    try:
+        log_fh = open(log_path, "wb")
+    except OSError as e:
+        return {"ok": False, "error": "could not open resume log: %s" % e}
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    except OSError as e:
+        log_fh.close()
+        return {"ok": False, "error": "codex exec resume failed: %s" % e}
+    log_fh.close()
+
+    time.sleep(0.1)
+    if proc.poll() not in (None, 0):
+        try:
+            err_text = open(log_path, encoding="utf-8", errors="replace").read().strip()[:400]
+        except OSError:
+            err_text = "exit %d" % proc.returncode
+        return {"ok": False, "error": "codex exec resume failed: " + err_text}
+
+    reg = _load_registry()
+    entry = reg.get(name) or {"name": name, "session_id": session_id, "short_id": session_id[:8], "cwd": cwd, "kind": "bg"}
+    entry.update(pid=proc.pid, log=log_path, stopped=False, provisional_id=False)
+    if model:
+        entry["model"] = model
+    if effort:
+        entry["effort"] = effort
+    reg[name] = entry
+    _save_registry(reg)
+    return {"ok": True, "error": None}
+
+
+def stop(target):
+    """Stop a tracked Codex session by name, short id or session id."""
+    reg = _load_registry()
+    matched = None
+    for name, entry in reg.items():
+        if not isinstance(entry, dict):
+            continue
+        if target in (name, entry.get("session_id"), entry.get("short_id")):
+            matched = name
+            break
+    if matched is None:
+        return False
+    entry = reg[matched]
+    pid = entry.get("pid")
+    if _pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    entry["stopped"] = True
+    _save_registry(reg)
+    return True
+
+
+def playbook_prompt(role):
+    return PLAYBOOK_PROMPTS[role]
+
+
+def watch_hint(name):
+    return "codex resume %s" % name
+
+
+def channel(name):
+    raise RuntimeError("Codex has no built-in bridge for the %s channel" % name)
+
+
+# --- machine setup (zuuba up) ---------------------------------------------------
+
+def ready():
+    """Is Codex CLI installed and signed in?"""
+    try:
+        version = _run(["--version"])
+    except OSError:
+        return [_row("the AI tool", "todo", "Codex CLI is not installed (no codex on PATH): install it, then run this again")]
+    if version.returncode != 0:
+        return [_row("the AI tool", "failed", "Codex CLI is installed but will not start: " + _last_line(version))]
+    if _run(["login", "status"]).returncode != 0:
+        return [_row("the AI tool", "todo", "Codex %s is not signed in: run codex login, then run this again"
+                     % version.stdout.strip())]
+    return [_row("the AI tool", "ok", "Codex %s, signed in" % version.stdout.strip())]
+
+
+def update(check=False):
+    what = "the AI tool's version"
+    if check:
+        return [_row(what, "ok", "Codex %s (not updated: check only)" % _run(["--version"]).stdout.strip())]
+    p = _run(["update"])
+    if p.returncode != 0:
+        return [_row(what, "warn", "Codex did not update (%s); carried on with the version installed" % _last_line(p))]
+    return [_row(what, "ok", _last_line(p))]
+
+
+def install_skills(skills, check=False):
+    """Symlink Zuuba's skills into `$CODEX_HOME/skills/` without copying them.
+    Leaves user-owned skills and `.system` untouched."""
+    folder = os.path.join(_config_dir(), "skills")
+    rows, linked, made, taken = [], 0, [], []
+    for name, source in sorted(skills.items()):
+        link, source = os.path.join(folder, name), os.path.realpath(source)
+        if os.path.islink(link):
+            target = os.path.realpath(link)
+            if target == source:
+                linked += 1
+                continue
+            if not re.search(r"/(hats|playbooks)/%s$" % re.escape(name), target):
+                taken.append(name)
+                continue
+        elif os.path.lexists(link):
+            taken.append(name)
+            continue
+        made.append(name)
+        if not check:
+            os.makedirs(folder, exist_ok=True)
+            if os.path.islink(link):
+                os.unlink(link)
+            os.symlink(source, link)
+    stale = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if name.startswith("."):
+            continue
+        link = os.path.join(folder, name)
+        if name not in skills and os.path.islink(link) and \
+                os.path.realpath(link).startswith((os.path.join(ZUUBA_ROOT, "hats") + os.sep,
+                                                   os.path.join(ZUUBA_ROOT, "playbooks") + os.sep)):
+            stale.append(name)
+            if not check:
+                os.unlink(link)
+    what = "the manager's skill and the playbooks"
+    if made or stale:
+        said = ", ".join(x for x in (
+            "%s %d in %s" % ("would link" if check else "linked", len(made), folder) if made else "",
+            "%s %d that Zuuba no longer ships (%s)" % ("would remove" if check else "removed", len(stale), ", ".join(stale))
+            if stale else "") if x)
+        rows.append(_row(what, "would" if check else "changed", "%s; %d were in place" % (said, linked)))
+    else:
+        rows.append(_row(what, "ok", "%d linked in %s" % (linked, folder)))
+    if taken:
+        rows.append(_row("skills by the same name", "todo",
+                         "%s already holds a skill of your own named %s: Zuuba's was not linked. Rename yours, or "
+                         "remove it, then run this again" % (folder, ", ".join(taken))))
+    return rows
+
+
+def _hooks_file():
+    path = os.path.join(_config_dir(), "hooks.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError:
+        return path, {}
+    except ValueError:
+        return path, None
+    return path, data if isinstance(data, dict) else None
+
+
+def _save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.zuuba-%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    if os.path.exists(path):
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+def install_hooks(check=False):
+    """Merge Zuuba's Codex hooks into `$CODEX_HOME/hooks.json`, preserving all
+    other hooks."""
+    what = "the AI tool's hooks"
+    with open(os.path.join(HERE, "hooks", "hooks.json"), encoding="utf-8") as fh:
+        wanted = json.load(fh)["hooks"]
+    for groups in wanted.values():
+        for group in groups:
+            for hook in group["hooks"]:
+                hook["command"] = hook["command"].replace("/path/to/zuuba", ZUUBA_ROOT)
+    path, data = _hooks_file()
+    if data is None:
+        return [_row(what, "failed", "%s is not valid JSON; left alone. Mend it, then run this again" % path)]
+    have = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+    wired = {(event, hook.get("command")) for event, groups in have.items() if isinstance(groups, list)
+             for group in groups if isinstance(group, dict) for hook in group.get("hooks") or [] if isinstance(hook, dict)}
+    needed = {(event, hook["command"]) for event, groups in wanted.items() for group in groups for hook in group["hooks"]}
+    stale = {pair for pair in wired if pair[1] and OUR_HOOK.search(pair[1])} - needed
+    if needed <= wired and not stale:
+        return [_row(what, "ok", "wired in %s" % path)]
+    if check:
+        return [_row(what, "would", "not wired in %s (would add %d and leave every other hook as it is)"
+                     % (path, len(needed - wired)))]
+    merged = {}
+    for event, groups in have.items():
+        if not isinstance(groups, list):
+            merged[event] = groups
+            continue
+        kept = []
+        for group in groups:
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                hooks = [h for h in group["hooks"]
+                         if not (isinstance(h, dict) and OUR_HOOK.search(str(h.get("command") or "")))]
+                if not hooks and group["hooks"]:
+                    continue
+                group = dict(group, hooks=hooks)
+            kept.append(group)
+        if kept or not groups:
+            merged[event] = kept
+    for event, groups in wanted.items():
+        merged[event] = list(merged.get(event) or []) + groups
+    data["hooks"] = merged
+    _save_json(path, data)
+    return [_row(what, "changed", "wired in %s (every other hook left as it was)" % path)]
+
+
+def prepare_channel(name, check=False):
+    raise RuntimeError("Codex has no built-in bridge for the %s channel" % name)
+
+
+def link_machines(check=False):
+    return [_row("messages between machines", "warn",
+                 "Codex has no automatic cross-machine session bridge; Zuuba uses the ledger across machines")]
+
+
+# --- transcripts and spend ------------------------------------------------------
+
+def _extract_last_assistant_text(path):
+    key, text = None, None
+    for row in _read_jsonl(path):
+        rtype = row.get("type")
+        # Rollout format (`~/.codex/sessions/**/rollout-*.jsonl`)
+        if rtype == "response_item":
+            payload = row.get("payload") or {}
+            if payload.get("type") == "message" and payload.get("role") == "assistant":
+                parts = []
+                for item in payload.get("content") or []:
+                    if isinstance(item, dict) and item.get("text"):
+                        parts.append(str(item["text"]))
+                said = "\n".join(p for p in parts if p.strip()).strip()
+                if said:
+                    key = payload.get("id") or row.get("timestamp")
+                    text = said
+        # `codex exec --json` stream format
+        elif rtype == "item.completed":
+            item = row.get("item") or {}
+            if item.get("type") in ("agent_message", "message") and item.get("text"):
+                said = str(item["text"]).strip()
+                if said:
+                    key = item.get("id") or row.get("timestamp")
+                    text = said
+    if not text:
+        return None, None
+    return str(key or hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:16]), text
+
+
+def final_message(session_id):
+    for path in (_rollout_path(session_id), _log_for_session(session_id)):
+        if path:
+            key, text = _extract_last_assistant_text(path)
+            if text:
+                return key, text
+    return None, None
+
+
+def asking(session_id):
+    _key, text = final_message(session_id)
+    if text:
+        return {"kind": "last_message", "text": text[-2000:]}
+    return None
+
+
+def _iet(fresh_in, cache_write, cache_read, out_tokens):
+    return (fresh_in * WEIGHTS["input"]
+            + cache_write * WEIGHTS["cache_write"]
+            + cache_read * WEIGHTS["cache_read"]
+            + out_tokens * WEIGHTS["output"])
+
+
+def _add_usage(per_sid, per_model, sid, model, fresh_in, cache_write, cache_read, out_tokens):
+    iet = _iet(fresh_in, cache_write, cache_read, out_tokens)
+    for bucket, k in ((per_sid, sid or "?"), (per_model, model or "?")):
+        acc = bucket.setdefault(k, dict(EMPTY))
+        acc["input"] += fresh_in
+        acc["cache_write"] += cache_write
+        acc["cache_read"] += cache_read
+        acc["output"] += out_tokens
+        acc["calls"] += 1
+        acc["iet"] += iet
+
+
+def _parse_ts(value):
+    try:
+        when = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return when if when.tzinfo is not None else None
+    except ValueError:
+        return None
+
+
+def spend(since):
+    """({session_id: totals}, {model: totals}) after `since` (aware datetime)."""
+    per_sid, per_model, seen = {}, {}, set()
+    cutoff = since.timestamp()
+    # 1. Codex rollout transcripts (`~/.codex/sessions/**/*.jsonl`)
+    for path in glob.glob(os.path.join(_sessions_dir(), "**", "*.jsonl"), recursive=True):
+        try:
+            if os.path.getmtime(path) < cutoff:
+                continue
+            fh = open(path, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        sid, model = None, None
+        with fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                rtype = row.get("type")
+                payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+                if rtype == "session_meta" and payload.get("id"):
+                    sid = str(payload["id"])
+                elif rtype == "turn_context" and payload.get("model"):
+                    model = str(payload["model"])
+                elif rtype == "event_msg" and payload.get("type") == "token_count":
+                    when = _parse_ts(row.get("timestamp"))
+                    if not when or when < since:
+                        continue
+                    info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+                    usage = info.get("last_token_usage")
+                    if not isinstance(usage, dict):
+                        continue
+                    tot = info.get("total_token_usage") or {}
+                    dedupe = (sid, row.get("timestamp"), tot.get("total_tokens"))
+                    if dedupe in seen:
+                        continue
+                    seen.add(dedupe)
+                    total_in = int(usage.get("input_tokens") or 0)
+                    cache_read = int(usage.get("cached_input_tokens") or 0)
+                    cache_write = int(usage.get("cache_write_input_tokens") or 0)
+                    fresh_in = max(0, total_in - cache_read)
+                    out_tokens = int(usage.get("output_tokens") or 0)
+                    _add_usage(per_sid, per_model, sid, model, fresh_in, cache_write, cache_read, out_tokens)
+    # 2. Exec logs for sessions that did not write a rollout file (e.g. stand-ins)
+    for entry in _load_registry().values():
+        if not isinstance(entry, dict):
+            continue
+        sid = entry.get("session_id")
+        if sid in per_sid:
+            continue
+        log_path = entry.get("log")
+        if not log_path or not os.path.isfile(log_path):
+            continue
+        try:
+            if os.path.getmtime(log_path) < cutoff:
+                continue
+        except OSError:
+            continue
+        model = entry.get("model") or "?"
+        for row in _read_jsonl(log_path):
+            if row.get("type") != "turn.completed":
+                continue
+            usage = row.get("usage")
+            if not isinstance(usage, dict):
+                continue
+            when = _parse_ts(row.get("timestamp")) or dt.datetime.fromtimestamp(os.path.getmtime(log_path), dt.timezone.utc)
+            if when < since:
+                continue
+            total_in = int(usage.get("input_tokens") or 0)
+            cache_read = int(usage.get("cached_input_tokens") or 0)
+            cache_write = int(usage.get("cache_write_input_tokens") or 0)
+            fresh_in = max(0, total_in - cache_read)
+            out_tokens = int(usage.get("output_tokens") or 0)
+            _add_usage(per_sid, per_model, sid, model, fresh_in, cache_write, cache_read, out_tokens)
+    return per_sid, per_model

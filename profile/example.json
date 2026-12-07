@@ -76,6 +76,10 @@
   },
   "ai_tool": {
     "driver": "claude-code",
+    "also_install": [
+      "codex",
+      "antigravity"
+    ],
     "jobs": {
       "manager": {
         "model": "opus",
@@ -90,6 +94,7 @@
         "effort": "high"
       },
       "build_small": {
+        "driver": "claude-code",
         "model": "sonnet",
         "effort": "high",
         "advisor": "opus"

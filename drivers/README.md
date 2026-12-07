@@ -4,7 +4,7 @@ A driver is the only place that knows one AI coding tool, one chat channel or on
 
 | Kind | Chosen by | Shipped |
 |---|---|---|
-| AI tool | `ai_tool.driver` | `claude-code` |
+| AI tool | `ai_tool.driver` (and optional per-job `ai_tool.jobs.<job>.driver`) | `claude-code`, `codex`, `antigravity` |
 | Chat channel | `reach.channel` | `telegram` |
 | Machine | `machines.list[].type` | `macos` |
 

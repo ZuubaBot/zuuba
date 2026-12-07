@@ -301,9 +301,23 @@
       "properties": {
         "driver": {
           "enum": [
-            "claude-code"
+            "claude-code",
+            "codex",
+            "antigravity"
           ],
-          "description": "The AI coding tool. It picks the driver; nothing outside that driver knows the tool."
+          "description": "The primary AI coding tool (runs the manager, relay, and any job that does not name a driver of its own). Nothing outside a driver knows the tool."
+        },
+        "also_install": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "claude-code",
+              "codex",
+              "antigravity"
+            ]
+          },
+          "description": "Optional. Additional AI coding tools whose skills and guard hooks `zuuba up` keeps linked on this machine alongside the primary driver."
         },
         "jobs": {
           "type": "object",
@@ -1390,6 +1404,14 @@
         "model"
       ],
       "properties": {
+        "driver": {
+          "enum": [
+            "claude-code",
+            "codex",
+            "antigravity"
+          ],
+          "description": "Optional. Override the project's primary AI tool driver for this kind of job, so a project can dispatch different jobs to different coding tools."
+        },
         "model": {
           "type": "string",
           "minLength": 1,

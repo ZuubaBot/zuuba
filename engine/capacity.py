@@ -44,7 +44,7 @@ def check_queue(ctx):
 
 
 def machine_load(ctx):
-    sessions = ctx.ai.sessions()
+    sessions = ctx.all_sessions()
     workers = [s for s in sessions if ctx.worker_re.match(s["name"])]
     live_workers = [w for w in workers if live(w)]
     max_workers = ctx.entry["max_workers"]

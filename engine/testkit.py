@@ -196,6 +196,7 @@ def profile(**changes):
     p["machines"]["in_charge"] = "maca"
     p["machines"]["list"] = [{"name": n, "type": "macos", "max_workers": 3, "max_worktrees": 99,
                               "min_free_memory_percent": 15, "check_slots": 2, "lanes": []} for n in MACHINES]
+    p["ai_tool"].pop("also_install", None)
     for sized in ("build_small", "build_hard"):   # tests that want them add them
         p["ai_tool"]["jobs"].pop(sized)
     merge = p["code_home"]["merge"]

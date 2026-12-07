@@ -106,7 +106,7 @@ def session_folders(ctx):
     """Where each live session of the AI tool is working. Best effort: the
     process list above already covers a session that is running."""
     try:
-        return {os.path.realpath(s["cwd"]) for s in ctx.ai.sessions() if live(s) and s.get("cwd")}
+        return {os.path.realpath(s["cwd"]) for s in ctx.all_sessions() if live(s) and s.get("cwd")}
     except Exception:
         return set()
 

@@ -25,12 +25,14 @@ def load_registry(ctx):
     return read_json(ctx.path("workers.json"))
 
 
-def record_session(ctx, name, extra):
+def record_session(ctx, name, extra, driver_name=None):
     """Find the live session called `name` (it can take a moment to be listed)
     and record its id. Returns the id, or None."""
+    drv_name = driver_name or ctx.profile["ai_tool"]["driver"]
+    drv = ctx.driver(drv_name)
     sid = None
     for _attempt in range(env_int("ZUUBA_SID_TRIES", 10)):
-        rows = [s for s in ctx.ai.sessions() if s["name"] == name and live(s) and s["session_id"]]
+        rows = [s for s in drv.sessions() if s["name"] == name and live(s) and s["session_id"]]
         if rows:
             sid = rows[-1]["session_id"]
             break
@@ -41,14 +43,14 @@ def record_session(ctx, name, extra):
         # a restart of the manager never drops the earlier run's spend out of
         # the budget.
         earlier = (registry.get(name) or {}).get("sessions") or []
-        registry[name] = dict(extra, session_id=sid, sessions=sorted(set(earlier) | {sid}),
+        registry[name] = dict(extra, driver=drv_name, session_id=sid, sessions=sorted(set(earlier) | {sid}),
                               spawned_at=dt.datetime.now(dt.timezone.utc).isoformat())
         write_json(ctx.path("workers.json"), registry)
     return sid
 
 
 def live_session(ctx, name):
-    for s in ctx.ai.sessions():
+    for s in ctx.all_sessions():
         if s["name"] == name and live(s):
             return s
     return None
@@ -64,7 +66,7 @@ def cmd_spawn(ctx, args):
         fail("brief file not found: %s" % args.brief, 2)
     if args.size != "standard" and args.job != "build":
         fail("--size is for a building job; %s has one model" % args.job, 2)
-    if any(s["name"] == name and live(s) for s in ctx.ai.sessions()):
+    if any(s["name"] == name and live(s) for s in ctx.all_sessions()):
         out(ctx.answer({"ok": False, "spawned": False, "error": "a live session is already named %s" % name}))
         return
     if not args.force:
@@ -89,18 +91,20 @@ def cmd_spawn(ctx, args):
               "The brief overrides any playbook step it names." % (name, started_for, brief_path))
     kind = args.job if args.size == "standard" else "build_" + args.size
     job = ctx.job(kind)
+    drv_name = ctx.job_driver_name(kind)
+    drv = ctx.driver(drv_name)
     settings = {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor")}
     cwd = args.cwd or ctx.checkout
-    started = ctx.ai.start(name, prompt, cwd, settings["model"], settings["effort"], advisor=settings["advisor"])
+    started = drv.start(name, prompt, cwd, settings["model"], settings["effort"], advisor=settings["advisor"])
     if not started["ok"]:
         out(ctx.answer({"ok": False, "spawned": False, "error": started["error"]}))
         return
     # The session id is what `resume` continues and what the budget is charged
     # to, so a worker without one is reported as a failure, not a success. The
     # settings it started on are kept, so a resumed worker carries on with them.
-    sid = record_session(ctx, name, dict(settings, brief=brief_path, cwd=cwd, job=kind))
+    sid = record_session(ctx, name, dict(settings, brief=brief_path, cwd=cwd, job=kind), driver_name=drv_name)
     result = {"ok": sid is not None, "spawned": True, "name": name, "id": started["short_id"],
-              "session_id": sid, "brief": brief_path, "job": kind, "model": settings["model"],
+              "session_id": sid, "brief": brief_path, "job": kind, "driver": drv_name, "model": settings["model"],
               "effort": settings["effort"], "advisor": settings["advisor"]}
     if sid is None:
         result["error"] = ("started, but its session id never appeared in the AI tool's list; "
@@ -119,15 +123,17 @@ def cmd_resume(ctx, args):
     if not sid:
         out(ctx.answer({"ok": False, "resumed": False, "error": "no session id recorded for %s" % args.name}))
         return
-    if any(s["session_id"] == sid and live(s) for s in ctx.ai.sessions()):
+    drv_name = (entry or {}).get("driver") or ctx.profile["ai_tool"]["driver"]
+    drv = ctx.driver(drv_name)
+    if any(s["session_id"] == sid and live(s) for s in drv.sessions()):
         out(ctx.answer({"ok": False, "resumed": False, "error": "%s is still running; message it directly" % args.name}))
         return
-    r = ctx.ai.resume(sid, args.name, args.message, entry.get("cwd") or ctx.checkout,
-                      entry.get("model"), entry.get("effort"), entry.get("advisor"))
+    r = drv.resume(sid, args.name, args.message, entry.get("cwd") or ctx.checkout,
+                   entry.get("model"), entry.get("effort"), entry.get("advisor"))
     if not r["ok"]:
         out(ctx.answer({"ok": False, "resumed": False, "error": r["error"]}))
         return
-    out(ctx.answer({"ok": True, "resumed": True, "name": args.name, "session_id": sid}))
+    out(ctx.answer({"ok": True, "resumed": True, "name": args.name, "session_id": sid, "driver": drv_name}))
 
 
 def cmd_stop(ctx, args):
@@ -196,18 +202,19 @@ def cmd_pending(ctx, args):
         return
     trees = capacity.linked_worktrees(ctx.checkout) or [ctx.checkout]
     rows, newly_seen = [], {}
-    for s in ctx.ai.sessions():
+    for s in ctx.all_sessions():
         if not in_project(ctx, s, trees):
             continue
         name, sid = s["name"], s["session_id"] or ""
+        drv = ctx.driver(s.get("driver"))
         base = {"name": name, "kind": s["kind"], "worker": bool(ctx.worker_re.match(name)),
                 "waiting_for": s["waiting_for"], "cwd": s["cwd"]}
         if s["state"] == "waiting":
-            rows.append(dict(base, session_id=sid, ask=ctx.ai.asking(sid)))
+            rows.append(dict(base, session_id=sid, ask=drv.asking(sid)))
             continue
         if s["state"] != "idle" or name == ctx.manager or name.startswith(ctx.relay_prefix):
             continue
-        key, text = ctx.ai.final_message(sid)
+        key, text = drv.final_message(sid)
         if not text or seen.get(sid) == key:
             continue
         rows.append(dict(base, session_id=sid, key=key, ask={"kind": "finished", "text": text[-3000:]}))
@@ -302,7 +309,8 @@ def short_id(s):
 
 def gone(ctx, row):
     key = row["session_id"] or row["short_id"]
-    return not any(live(s) and (s["session_id"] or s["short_id"]) == key for s in ctx.ai.sessions())
+    drv = ctx.driver(row.get("driver"))
+    return not any(live(s) and (s["session_id"] or s["short_id"]) == key for s in drv.sessions())
 
 
 def stop_and_wait(ctx, row):
@@ -315,12 +323,13 @@ def stop_and_wait(ctx, row):
     background service restarts (right after the tool updates itself). A failed
     stop whose session is gone anyway counts as stopped."""
     wait_s = env_int("ZUUBA_STOP_WAIT_S", 30)
+    drv = ctx.driver(row.get("driver"))
     name, sid = row["name"], row["short_id"] or row["session_id"]
     tries = ([(name, False)] if name and name != sid else []) + ([(sid, True)] if sid else [])
     for target, retry in tries:
         deadline = time.monotonic() + wait_s
         while True:
-            stopped = ctx.ai.stop(target)
+            stopped = drv.stop(target)
             if gone(ctx, row):
                 return target
             if stopped:

@@ -139,11 +139,20 @@ def read(args):
                        "models": list(getattr(driver, "MODELS", ())),
                        "efforts": list(getattr(driver, "EFFORTS", ())),
                        "reads_first": list(getattr(driver, "INSTRUCTION_FILES", ()))}
-    tool = args.tool or (next(iter(tools)) if len(tools) == 1 else None)
+    tool = args.tool
+    tool_source = "--tool" if args.tool else "the one AI tool Zuuba ships a driver for"
+    if not tool:
+        if len(tools) == 1:
+            tool = next(iter(tools))
+        else:
+            installed = [t for t in tools if (load_driver(t, "ai_tool").ready() or [{}])[0].get("state") == "ok"]
+            if len(installed) == 1:
+                tool = installed[0]
+                tool_source = "the one AI tool installed and signed in on this machine"
     if tool and tool not in tools:
         fail("Zuuba has no driver for an AI tool named %s (it ships: %s)" % (tool, ", ".join(tools)), 2)
     if tool:
-        note("ai_tool.driver", tool, "--tool" if args.tool else "the one AI tool Zuuba ships a driver for")
+        note("ai_tool.driver", tool, tool_source)
         if tools[tool]["jobs"]:
             note("ai_tool.jobs", tools[tool]["jobs"], "the models and efforts this tool's driver proposes: the ones Zuuba was built with")
         first = next((f for f in tools[tool]["reads_first"] if os.path.isfile(os.path.join(checkout, f))), None)
