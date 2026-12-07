@@ -14,9 +14,11 @@ import shutil
 import time
 
 import capacity
+import providers
 import spend
 from base import env_int, fail, out, read_json, write_json
 from capacity import live
+from context import shipped
 
 
 # --- the registry: every session Zuuba started here, by name -----------------------
@@ -66,6 +68,10 @@ def cmd_spawn(ctx, args):
         fail("brief file not found: %s" % args.brief, 2)
     if args.size != "standard" and args.job != "build":
         fail("--size is for a building job; %s has one model" % args.job, 2)
+    explicit_driver = getattr(args, "driver", None)
+    if explicit_driver and explicit_driver not in shipped("ai_tool"):
+        fail("Zuuba has no driver for an AI tool named %s (it ships: %s)"
+             % (explicit_driver, ", ".join(shipped("ai_tool"))), 2)
     if any(s["name"] == name and live(s) for s in ctx.all_sessions()):
         out(ctx.answer({"ok": False, "spawned": False, "error": "a live session is already named %s" % name}))
         return
@@ -90,14 +96,37 @@ def cmd_spawn(ctx, args):
     prompt = ("You are a Zuuba worker named %s, started for %s. Read your brief at %s and carry it out. "
               "The brief overrides any playbook step it names." % (name, started_for, brief_path))
     kind = args.job if args.size == "standard" else "build_" + args.size
-    job = ctx.job(kind)
-    drv_name = ctx.job_driver_name(kind)
-    drv = ctx.driver(drv_name)
-    settings = {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor")}
     cwd = args.cwd or ctx.checkout
-    started = drv.start(name, prompt, cwd, settings["model"], settings["effort"], advisor=settings["advisor"])
-    if not started["ok"]:
-        out(ctx.answer({"ok": False, "spawned": False, "error": started["error"]}))
+    eligible, skipped = providers.pick_candidates(ctx, kind, explicit_driver=explicit_driver)
+    if not eligible:
+        reasons = "; ".join("%s: %s" % (s["driver"], s["why"]) for s in skipped) or "no AI tool driver available"
+        out(ctx.answer({"ok": False, "spawned": False, "error": "no available AI tool driver (%s)" % reasons,
+                        "skipped_drivers": skipped}))
+        return
+    configured_driver = ctx.job_driver_name(kind)
+    started, drv_name, settings, attempts = None, None, None, list(skipped)
+    for cand in eligible:
+        drv = ctx.driver(cand)
+        cand_settings = providers.settings_for(ctx, kind, cand)
+        res = drv.start(name, prompt, cwd, cand_settings["model"], cand_settings["effort"],
+                        advisor=cand_settings["advisor"])
+        if res["ok"]:
+            started, drv_name, settings = res, cand, cand_settings
+            break
+        err = res.get("error") or "start failed"
+        quota_hit = bool(drv.is_quota_error(err))
+        if quota_hit:
+            providers.record_cooldown(ctx, cand, err)
+        attempts.append({"driver": cand, "why": err, "quota_exhausted": quota_hit})
+        if explicit_driver or not quota_hit:
+            out(ctx.answer({"ok": False, "spawned": False, "error": err, "driver": cand, "quota_exhausted": quota_hit,
+                            "skipped_drivers": attempts}))
+            return
+    if not started:
+        reasons = "; ".join("%s: %s" % (a["driver"], a["why"]) for a in attempts)
+        out(ctx.answer({"ok": False, "spawned": False,
+                        "error": "all candidate AI tool drivers exhausted (%s)" % reasons,
+                        "skipped_drivers": attempts}))
         return
     # The session id is what `resume` continues and what the budget is charged
     # to, so a worker without one is reported as a failure, not a success. The
@@ -106,6 +135,9 @@ def cmd_spawn(ctx, args):
     result = {"ok": sid is not None, "spawned": True, "name": name, "id": started["short_id"],
               "session_id": sid, "brief": brief_path, "job": kind, "driver": drv_name, "model": settings["model"],
               "effort": settings["effort"], "advisor": settings["advisor"]}
+    if drv_name != configured_driver and attempts:
+        result["switched_from"] = configured_driver
+        result["skipped_drivers"] = attempts
     if sid is None:
         result["error"] = ("started, but its session id never appeared in the AI tool's list; "
                            "resume and the budget cannot see it: stop it and spawn again")
@@ -217,7 +249,13 @@ def cmd_pending(ctx, args):
         key, text = drv.final_message(sid)
         if not text or seen.get(sid) == key:
             continue
-        rows.append(dict(base, session_id=sid, key=key, ask={"kind": "finished", "text": text[-3000:]}))
+        quota_hit = bool(drv.is_quota_error(text))
+        if quota_hit and not args.peek:
+            providers.record_cooldown(ctx, s.get("driver") or ctx.profile["ai_tool"]["driver"], text[:200])
+        ask = {"kind": "finished", "text": text[-3000:]}
+        if quota_hit:
+            ask["quota_exhausted"] = True
+        rows.append(dict(base, session_id=sid, key=key, driver=s.get("driver"), ask=ask))
         newly_seen[sid] = key
     if newly_seen and not args.peek:
         seen.update(newly_seen)

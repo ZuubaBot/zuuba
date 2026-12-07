@@ -194,6 +194,18 @@ def watch_hint(name):
     return "claude attach %s" % name
 
 
+QUOTA_RE = re.compile(
+    r"rate[\s_-]*limit|usage[\s_-]*limit|5-hour limit|weekly limit|hit your limit|quota[\s_-]*exceeded|"
+    r"too many requests|\b429\b|overloaded_error|out of extra usage|credit balance is too low",
+    re.I,
+)
+
+
+def is_quota_error(text):
+    """Whether an error or final message indicates rate-limit or quota exhaustion."""
+    return bool(text and QUOTA_RE.search(str(text)))
+
+
 def channel(name):
     """Where this tool's bridge for a chat channel keeps its state, and what
     the bridge needs on the machine to run."""

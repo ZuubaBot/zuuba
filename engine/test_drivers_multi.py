@@ -354,5 +354,94 @@ class MultiToolIntegration(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
 
+class ProviderSwitchingAndFailover(unittest.TestCase):
+    def test_manual_override_syncs_across_machines_and_one_off_driver_flag_works(self):
+        w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"]})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        b = with_all_tools(stand_ins(w.machine("macb")))
+
+        # Live override on maca reaches macb through shared refs
+        r = a.run("provider", "use", "codex")
+        self.assertEqual((r.status, r.json["override"]), (0, "codex"), r)
+        self.assertEqual(b.run("provider", "status").json["override"], "codex")
+        self.assertEqual(b.run("provider", "status").json["effective_by_job"]["build"], "codex")
+
+        # Spawning uses Codex and Codex's own DEFAULT_JOBS model (not Claude's "opus")
+        sp = a.run("spawn", "demo-w-1-ovr", "--brief", a.brief())
+        self.assertEqual((sp.status, sp.json["ok"], sp.json["driver"], sp.json["model"]),
+                         (0, True, "codex", "gpt-6.2-sol"), sp)
+
+        # One-off --driver overrides without changing the shared override
+        sp2 = a.run("spawn", "demo-w-2-one", "--brief", a.brief(), "--driver", "antigravity")
+        self.assertEqual((sp2.status, sp2.json["ok"], sp2.json["driver"], sp2.json["model"]),
+                         (0, True, "antigravity", "pro"), sp2)
+
+        # Reset back to automatic profile routing
+        auto = a.run("provider", "auto")
+        self.assertIsNone(auto.json["override"])
+        self.assertEqual(b.run("provider", "status").json["effective_by_job"]["build"], "claude-code")
+
+    def test_automatic_failover_on_rate_limit_error_and_cooldown_clear(self):
+        w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"], "ai_tool.cooldown_minutes": 45})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        # Make primary claude stub return a 429 rate-limit error on --bg
+        k.write_stub(os.path.join(a.bin, "claude"),
+                     "#!/usr/bin/env python3\nimport sys\n"
+                     "if '--bg' in sys.argv:\n"
+                     "    print('Error 429: You have hit your 5-hour limit', file=sys.stderr); sys.exit(1)\n"
+                     "print('[]')\n")
+        sp = a.run("spawn", "demo-w-3-rl", "--brief", a.brief())
+        self.assertEqual((sp.status, sp.json["ok"], sp.json["driver"], sp.json["switched_from"]),
+                         (0, True, "codex", "claude-code"), sp)
+        st = a.run("provider", "status").json
+        self.assertIn("claude-code", st["cooldowns"])
+        self.assertEqual(st["effective_by_job"]["build"], "codex")
+        # Clearing cooldown restores primary
+        clr = a.run("provider", "clear", "claude-code").json
+        self.assertNotIn("claude-code", clr["cooldowns"])
+        self.assertEqual(clr["effective_by_job"]["build"], "claude-code")
+
+    def test_automatic_failover_on_per_driver_daily_cap(self):
+        w = World(self, **{
+            "ai_tool.fallback": ["codex"],
+            "budget.ai.day": 200,
+            "budget.ai.by_driver": {"claude-code": 1},
+        })
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        # Record a prior claude-code session with >1M IET today
+        os.makedirs(a.home, exist_ok=True)
+        with open(os.path.join(a.home, "workers.json"), "w") as fh:
+            json.dump({"demo-w-0-old": {"driver": "claude-code", "session_id": "sess-big", "sessions": ["sess-big"]}}, fh)
+        tdir = os.path.join(a.env.get("ZUUBA_TRANSCRIPTS") or user(a, ".claude", "projects"), "demo")
+        os.makedirs(tdir, exist_ok=True)
+        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        with open(os.path.join(tdir, "sess-big.jsonl"), "w") as fh:
+            fh.write(json.dumps({
+                "timestamp": now_iso, "sessionId": "sess-big", "requestId": "req-1",
+                "message": {"id": "m-1", "model": "opus", "usage": {"input_tokens": 1_500_000, "output_tokens": 100_000}},
+            }) + "\n")
+        sp = a.run("spawn", "demo-w-4-cap", "--brief", a.brief())
+        self.assertEqual((sp.status, sp.json["ok"], sp.json["driver"], sp.json["switched_from"]),
+                         (0, True, "codex", "claude-code"), sp)
+        self.assertTrue(any("daily driver cap reached" in s["why"] for s in sp.json["skipped_drivers"]))
+
+    def test_pending_detects_quota_exhaustion_and_records_cooldown(self):
+        w = World(self, **{"ai_tool.fallback": ["antigravity"]})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        # Stub codex to exit with a quota-exceeded message
+        k.write_stub(os.path.join(a.bin, "codex"),
+                     "#!/usr/bin/env python3\nimport json, sys\n"
+                     "print(json.dumps({'type': 'thread.started', 'thread_id': 'codex-q-1'}), flush=True)\n"
+                     "print(json.dumps({'type': 'item.completed', 'item': {'id': 'm1', 'type': 'agent_message', "
+                     "'text': 'Error: usage limit reached, try again at 18:00'}}), flush=True)\n")
+        sp = a.run("spawn", "demo-w-5-q", "--brief", a.brief(), "--driver", "codex")
+        self.assertTrue(sp.json["ok"], sp)
+        time.sleep(0.2)
+        pend = a.run("pending").json
+        row = next(x for x in pend["waiting"] if x["name"] == "demo-w-5-q")
+        self.assertTrue(row["ask"].get("quota_exhausted"))
+        self.assertIn("codex", a.run("provider", "status").json["cooldowns"])
+
+
 if __name__ == "__main__":
     unittest.main()

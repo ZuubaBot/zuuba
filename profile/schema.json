@@ -261,6 +261,21 @@
               "type": "number",
               "exclusiveMinimum": 0,
               "description": "A worker that spends this much in one hour with nothing to show is presumed stuck in a loop."
+            },
+            "by_driver": {
+              "type": "object",
+              "description": "Optional. Per-provider daily cap, in the same unit as day. When a provider reaches its own cap, Zuuba fails over new workers to the next provider in ai_tool.fallback instead of halting all work.",
+              "propertyNames": {
+                "enum": [
+                  "claude-code",
+                  "codex",
+                  "antigravity"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
             }
           }
         },
@@ -318,6 +333,24 @@
             ]
           },
           "description": "Optional. Additional AI coding tools whose skills and guard hooks `zuuba up` keeps linked on this machine alongside the primary driver."
+        },
+        "fallback": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "claude-code",
+              "codex",
+              "antigravity"
+            ]
+          },
+          "description": "Optional. Ordered backup AI tool drivers to fail over to automatically when the selected driver hits a rate limit, quota exhaustion, or its per-driver daily cap."
+        },
+        "cooldown_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "description": "Optional. How many minutes a rate-limited or quota-exhausted provider stays cooled down before Zuuba tries it again. Default 60."
         },
         "jobs": {
           "type": "object",
