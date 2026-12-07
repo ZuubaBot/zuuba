@@ -418,6 +418,18 @@ def watch_hint(name):
     return "codex resume %s" % name
 
 
+QUOTA_RE = re.compile(
+    r"rate[\s_-]*limit|usage[\s_-]*limit|quota[\s_-]*exceeded|insufficient_quota|too many requests|\b429\b|"
+    r"hit your usage limit|out of credits|billing hard limit|try again at",
+    re.I,
+)
+
+
+def is_quota_error(text):
+    """Whether an error or final message indicates rate-limit or quota exhaustion."""
+    return bool(text and QUOTA_RE.search(str(text)))
+
+
 def channel(name):
     raise RuntimeError("Codex has no built-in bridge for the %s channel" % name)
 

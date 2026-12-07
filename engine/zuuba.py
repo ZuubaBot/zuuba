@@ -15,10 +15,11 @@ instead of in a model's judgement:
   health               where the project stands on the health ladder: each rung met,
                        not met or cannot tell, with the evidence, and the next one
   load                 this machine's capacity: workers, the check queue, memory
-  spawn NAME --brief F [--job KIND] [--size small|standard|hard]
+  spawn NAME --brief F [--job KIND] [--size small|standard|hard] [--driver NAME]
                        start a worker session in the background on the model
                        the profile gives that job (refuses a duplicate name, a
-                       machine at capacity, a spent budget)
+                       machine at capacity, a spent budget; fails over along
+                       ai_tool.fallback on quota limits or per-driver caps)
   resume NAME --message M   continue a worker whose process stopped, with M,
                        on the model and effort it was started on
   stop NAME            stop a worker and wait until it is gone
@@ -60,6 +61,9 @@ instead of in a model's judgement:
   power status|clean NAME|set NAME LEVEL   how far each power has climbed;
                        count a clean run; set a level on the user's word
   hold status|on NAME|off NAME   the user's holds on dispatch and on releases
+  provider status|use NAME|auto|cooldown NAME|clear NAME
+                       live AI tool provider override and quota cooldowns,
+                       shared across machines
   release check [--urgent]   may a release start now (windows, the daily limit,
                        the user's hold), and how: propose, heads-up or alone
   release record       count one release as started
@@ -133,6 +137,7 @@ import failover  # noqa: E402
 import gitguard  # noqa: E402
 import health  # noqa: E402
 import merge  # noqa: E402
+import providers  # noqa: E402
 import refs  # noqa: E402
 import review  # noqa: E402
 import setup  # noqa: E402
@@ -193,7 +198,8 @@ HANDLERS = {
     "release": timing.cmd_release, "spawn": workers.cmd_spawn,
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
-    "power": shared.cmd_power, "hold": shared.cmd_hold, "start": workers.cmd_start,
+    "power": shared.cmd_power, "hold": shared.cmd_hold, "provider": providers.cmd_provider,
+    "start": workers.cmd_start,
     "restart": failover.cmd_restart, "pair": cmd_pair, "say": cmd_say, "watch": failover.cmd_watch,
     "lease": failover.cmd_lease,
     "install": failover.cmd_install, "rename": failover.cmd_rename,
@@ -231,6 +237,7 @@ def parser():
                     help="the kind of job, which picks the model from the profile")
     sp.add_argument("--size", default="standard", choices=["small", "standard", "hard"],
                     help="for a building job: how big and risky the task is")
+    sp.add_argument("--driver", help="override the AI tool driver for this worker")
     sp.add_argument("--cwd")
     sp.add_argument("--force", action="store_true", help="dispatch even at capacity (never past the budget)")
     rp = sub.add_parser("resume")
@@ -262,6 +269,11 @@ def parser():
     hp = sub.add_parser("hold")
     hp.add_argument("action", choices=["status", "on", "off"])
     hp.add_argument("name", nargs="?", choices=list(shared.HOLDS))
+    pv = sub.add_parser("provider")
+    pv.add_argument("action", choices=["status", "use", "auto", "cooldown", "clear"])
+    pv.add_argument("driver", nargs="?", help="shipped AI tool driver name")
+    pv.add_argument("--minutes", type=int, help="cooldown: duration in minutes")
+    pv.add_argument("--reason", help="cooldown: why the provider was cooled down")
     rl = sub.add_parser("release")
     rl.add_argument("action", choices=["check", "record"])
     rl.add_argument("--urgent", action="store_true", help="a fix for a production fault")

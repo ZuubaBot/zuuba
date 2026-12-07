@@ -36,6 +36,13 @@ For building, size the task before you dispatch it:
 
 A procedure is never given engineering to do. If a release or a triage run meets code that must change, that is a new item with a building job; the procedure waits for it.
 
+**Switching AI tool providers:**
+
+- When the user asks to run one order on a specific AI tool, pass `--driver <name>` to `zuuba spawn`.
+- When the user asks to switch all upcoming workers (or return to automatic routing), run `zuuba provider use <name>` or `zuuba provider auto` (synced across machines).
+- When `zuuba spawn` reports `switched_from` (automatic failover along `ai_tool.fallback` due to a cooldown, rate limit, or `budget.ai.by_driver` cap), mention the switch in one line on the ledger and in your next note.
+- When `zuuba pending` marks a finished worker with `quota_exhausted`, the engine has already cooled that provider down: stop the worker (`zuuba stop <name>`), re-spawn the task with its brief (which automatically picks the next provider in `ai_tool.fallback`), and tell the user in one line.
+
 ## Running work in parallel
 
 Speed comes from running independent work side by side, never from skipping a step.

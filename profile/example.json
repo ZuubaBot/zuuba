@@ -60,7 +60,11 @@
       "hard_stop_percent": 120,
       "worker_warn": 40,
       "worker_cap": 100,
-      "burn_per_hour": 15
+      "burn_per_hour": 15,
+      "by_driver": {
+        "claude-code": 180,
+        "codex": 120
+      }
     },
     "cloud_bill": {
       "review": {
@@ -80,6 +84,11 @@
       "codex",
       "antigravity"
     ],
+    "fallback": [
+      "codex",
+      "antigravity"
+    ],
+    "cooldown_minutes": 60,
     "jobs": {
       "manager": {
         "model": "opus",

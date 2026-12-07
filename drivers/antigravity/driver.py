@@ -486,6 +486,18 @@ def watch_hint(name):
     return "agy --resume %s" % name
 
 
+QUOTA_RE = re.compile(
+    r"rate[\s_-]*limit|resource_exhausted|quota[\s_-]*exceeded|too many requests|\b429\b|"
+    r"out of quota|model capacity|usage[\s_-]*limit",
+    re.I,
+)
+
+
+def is_quota_error(text):
+    """Whether an error or final message indicates rate-limit or quota exhaustion."""
+    return bool(text and QUOTA_RE.search(str(text)))
+
+
 def channel(name):
     raise RuntimeError("Antigravity has no built-in bridge for the %s channel" % name)
 

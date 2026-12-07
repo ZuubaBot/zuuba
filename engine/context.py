@@ -29,8 +29,8 @@ JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay"
 # What a driver of each kind must provide. What each function must do is in
 # drivers/README.md.
 INTERFACE = {
-    "ai_tool": ("sessions", "start", "resume", "stop", "asking", "final_message", "spend", "playbook_prompt",
-                "watch_hint", "channel",
+    "ai_tool": ("sessions", "start", "resume", "stop", "asking", "final_message", "is_quota_error", "spend",
+                "playbook_prompt", "watch_hint", "channel",
                 # what a machine needs before a session there can be Zuuba's (up.py)
                 "ready", "update", "install_skills", "install_hooks", "prepare_channel", "link_machines"),
     "chat_channel": ("pair", "owner", "ensure_access", "notify", "send",
@@ -160,14 +160,20 @@ class Context:
 
     def ai_driver_names(self):
         """Every AI tool driver active for this project: primary first, then any
-        driver referenced by a job override or `also_install`, deduplicated."""
+        driver referenced by a job override, `fallback`, `also_install`, or a
+        recorded worker session on this machine, deduplicated."""
         primary = self.profile["ai_tool"]["driver"]
         names = [primary]
         for job in (self.profile["ai_tool"].get("jobs") or {}).values():
             d = job.get("driver") if isinstance(job, dict) else None
             if d and d not in names:
                 names.append(d)
-        for d in self.profile["ai_tool"].get("also_install") or ():
+        for key in ("fallback", "also_install"):
+            for d in self.profile["ai_tool"].get(key) or ():
+                if d and d not in names:
+                    names.append(d)
+        for entry in read_json(self.path("workers.json")).values():
+            d = entry.get("driver") if isinstance(entry, dict) else None
             if d and d not in names:
                 names.append(d)
         return names
