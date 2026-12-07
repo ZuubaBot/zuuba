@@ -260,11 +260,11 @@ class LeavingOut(unittest.TestCase):
         return self.box.run(SCRIPT, "errors", *ARGS, "--leave-out", listed, *more, ZUUBA_READER_NOW=NOW)
 
     def test_the_accounts_given_are_left_out_by_every_field_named_and_lines_with_none_are_kept(self):
-        r = self.read(["acct-1", "# a note", "", "acct-2"], "--account-field", "accountId", "--account-field", "store_id")
-        self.assertEqual(r.json["left-out"], {"given": 2, "done": True, "by": ["accountId", "store_id"], "why": ""})
+        r = self.read(["acct-1", "# a note", "", "acct-2"], "--account-field", "accountId", "--account-field", "site_id")
+        self.assertEqual(r.json["left-out"], {"given": 2, "done": True, "by": ["accountId", "site_id"], "why": ""})
         for call in self.box.calls("logs", "start-query"):
             self.assertIn('| filter not ((ispresent(accountId) and accountId in ["acct-1", "acct-2"]) or '
-                          '(ispresent(store_id) and store_id in ["acct-1", "acct-2"]))', self.box.option(call, "--query-string"))
+                          '(ispresent(site_id) and site_id in ["acct-1", "acct-2"]))', self.box.option(call, "--query-string"))
 
     def test_an_empty_list_adds_no_filter_at_all(self):
         r = self.read([], "--account-field", "accountId")

@@ -24,19 +24,19 @@ Every rule says where it comes from:
 - **Built images are kept by count,** the newest few. A registry that keeps every image grows with every release.
 - **With spare capacity, one copy always runs on ordinary capacity.** The cloud takes spare capacity back at two minutes' notice (documented). With equal weights every copy ran on ordinary capacity for months: the saving was configured and never happened (seen in practice).
 - **A warning on the bill comes before the first thing that bills.** The pack does not make one. The plan says so every time.
-- **No alarms and no dashboards are made.** On the project this was learned on they were deleted to cut cost, because nobody read them. Production errors are read on a schedule instead. (seen in practice)
+- **No alarms and no dashboards are made.** Alarms and dashboards that nobody reads cost money and catch nothing. Production errors are read on a schedule instead.
 
 ## Data
 
 - **The database is encrypted when it is made.** It cannot be switched on later: the only ways are a copy into a new, encrypted database and a swap, with the product stopped while it happens. (documented)
 - **The database is private from its first day.** It has no public address, it sits in the private subnets, and it is reached only by naming the group that may reach it, never an address range.
-- **A database open to the internet stops the run.** The check reads every shape such a rule takes: the exact port, a range that holds it, all traffic (a rule that carries no ports at all), old-style addresses and new. It is done in the tool's own code. A check that asked the cloud to do the filtering read as "closed" for months while the database was open. (seen in practice)
+- **A database open to the internet stops the run.** The check reads every shape such a rule takes: the exact port, a range that holds it, all traffic (a rule that carries no ports at all), old-style addresses and new. It is done in the tool's own code. A check that asks the cloud to do the filtering can read as "closed" while the database is open: an empty answer looks the same as a clean one.
 - **Backups are never set to zero,** which switches them off (documented). The file says how many days back they reach.
 - **It is protected from deletion,** and teardown takes one last backup before it deletes. The option that skips that backup is never passed.
 - **The database's password never passes through a tool, a command line or a file.** The cloud makes it and keeps it in its secret store. By default the cloud changes it every seven days, so the app must fetch it when it connects. A database set up this way cannot have a read-only copy added. (documented)
 - **Connections are counted before anything is made.** Every copy of the app holds its whole pool, old and new copies run side by side during a release, and each run of a function holds one more. A small database takes few: the limit is a sum over its memory (documented). A release at twice the copies used up every connection and failed the app's own start (seen in practice). The file is refused when its sum is over the limit.
 - **A function that reaches the database has a cap on runs at once.** Without one, a burst of runs takes every connection. If the cap cannot be set, the run stops: that failure is never swallowed. The provider refuses a cap that leaves its account with too little uncapped room, which a new account can hit (documented).
-- **Nothing is kept only in the cache.** It is reached only from the app's group and has no password of its own (seen in practice), and everything in it can be rebuilt.
+- **Nothing is kept only in the cache.** It is reached only from the app's group and has no password of its own, and everything in it can be rebuilt.
 - **A store's settings are put again on every run.** A store that was made, and whose settings then failed, said "already exists" on every later run and stayed wrong. (seen in practice)
 - **The calls that set a store's rules replace the whole set.** What the tool puts is everything the store will have. (documented)
 - **A store's name is shared with every customer of the cloud,** so the account's number is part of it. (documented)

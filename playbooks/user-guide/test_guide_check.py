@@ -122,7 +122,7 @@ class GuideCheck(unittest.TestCase):
         self.assertIn("needs a title", answer["problems"][0])
 
     def test_two_pages_with_one_id_is_a_problem(self):
-        self.repo.page("docs/guide/crew/set-up.md")
+        self.repo.page("docs/guide/staff/set-up.md")
         self.repo.commit()
         code, answer = self.repo.run(base=None)
         self.assertEqual(code, 3)

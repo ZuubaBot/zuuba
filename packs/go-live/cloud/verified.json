@@ -46,7 +46,7 @@
     "ecr describe-repositories": "documented",
     "ecr put-lifecycle-policy": "documented",
     "ecs create-cluster": "documented; that one copy stays on ordinary capacity when its weight is 0 is shown in the provider's blog and was seen in practice, and is not spelt out in the reference",
-    "ecs create-service": "documented; one page says a public address must be off for this kind of release and its own example turns it on: the source project ran with it on",
+    "ecs create-service": "documented; one page says a public address must be off for this kind of release and its own example turns it on: the pack follows the example",
     "ecs delete-cluster": "documented",
     "ecs delete-service": "documented",
     "ecs describe-clusters": "documented",

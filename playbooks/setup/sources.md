@@ -56,7 +56,7 @@ Nothing in a repository says what its owner will spend.
 | Setting | Running project | Recommend, and why |
 |---|---|---|
 | `budget.ai.unit` | The one the format offers. | It weighs every kind of token by its price, so one number means the same on any model. |
-| `budget.ai.day` | Ask what plan or limit the user's AI tool gives them. | Default: what one founder's live product ran on. Tell them `zuuba usage` after a week shows whether it fits, and that they can change it by message. |
+| `budget.ai.day` | Ask what plan or limit the user's AI tool gives them. | Default: a starting figure for one founder running a few workers a day. Tell them `zuuba usage` after a week shows whether it fits, and that they can change it by message. |
 | `budget.ai.warn_at_percent`, `budget.ai.hard_stop_percent` | Default. | A warning while there is still room to choose, and a ceiling that stops everything before a runaway day. |
 | `budget.ai.worker_warn`, `budget.ai.worker_cap`, `budget.ai.burn_per_hour` | Default. | One stuck worker must never spend the whole day's budget. |
 | `budget.cloud_bill.review` | Ask whether Zuuba should watch the bill. Leave the block out if not, or if the project has no `cloud` yet. | Yes, once a week or more. A cloud bill is where a small project gets hurt without warning. |
