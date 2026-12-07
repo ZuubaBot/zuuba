@@ -118,6 +118,7 @@ Free text is an order. The short forms:
 | `research` / `spec <n>` / `approve spec <n>` / `approve test <n>` / `approve announcement #<n>` / `edits #<n>: ...` | The product manager's. |
 | `followups` / `revive <n>` / `skip <n>` | The senior engineer's. |
 | `usage` | `zuuba usage` and `zuuba budget`, in three lines. |
+| `tools` | Dispatch `routing.procedures.refresh_tools` as a research job to check every shipped AI tool provider's latest updates and models and propose driver, guide, and profile updates for approval. |
 | `budget <n>` | `zuuba budget --set-day <n>`. Only ever on the user's own word. |
 | `resume <n>` | Restart a worker that was stopped at its cap, on a tighter brief. |
 | `move to <machine>` | `zuuba lease status`; the machine must be in its `checked_in`. `zuuba lease handoff --to <machine>`, tell the user, then end: that machine starts the manager at its next watch. If it is not listed, its watcher is not running (`zuuba up` there starts it): say so and hand nothing off. |

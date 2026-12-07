@@ -35,12 +35,28 @@ def session_names(ctx):
             if sid:
                 names[sid] = name
     try:
-        for s in ctx.ai.sessions():
+        for s in ctx.all_sessions():
             if s["session_id"] and s["name"]:
                 names[s["session_id"]] = s["name"]
     except RuntimeError:
         pass  # usage still answers from the tool's records alone
     return names
+
+
+def _all_spend(ctx, since):
+    """Aggregate spend across all AI tool drivers active for this project."""
+    per_sid, per_model = {}, {}
+    for _name, drv in ctx.ai_drivers():
+        try:
+            d_sid, d_model = drv.spend(since)
+        except RuntimeError:
+            continue
+        for bucket, incoming in ((per_sid, d_sid), (per_model, d_model)):
+            for key, acc in incoming.items():
+                dst = bucket.setdefault(key, dict(EMPTY))
+                for t in EMPTY:
+                    dst[t] += acc.get(t, 0)
+    return per_sid, per_model
 
 
 def day_start(ctx):
@@ -56,8 +72,8 @@ def day_start(ctx):
 
 
 def budget_report(ctx):
-    per_sid, _ = ctx.ai.spend(day_start(ctx))
-    last_hour, _ = ctx.ai.spend(dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1))
+    per_sid, _ = _all_spend(ctx, day_start(ctx))
+    last_hour, _ = _all_spend(ctx, dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1))
     names = session_names(ctx)
     lim = limits(ctx)
     # Per NAME, not per session: a worker spawned again under its name keeps
@@ -104,7 +120,7 @@ def budget_report(ctx):
 
 def cmd_usage(ctx, args):
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=args.hours)
-    per_sid, per_model = ctx.ai.spend(since)
+    per_sid, per_model = _all_spend(ctx, since)
     names = session_names(ctx)
     total = dict(EMPTY)
     for acc in per_sid.values():

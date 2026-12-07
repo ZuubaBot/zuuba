@@ -137,7 +137,7 @@ The profile says which model and effort do each kind of job (`ai_tool.jobs`). Th
 | Running a written procedure with no engineering in it: a release, housekeeping in git, an inventory, a look-up, the app's flows on a device | `procedure` |
 | Writing release notes; drafting an announcement; sending one the user approved; reading production errors in full, for the morning report or when the user asks | `procedure` |
 | Reading and sorting production errors and support tickets on a schedule | `log_reading` |
-| Market research; vetting a roadmap; vetting an idea and writing its product spec; reviewing how well a screen or a flow does its job | `research` |
+| Market research; vetting a roadmap; vetting an idea and writing its product spec; reviewing how well a screen or a flow does its job; checking AI tool providers for latest releases and models | `research` |
 
 Building has three sizes: small, standard and hard. A profile may give each its own model and effort (`build_small`, `build` and `build_hard` under `ai_tool.jobs`). A helper builds at the size your own task was given; a Zuuba worker is told its job and size when it starts. With no size given, take standard, and hard when the change falls under the risk trigger.
 

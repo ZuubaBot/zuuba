@@ -112,7 +112,8 @@
       "release_notes": "release-notes",
       "log_triage": "log-triage",
       "announcement_draft": "announcement-draft",
-      "announcement_send": "announcement-send"
+      "announcement_send": "announcement-send",
+      "refresh_tools": "refresh-tools"
     }
   },
   "release": {

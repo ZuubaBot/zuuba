@@ -4,7 +4,7 @@ A driver is the only place that knows one AI coding tool, one chat channel or on
 
 | Kind | Chosen by | Shipped |
 |---|---|---|
-| AI tool | `ai_tool.driver` | `claude-code` |
+| AI tool | `ai_tool.driver` (and optional per-job `ai_tool.jobs.<job>.driver`) | `claude-code`, `codex`, `antigravity` |
 | Chat channel | `reach.channel` | `telegram` |
 | Machine | `machines.list[].type` | `macos` |
 
@@ -40,6 +40,8 @@ An AI tool driver may also carry `hooks/`: thin wrappers that hand that tool's h
 An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It also carries `MODELS` and `EFFORTS`: the names the tool takes for a model and an effort, which setup shows a user who wants to change a job.
 
 An AI tool driver also carries `INSTRUCTION_FILES`: the files that tool reads first in a project, in the order it looks. Setup proposes the first one a project has as `rulebooks.project_instructions`.
+
+An AI tool driver also carries `SOURCES`: a dict mapping topic names (`models`, `cli`, `hooks`, `changelog`, etc.) to official documentation URLs that `zuuba tools` and the `refresh-tools` playbook check when refreshing models, capabilities and guides. A driver whose tool caches its live model list locally may also define `local_models()` returning that catalog (or `None`).
 
 Sending a message to a live session is not here: the manager does that with the tool's own means, from inside its session. The engine only resumes a stopped one.
 

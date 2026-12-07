@@ -79,6 +79,14 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # How this tool starts each of Zuuba's own playbooks.
 PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
 
+# Official documentation sources checked when refreshing models, flags and guides.
+SOURCES = {
+    "models": "https://code.claude.com/docs/en/model-config.md",
+    "cli": "https://code.claude.com/docs/en/cli-reference.md",
+    "hooks": "https://code.claude.com/docs/en/hooks.md",
+    "changelog": "https://code.claude.com/docs/en/changelog.md",
+}
+
 
 def binary():
     override = os.environ.get("ZUUBA_CLAUDE")

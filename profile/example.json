@@ -76,6 +76,10 @@
   },
   "ai_tool": {
     "driver": "claude-code",
+    "also_install": [
+      "codex",
+      "antigravity"
+    ],
     "jobs": {
       "manager": {
         "model": "opus",
@@ -90,6 +94,7 @@
         "effort": "high"
       },
       "build_small": {
+        "driver": "claude-code",
         "model": "sonnet",
         "effort": "high",
         "advisor": "opus"
@@ -222,7 +227,8 @@
       "release_notes": "release-notes",
       "log_triage": "log-triage",
       "announcement_draft": "playbooks/announcement.md",
-      "announcement_send": "playbooks/send-announcement.md"
+      "announcement_send": "playbooks/send-announcement.md",
+      "refresh_tools": "refresh-tools"
     }
   },
   "release": {

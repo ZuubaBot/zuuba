@@ -23,8 +23,8 @@ ENGINE = sorted(p for p in glob.glob(os.path.join(k.ENGINE, "*.py"))
 DRIVERS = sorted(glob.glob(os.path.join(k.ROOT, "drivers", "*", "driver.py")))
 
 # Words that belong to one AI tool, one chat channel or one kind of machine.
-THEIRS = re.compile(r"claude|anthropic|opus|sonnet|haiku|\bfable\b|telegram|bot api|launchd|launchctl|plist|caffeinate|"
-                    r"memory_pressure|macos|\bmacs?\b", re.I)
+THEIRS = re.compile(r"claude|anthropic|opus|sonnet|haiku|\bfable\b|codex|openai|gpt-|antigravity|\bagy\b|gemini|"
+                    r"telegram|bot api|launchd|launchctl|plist|caffeinate|memory_pressure|macos|\bmacs?\b", re.I)
 # The code host is not behind a driver, but only these modules may speak to it:
 # the merge batch, and the one module the guards ask it through.
 CODE_HOST = re.compile(r"\bgh\b|github", re.I)
@@ -79,7 +79,7 @@ class Boundaries(unittest.TestCase):
 
     def test_a_driver_uses_the_standard_library_and_nothing_of_the_engines(self):
         mine = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(k.ENGINE, "*.py"))} | {"check"}
-        self.assertEqual(len(DRIVERS), 3)
+        self.assertEqual(len(DRIVERS), 5)
         for path in DRIVERS:
             used = imports(path)
             self.assertFalse(used & mine, "%s imports the engine: %s" % (path, used & mine))
@@ -90,31 +90,39 @@ class Boundaries(unittest.TestCase):
     def test_every_shipped_driver_provides_what_its_kind_must_and_the_readme_explains_each(self):
         with open(os.path.join(k.ROOT, "drivers", "README.md")) as fh:
             readme = fh.read()
-        for name, kind in (("claude-code", "ai_tool"), ("telegram", "chat_channel"), ("macos", "machine")):
+        for name, kind in (("claude-code", "ai_tool"), ("codex", "ai_tool"), ("antigravity", "ai_tool"),
+                           ("telegram", "chat_channel"), ("macos", "machine")):
             context.load_driver(name, kind)   # raises if a function is missing
             for function in context.INTERFACE[kind]:
                 self.assertIn("`%s(" % function, readme, "drivers/README.md does not explain %s" % function)
 
     def test_the_jobs_an_ai_tool_driver_proposes_are_a_valid_answer(self):
-        driver = context.load_driver("claude-code", "ai_tool")
-        p = k.profile(**{"ai_tool.jobs": driver.DEFAULT_JOBS})
-        self.assertEqual(context.profile_check.check_profile(p), [])
-        needed = {"manager", "build", "procedure", "log_reading"}
-        self.assertLessEqual(needed, set(driver.DEFAULT_JOBS))
-        self.assertLessEqual(set(driver.DEFAULT_JOBS), needed | set(context.JOB_FALLBACK))
-        # One model builds, whatever the size, until a project says otherwise: that is what was proven.
-        # A hard task may get more effort on it; a cheaper model for small tasks is the user's choice.
-        self.assertNotIn("build_small", driver.DEFAULT_JOBS)
-        hard = driver.DEFAULT_JOBS.get("build_hard")
-        if hard:
-            self.assertEqual(hard["model"], driver.DEFAULT_JOBS["build"]["model"])
-            self.assertNotEqual(hard, driver.DEFAULT_JOBS["build"])
-        # The proposal uses only the names the driver says its tool takes.
-        for kind, job in driver.DEFAULT_JOBS.items():
-            self.assertIn(job["model"], driver.MODELS, kind)
-            self.assertIn(job.get("advisor") or job["model"], driver.MODELS, kind)
-            if job.get("effort"):
-                self.assertIn(job["effort"], driver.EFFORTS, kind)
+        for tool in ("claude-code", "codex", "antigravity"):
+            driver = context.load_driver(tool, "ai_tool")
+            p = k.profile(**{"ai_tool.driver": tool, "ai_tool.jobs": driver.DEFAULT_JOBS})
+            self.assertEqual(context.profile_check.check_profile(p), [], tool)
+            needed = {"manager", "build", "procedure", "log_reading"}
+            self.assertLessEqual(needed, set(driver.DEFAULT_JOBS), tool)
+            self.assertLessEqual(set(driver.DEFAULT_JOBS), needed | set(context.JOB_FALLBACK), tool)
+            # One model builds, whatever the size, until a project says otherwise: that is what was proven.
+            # A hard task may get more effort on it; a cheaper model for small tasks is the user's choice.
+            self.assertNotIn("build_small", driver.DEFAULT_JOBS, tool)
+            hard = driver.DEFAULT_JOBS.get("build_hard")
+            if hard:
+                self.assertEqual(hard["model"], driver.DEFAULT_JOBS["build"]["model"], tool)
+                self.assertNotEqual(hard, driver.DEFAULT_JOBS["build"], tool)
+            # The proposal uses only the names the driver says its tool takes.
+            for kind, job in driver.DEFAULT_JOBS.items():
+                self.assertIn(job["model"], driver.MODELS, "%s:%s" % (tool, kind))
+                self.assertIn(job.get("advisor") or job["model"], driver.MODELS, "%s:%s" % (tool, kind))
+                if job.get("effort"):
+                    self.assertIn(job["effort"], driver.EFFORTS, "%s:%s" % (tool, kind))
+            # Every AI tool driver declares official documentation sources for `zuuba tools`.
+            sources = getattr(driver, "SOURCES", None)
+            self.assertIsInstance(sources, dict, tool)
+            self.assertGreaterEqual(len(sources), 2, tool)
+            for label, url in sources.items():
+                self.assertTrue(str(url).startswith("https://"), "%s:%s" % (tool, label))
 
     def test_the_kinds_of_job_the_engine_knows_are_the_ones_the_profile_format_has(self):
         with open(os.path.join(k.ROOT, "profile", "schema.json")) as fh:

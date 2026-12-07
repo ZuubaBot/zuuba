@@ -251,12 +251,47 @@ def shipped_skills():
     return skills
 
 
+def extra_ai_tools(run):
+    """Additional AI tool drivers whose skills and guard hooks should be kept
+    synced on this machine: any driver referenced by the project profile
+    (job overrides or `also_install`), plus any other shipped AI tool that is
+    already installed and ready here."""
+    primary = getattr(run.ai, "NAME", None)
+    names = []
+    if run.ctx:
+        for name in run.ctx.ai_driver_names():
+            if name != primary and name not in names:
+                names.append(name)
+    for name in shipped("ai_tool"):
+        if name == primary or name in names:
+            continue
+        drv = load_driver(name, "ai_tool")
+        try:
+            status = drv.ready()
+        except Exception:
+            continue
+        if status and status[0].get("state") == "ok":
+            names.append(name)
+    return [(name, run.ctx.driver(name) if run.ctx else load_driver(name, "ai_tool")) for name in names]
+
+
+def _tag_rows(rows, tool_name):
+    return [dict(r, what="%s (%s)" % (r["what"], tool_name)) for r in rows]
+
+
 def step_skills(run):
-    run.add("skills", run.ai.install_skills(shipped_skills(), run.check))
+    rows = list(run.ai.install_skills(shipped_skills(), run.check))
+    for name, drv in extra_ai_tools(run):
+        rows += _tag_rows(drv.install_skills(shipped_skills(), run.check), name)
+    run.add("skills", rows)
 
 
 def step_hooks(run):
-    run.add("hooks", list(run.ai.install_hooks(run.check)) + [git_hooks(run.checkout, run.check)])
+    rows = list(run.ai.install_hooks(run.check))
+    for name, drv in extra_ai_tools(run):
+        rows += _tag_rows(drv.install_hooks(run.check), name)
+    rows.append(git_hooks(run.checkout, run.check))
+    run.add("hooks", rows)
 
 
 def git_hooks(checkout, check):
@@ -534,7 +569,14 @@ def find(run):
         run.ai = ctx.ai
     else:
         tools = shipped("ai_tool")
-        tool = args.tool or (tools[0] if len(tools) == 1 else None)
+        tool = args.tool
+        if not tool:
+            if len(tools) == 1:
+                tool = tools[0]
+            else:
+                installed = [t for t in tools if (load_driver(t, "ai_tool").ready() or [{}])[0].get("state") == "ok"]
+                if len(installed) == 1:
+                    tool = installed[0]
         if tool not in tools:
             fail("say which AI tool this machine uses: --tool, one of %s" % ", ".join(tools), 2)
         run.ai = load_driver(tool, "ai_tool")

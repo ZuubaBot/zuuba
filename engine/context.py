@@ -138,13 +138,58 @@ class Context:
     # --- drivers: the only doors to the AI tool, the chat channel, the machine ---
 
     def _driver(self, name, kind):
-        if name not in self._drivers:
-            self._drivers[name] = load_driver(name, kind)
-        return self._drivers[name]
+        key = (kind, name)
+        if key not in self._drivers:
+            self._drivers[key] = load_driver(name, kind)
+        return self._drivers[key]
 
     @property
     def ai(self):
         return self._driver(self.profile["ai_tool"]["driver"], "ai_tool")
+
+    def driver(self, name=None):
+        """Load an AI tool driver by name (defaults to the project's primary)."""
+        return self._driver(name or self.profile["ai_tool"]["driver"], "ai_tool")
+
+    def job_driver_name(self, kind):
+        """Which AI tool driver runs this kind of job."""
+        return self.job(kind).get("driver") or self.profile["ai_tool"]["driver"]
+
+    def job_driver(self, kind):
+        return self.driver(self.job_driver_name(kind))
+
+    def ai_driver_names(self):
+        """Every AI tool driver active for this project: primary first, then any
+        driver referenced by a job override or `also_install`, deduplicated."""
+        primary = self.profile["ai_tool"]["driver"]
+        names = [primary]
+        for job in (self.profile["ai_tool"].get("jobs") or {}).values():
+            d = job.get("driver") if isinstance(job, dict) else None
+            if d and d not in names:
+                names.append(d)
+        for d in self.profile["ai_tool"].get("also_install") or ():
+            if d and d not in names:
+                names.append(d)
+        return names
+
+    def ai_drivers(self):
+        return [(name, self.driver(name)) for name in self.ai_driver_names()]
+
+    def all_sessions(self):
+        """Every session across all AI tool drivers active for this project,
+        each tagged with the driver that owns it."""
+        found = []
+        primary = self.profile["ai_tool"]["driver"]
+        for name, drv in self.ai_drivers():
+            try:
+                rows = drv.sessions()
+            except RuntimeError:
+                if name == primary:
+                    raise
+                continue
+            for row in rows:
+                found.append(dict(row, driver=name))
+        return found
 
     @property
     def chat(self):
@@ -176,9 +221,15 @@ class Context:
     def jobs(self):
         """The model, effort and advisor each kind of job runs on, the
         profile's fallbacks already taken: what a session starting a helper
-        gives it."""
-        return {kind: {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor")}
-                for kind, job in ((kind, self.job(kind)) for kind in JOBS)}
+        gives it. A job that overrides the primary driver also names it."""
+        out_jobs = {}
+        for kind in JOBS:
+            job = self.job(kind)
+            row = {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor")}
+            if job.get("driver"):
+                row["driver"] = job["driver"]
+            out_jobs[kind] = row
+        return out_jobs
 
     def tool_guide(self):
         """The page that says how the manager does things in the project's AI tool."""
