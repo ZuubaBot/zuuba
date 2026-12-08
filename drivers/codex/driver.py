@@ -288,7 +288,7 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     short = provisional[:8]
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
     log_path = os.path.join(_state_dir(), "%s-%s.jsonl" % (safe, short))
-    cmd = [binary(), "exec", "--json", "-m", model, "-s", "workspace-write", "--approve-for-me", "-C", cwd]
+    cmd = [binary(), "exec", "--json", "-m", model, "--approve-for-me", "-C", cwd]
     if effort:
         cmd += ["-c", 'model_reasoning_effort="%s"' % effort]
     cmd += ["--", prompt]

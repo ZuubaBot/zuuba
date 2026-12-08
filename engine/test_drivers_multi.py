@@ -34,6 +34,9 @@ if args[:2] == ["login", "status"]:
 if args == ["update"]:
     print("Codex is up to date"); sys.exit(0)
 if args[:1] == ["exec"]:
+    if "--approve-for-me" in args and ("-s" in args or "--sandbox" in args):
+        print("error: --sandbox cannot be used with --approve-for-me", file=sys.stderr)
+        sys.exit(2)
     is_resume = len(args) > 1 and args[1] == "resume"
     tid = args[2] if is_resume else os.environ.get("STUB_CODEX_TID", "codex-thread-0001")
     print(json.dumps({"type": "thread.started", "thread_id": tid}), flush=True)
@@ -109,6 +112,9 @@ class CodexDriver(unittest.TestCase):
     def test_start_sessions_final_message_resume_stop_and_spend(self):
         started = call(self.box, "codex", "start", "demo-w-1-review", "Review PR #1", self.box.dir, "gpt-6.2-astra", "high")
         self.assertTrue(started["ok"], started)
+        with open(os.path.join(self.box.env["STUB_DIR"], "codex.log")) as fh:
+            launch = next(args for args in map(json.loads, fh) if args[:1] == ["exec"])
+        self.assertIn("--approve-for-me", launch)
         # Wait for stub to exit
         time.sleep(0.2)
         sess = call(self.box, "codex", "sessions")
