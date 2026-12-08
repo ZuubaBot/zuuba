@@ -97,7 +97,8 @@ def cmd_spawn(ctx, args):
               "The brief overrides any playbook step it names." % (name, started_for, brief_path))
     kind = args.job if args.size == "standard" else "build_" + args.size
     cwd = args.cwd or ctx.checkout
-    eligible, skipped = providers.pick_candidates(ctx, kind, explicit_driver=explicit_driver)
+    pinned = args.model is not None or args.effort is not None
+    eligible, skipped = providers.pick_candidates(ctx, kind, explicit_driver=explicit_driver, pinned=pinned)
     if not eligible:
         reasons = "; ".join("%s: %s" % (s["driver"], s["why"]) for s in skipped) or "no AI tool driver available"
         out(ctx.answer({"ok": False, "spawned": False, "error": "no available AI tool driver (%s)" % reasons,
@@ -108,6 +109,23 @@ def cmd_spawn(ctx, args):
     for cand in eligible:
         drv = ctx.driver(cand)
         cand_settings = providers.settings_for(ctx, kind, cand)
+        if args.model is not None:
+            available = set(drv.MODELS)
+            if hasattr(drv, "local_models"):
+                available.update(row["slug"] for row in drv.local_models() or [])
+            if args.model not in available:
+                fail("unknown model %r for %s" % (args.model, cand), 2)
+            cand_settings["model"] = args.model
+        if args.effort is not None:
+            if args.effort not in drv.EFFORTS:
+                fail("unknown effort %r for %s (choose from %s)" % (args.effort, cand, ", ".join(drv.EFFORTS)), 2)
+            cand_settings["effort"] = args.effort
+        if pinned and hasattr(drv, "worker_model"):
+            try:
+                cand_settings["model"] = drv.worker_model(cand_settings["model"], cand_settings["effort"],
+                                                         effort_requested=args.effort is not None)
+            except ValueError as error:
+                fail(str(error), 2)
         res = drv.start(name, prompt, cwd, cand_settings["model"], cand_settings["effort"],
                         advisor=cand_settings["advisor"])
         if res["ok"]:
@@ -118,7 +136,7 @@ def cmd_spawn(ctx, args):
         if quota_hit:
             providers.record_cooldown(ctx, cand, err)
         attempts.append({"driver": cand, "why": err, "quota_exhausted": quota_hit})
-        if explicit_driver or not quota_hit:
+        if explicit_driver or pinned or not quota_hit:
             out(ctx.answer({"ok": False, "spawned": False, "error": err, "driver": cand, "quota_exhausted": quota_hit,
                             "skipped_drivers": attempts}))
             return

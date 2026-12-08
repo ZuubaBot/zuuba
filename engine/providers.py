@@ -173,7 +173,7 @@ def candidate_drivers(ctx, kind, explicit_driver=None, state=None):
     return order
 
 
-def pick_candidates(ctx, kind, explicit_driver=None):
+def pick_candidates(ctx, kind, explicit_driver=None, pinned=False):
     """(eligible_drivers, skipped_reasons) for spawning `kind` right now.
 
     An explicit `--driver` bypasses cooldown and per-driver caps so a direct
@@ -182,6 +182,8 @@ def pick_candidates(ctx, kind, explicit_driver=None):
     """
     st = load_state(ctx)
     candidates = candidate_drivers(ctx, kind, explicit_driver=explicit_driver, state=st)
+    if pinned:
+        candidates = candidates[:1]
     if explicit_driver:
         return candidates, []
     cooldowns = active_cooldowns(ctx, st)
