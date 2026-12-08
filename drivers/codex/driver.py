@@ -255,6 +255,89 @@ def _writer_active(path):
     return False
 
 
+def _ms_to_iso(ms):
+    if not isinstance(ms, (int, float)) or ms <= 0:
+        return None
+    sec = ms / 1000.0 if ms > 10_000_000_000 else float(ms)
+    return dt.datetime.fromtimestamp(sec, dt.timezone.utc).isoformat()
+
+
+def _latest_turn_item(db, sid, require_in_progress=True):
+    """Latest visible assistant message or plan from a thread's latest turn."""
+    turn_cols = {row[1] for row in db.execute("PRAGMA table_info(thread_turns)").fetchall()}
+    if "turn_id" not in turn_cols:
+        return None
+    item_cols = {row[1] for row in db.execute("PRAGMA table_info(thread_items)").fetchall()}
+    if not item_cols:
+        return None
+    ts_expr = "i.created_at_ms" if "created_at_ms" in item_cols else "NULL"
+    status_filter = "AND t.status='inProgress'" if require_in_progress else ""
+    row = db.execute(f"""
+        WITH current_turn AS (
+            SELECT turn_id, status, rollout_ordinal FROM thread_turns WHERE thread_id=?
+            ORDER BY rollout_ordinal DESC LIMIT 1
+        ), updates AS (
+            SELECT i.rollout_ordinal, t.turn_id, t.status, {ts_expr} AS ts,
+                nullif(trim(coalesce(
+                    json_extract(i.item_json, '$.questions[0].title'),
+                    json_extract(i.item_json, '$.questions[0].question'),
+                    ''
+                )), '') AS question_text,
+                json_extract(i.item_json, '$.questions') AS questions_json,
+                coalesce(
+                    nullif(trim(coalesce(
+                        json_extract(i.item_json, '$.questions[0].title'),
+                        json_extract(i.item_json, '$.questions[0].question'),
+                        ''
+                    )), ''),
+                    trim(json_extract(i.item_json, '$.text'))
+                ) AS visible
+            FROM thread_items i JOIN current_turn t ON i.turn_id=t.turn_id
+            WHERE i.thread_id=? {status_filter}
+              AND i.item_type IN ('agentMessage', 'plan')
+              AND json_extract(i.item_json, '$.type')=i.item_type
+              AND coalesce(json_extract(i.item_json, '$.moderation.moderated'), 0)=0
+              AND json_extract(i.item_json, '$.moderation.display') IS NULL
+              AND coalesce(json_extract(i.item_json, '$.phase'), 'commentary')
+                  IN ('commentary', 'partial_answer', 'final_answer')
+        )
+        SELECT substr(visible, 1, 600), turn_id, status, ts, question_text, questions_json, rollout_ordinal
+        FROM updates WHERE visible IS NOT NULL AND visible<>''
+        ORDER BY rollout_ordinal DESC LIMIT 1
+    """, (sid, sid)).fetchone()
+    if not row:
+        return None
+    return {
+        "summary": row[0],
+        "turn_id": row[1],
+        "turn_status": row[2],
+        "updated_at": _ms_to_iso(row[3]),
+        "question_text": row[4],
+        "questions_json": row[5],
+        "rollout_ordinal": row[6],
+    }
+
+
+def _open_ro(path, timeout=3.0):
+    """Open an existing SQLite DB read-only. If a cleanly checkpointed WAL DB
+    has no -shm sidecar on disk, SQLite refuses ?mode=ro because it cannot
+    create -shm; fall back to immutable=1 only when no -wal file exists."""
+    if not path.is_file():
+        raise sqlite3.OperationalError("database file does not exist")
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=timeout)
+    db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
+    try:
+        db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        return db
+    except sqlite3.OperationalError:
+        db.close()
+        if path.with_name(path.name + "-wal").exists():
+            raise
+        db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=timeout)
+        db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
+        return db
+
+
 def external_sessions(trees):
     """Working desktop chats in this project's trees, from local metadata only."""
     home = Path(_config_dir()).resolve()
@@ -268,20 +351,39 @@ def external_sessions(trees):
         return []
 
     rows = []
+    state_path = home / "state_5.sqlite"
+    history_path = home / "thread_history_1.sqlite"
     try:
-        with closing(sqlite3.connect((home / "state_5.sqlite").as_uri() + "?mode=ro", uri=True,
-                                     timeout=0.2)) as db:
-            db.execute("ATTACH DATABASE ? AS history", ((home / "thread_history_1.sqlite").as_uri() + "?mode=ro",))
+        with closing(_open_ro(state_path)) as sdb, closing(_open_ro(history_path)) as hdb:
             for sid in sorted(writers):
-                info = db.execute(
+                info = sdb.execute(
                     "SELECT cwd, name FROM threads WHERE id=? AND archived=0 AND thread_source='user' "
-                    "AND originator='Codex Desktop' AND (SELECT status FROM history.thread_turns "
-                    "WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1)='inProgress'", (sid, sid)).fetchone()
-                if info and info[0]:
-                    cwd = os.path.realpath(info[0])
-                    if any(os.path.commonpath([cwd, root]) == root for root in roots):
-                        rows.append(dict(name=info[1] or "Codex chat " + sid[:8], session_id=sid,
-                                         state="working", cwd=cwd, kind="interactive"))
+                    "AND originator='Codex Desktop'", (sid,)).fetchone()
+                if not info or not info[0]:
+                    continue
+                cwd = os.path.realpath(info[0])
+                if not any(os.path.commonpath([cwd, root]) == root for root in roots):
+                    continue
+                turn = hdb.execute(
+                    "SELECT status FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1",
+                    (sid,),
+                ).fetchone()
+                if not turn or turn[0] != "inProgress":
+                    continue
+                state = "working"
+                waiting_for = None
+                try:
+                    latest = _latest_turn_item(hdb, sid, require_in_progress=True)
+                except sqlite3.Error:
+                    latest = None
+                if latest and latest.get("question_text"):
+                    state = "waiting"
+                    waiting_for = "question"
+                entry = dict(name=info[1] or "Codex chat " + sid[:8], session_id=sid,
+                             state=state, cwd=cwd, kind="interactive")
+                if waiting_for:
+                    entry["waiting_for"] = waiting_for
+                rows.append(entry)
     except sqlite3.Error as exc:
         raise RuntimeError("Codex desktop session metadata is unavailable") from exc
     return rows
@@ -292,33 +394,63 @@ def desktop_progress(session):
     sid = session["session_id"]
     history = Path(_config_dir()).resolve() / "thread_history_1.sqlite"
     try:
-        with closing(sqlite3.connect(history.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
-            # The history projection already distinguishes assistant messages and plans
-            # from prompts, reasoning, command output, and private tool traffic.
-            row = db.execute("""
-                WITH current_turn AS (
-                    SELECT turn_id, status FROM thread_turns WHERE thread_id=?
-                    ORDER BY rollout_ordinal DESC LIMIT 1
-                ), updates AS (
-                    SELECT i.rollout_ordinal, coalesce(
-                        nullif(trim(json_extract(i.item_json, '$.questions[0].title')), ''),
-                        trim(json_extract(i.item_json, '$.text'))
-                    ) AS visible
-                    FROM thread_items i JOIN current_turn t ON i.turn_id=t.turn_id
-                    WHERE i.thread_id=? AND t.status='inProgress'
-                      AND i.item_type IN ('agentMessage', 'plan')
-                      AND json_extract(i.item_json, '$.type')=i.item_type
-                      AND coalesce(json_extract(i.item_json, '$.moderation.moderated'), 0)=0
-                      AND json_extract(i.item_json, '$.moderation.display') IS NULL
-                      AND coalesce(json_extract(i.item_json, '$.phase'), 'commentary')
-                          IN ('commentary', 'partial_answer', 'final_answer')
-                )
-                SELECT substr(visible, 1, 600) FROM updates WHERE visible IS NOT NULL AND visible<>''
-                ORDER BY rollout_ordinal DESC LIMIT 1
-            """, (sid, sid)).fetchone()
+        with closing(_open_ro(history)) as db:
+            latest = _latest_turn_item(db, sid, require_in_progress=True)
     except sqlite3.Error as exc:
         raise RuntimeError("Codex desktop progress is unavailable") from exc
-    return {"summary": row[0] if row else None}
+    if not latest:
+        return {"summary": None}
+    out = {"summary": latest["summary"]}
+    if latest.get("updated_at"):
+        out["updated_at"] = latest["updated_at"]
+    return out
+
+
+def desktop_turn_status(session):
+    """Latest turn outcome and visible summary for a Codex desktop thread."""
+    sid = session.get("session_id")
+    if not sid:
+        return {"status": "unknown", "summary": None, "updated_at": None, "key": None}
+    history = Path(_config_dir()).resolve() / "thread_history_1.sqlite"
+    if not history.is_file():
+        key, text = final_message(sid)
+        return {"status": "completed" if text else "unknown", "summary": text[:600] if text else None,
+                "updated_at": None, "key": key}
+    try:
+        with closing(_open_ro(history)) as db:
+            turn_cols = {row[1] for row in db.execute("PRAGMA table_info(thread_turns)").fetchall()}
+            ts_col = "completed_at" if "completed_at" in turn_cols else "NULL"
+            tid_col = "turn_id" if "turn_id" in turn_cols else "rollout_ordinal"
+            trow = db.execute(
+                f"SELECT status, {tid_col}, {ts_col} FROM thread_turns WHERE thread_id=? "
+                "ORDER BY rollout_ordinal DESC LIMIT 1",
+                (sid,),
+            ).fetchone()
+            latest = _latest_turn_item(db, sid, require_in_progress=False)
+    except sqlite3.Error:
+        key, text = final_message(sid)
+        return {"status": "completed" if text else "unknown", "summary": text[:600] if text else None,
+                "updated_at": None, "key": key}
+    if not trow:
+        key, text = final_message(sid)
+        return {"status": "completed" if text else "unknown", "summary": text[:600] if text else None,
+                "updated_at": None, "key": key}
+    raw_status, turn_key, completed_at = trow
+    if raw_status == "inProgress":
+        status = "waiting" if (latest and latest.get("question_text")) else "working"
+    elif raw_status in ("completed", "failed", "interrupted"):
+        status = raw_status
+    else:
+        status = "completed"
+    summary = latest["summary"] if latest else None
+    updated_at = (latest.get("updated_at") if latest else None) or _ms_to_iso(completed_at)
+    key = str(turn_key) if turn_key is not None else None
+    if not summary:
+        fkey, ftext = final_message(sid)
+        if ftext:
+            summary = ftext[:600]
+            key = key or fkey
+    return {"status": status, "summary": summary, "updated_at": updated_at, "key": key}
 
 
 def desktop_actions(session):
@@ -396,6 +528,54 @@ def sessions():
     return found
 
 
+def _sandbox_args(cwd):
+    """Config overrides granting Codex workers and backup turns network access
+    plus write access to the repo, its git common dir, and Zuuba state dirs."""
+    writable = []
+    seen = set()
+
+    def add_write(path):
+        if not path:
+            return
+        real = os.path.realpath(path)
+        if real not in seen:
+            seen.add(real)
+            writable.append(real)
+
+    if cwd:
+        add_write(cwd)
+        try:
+            res = subprocess.run(["git", "-C", cwd, "rev-parse", "--git-common-dir"],
+                                 capture_output=True, text=True, timeout=3)
+            if res.returncode == 0 and res.stdout.strip():
+                common = res.stdout.strip()
+                if not os.path.isabs(common):
+                    common = os.path.join(cwd, common)
+                add_write(common)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    zuuba_home = os.environ.get("ZUUBA_HOME")
+    if zuuba_home:
+        add_write(zuuba_home)
+    else:
+        default_home = os.path.expanduser("~/.zuuba")
+        if os.path.isdir(default_home):
+            add_write(default_home)
+    add_write(_state_dir())
+
+    entries = ['":root"="read"']
+    for path in writable:
+        entries.append('%s="write"' % json.dumps(path))
+    entries.extend(['":slash_tmp"="write"', '":tmpdir"="write"'])
+    fs_table = "{" + ",".join(entries) + "}"
+    return [
+        "-c", "sandbox_workspace_write.network_access=true",
+        "-c", 'default_permissions="zuuba"',
+        "-c", "permissions.zuuba.filesystem=" + fs_table,
+        "-c", "permissions.zuuba.network.enabled=true",
+    ]
+
+
 def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     """Start a background Codex worker via `codex exec --json`."""
     if channel:
@@ -407,6 +587,7 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
     log_path = os.path.join(_state_dir(), "%s-%s.jsonl" % (safe, short))
     cmd = [binary(), "exec", "--json", "-m", model, "--approve-for-me", "-C", cwd]
+    cmd += _sandbox_args(cwd)
     if effort:
         cmd += ["-c", 'model_reasoning_effort="%s"' % effort]
     cmd += ["--", prompt]
@@ -467,6 +648,7 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
     log_path = os.path.join(_state_dir(), "%s-%s-resume-%d.jsonl" % (safe, session_id[:8], int(time.time())))
     cmd = [binary(), "exec", "resume", session_id, "--json"]
+    cmd += _sandbox_args(cwd)
     if model:
         cmd += ["-m", model]
     if effort:
@@ -898,6 +1080,28 @@ def final_message(session_id):
 
 
 def asking(session_id):
+    history = Path(_config_dir()).resolve() / "thread_history_1.sqlite"
+    if session_id and history.is_file():
+        try:
+            with closing(sqlite3.connect(history.as_uri() + "?mode=ro", uri=True, timeout=3.0)) as db:
+                db.execute("PRAGMA busy_timeout = 3000")
+                latest = _latest_turn_item(db, session_id, require_in_progress=True)
+            if latest and latest.get("question_text"):
+                questions = None
+                if latest.get("questions_json"):
+                    try:
+                        parsed = json.loads(latest["questions_json"])
+                        if isinstance(parsed, list):
+                            questions = parsed
+                    except ValueError:
+                        pass
+                return {
+                    "kind": "question_dialog",
+                    "questions": questions or [{"question": latest["question_text"]}],
+                    "call_id": "%s:%s" % (latest.get("turn_id") or "", latest.get("rollout_ordinal") or ""),
+                }
+        except sqlite3.Error:
+            pass
     _key, text = final_message(session_id)
     if text:
         return {"kind": "last_message", "text": text[-2000:]}

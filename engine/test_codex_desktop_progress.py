@@ -51,6 +51,21 @@ class DesktopProgress(unittest.TestCase):
         self.assertEqual(codex.desktop_progress(self.row)["summary"], "Which version?")
         self.item(9, "agentMessage", text="internal", phase="analysis")
         self.assertEqual(codex.desktop_progress(self.row)["summary"], "Which version?")
+        ask = codex.asking(self.sid)
+        self.assertEqual(ask["kind"], "question_dialog")
+        self.assertEqual(ask["questions"][0]["title"], "Which version?")
+
+    def test_turn_status_reports_completed_and_failed_outcomes(self):
+        self.item(1, "agentMessage", phase="final_answer", text="Deployed cleanly.")
+        self.db.execute("UPDATE thread_turns SET status='completed' WHERE turn_id='current'")
+        self.db.commit()
+        done = codex.desktop_turn_status(self.row)
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["summary"], "Deployed cleanly.")
+        self.db.execute("UPDATE thread_turns SET status='failed' WHERE turn_id='current'")
+        self.db.commit()
+        failed = codex.desktop_turn_status(self.row)
+        self.assertEqual(failed["status"], "failed")
 
     def test_queues_literal_message_only_for_still_active_uuid(self):
         msg = "--resume this task"

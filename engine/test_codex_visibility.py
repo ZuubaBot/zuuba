@@ -63,3 +63,15 @@ class CodexDesktopVisibility(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             codex.external_sessions([str(self.tree)])
         self.assertFalse((self.home / "thread_history_1.sqlite").exists())
+
+    def test_checkpointed_wal_database_without_shm_is_readable(self):
+        self.chat("wal-active")
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suffix in ("-wal", "-shm"):
+            sidecar = self.home / ("state_5.sqlite" + suffix)
+            if sidecar.exists():
+                sidecar.unlink()
+        rows = codex.external_sessions([str(self.tree)])
+        self.assertEqual([r["session_id"] for r in rows], ["wal-active"])

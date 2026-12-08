@@ -674,6 +674,25 @@ def manager_quota(session_id):
     return False
 
 
+def manager_quota_until(session_id):
+    """ISO UTC timestamp when the provider says the latest turn's quota resets, or None."""
+    path = _transcript(session_id)
+    for row in reversed(_tail(path) if path else []):
+        if row.get("type") != "assistant":
+            continue
+        if not (row.get("isApiErrorMessage") or row.get("error")):
+            return None
+        for source in (row.get("quotaLimits"), (row.get("apiErrorParams") or {}).get("rate_limit_info")):
+            if not isinstance(source, dict):
+                continue
+            resets = source.get("resetsAt")
+            if isinstance(resets, (int, float)) and resets > 0:
+                sec = resets / 1000.0 if resets > 10_000_000_000 else float(resets)
+                return dt.datetime.fromtimestamp(sec, dt.timezone.utc).isoformat()
+        return None
+    return None
+
+
 def final_message(session_id):
     """(key, text) of the last thing a session said; the key is the same for
     the same message every time it is read. (None, None) when there is none."""

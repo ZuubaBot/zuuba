@@ -50,10 +50,22 @@ def observations(ctx):
     return sessions, unavailable
 
 
-def snapshot(ctx):
+def snapshot(ctx, include_progress=False):
     rows, unavailable = observations(ctx)
-    sessions = [{"name": (r.get("name") or r.get("short_id") or r.get("session_id") or "Untitled")[:160],
-                 "provider": provider, "state": r["state"], "kind": r["kind"]} for provider, _, _, r in rows]
+    sessions = []
+    for provider, driver, source, r in rows:
+        item = {"name": (r.get("name") or r.get("short_id") or r.get("session_id") or "Untitled")[:160],
+                "provider": provider, "state": r["state"], "kind": r["kind"]}
+        if include_progress and source == "desktop" and hasattr(driver, "desktop_progress"):
+            try:
+                progress = driver.desktop_progress(r) or {}
+                if progress.get("summary"):
+                    item["summary"] = progress["summary"][:300]
+                if progress.get("updated_at"):
+                    item["updated_at"] = progress["updated_at"]
+            except (OSError, RuntimeError):
+                pass
+        sessions.append(item)
     return {"machine": ctx.name, "observed_at": now_utc().isoformat(), "sessions": sessions,
             "unavailable": unavailable}
 

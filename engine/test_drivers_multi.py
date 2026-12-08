@@ -115,6 +115,11 @@ class CodexDriver(unittest.TestCase):
         with open(os.path.join(self.box.env["STUB_DIR"], "codex.log")) as fh:
             launch = next(args for args in map(json.loads, fh) if args[:1] == ["exec"])
         self.assertIn("--approve-for-me", launch)
+        self.assertIn("sandbox_workspace_write.network_access=true", launch)
+        self.assertIn('default_permissions="zuuba"', launch)
+        self.assertIn("permissions.zuuba.network.enabled=true", launch)
+        self.assertNotIn("-s", launch)
+        self.assertNotIn("--sandbox", launch)
         # Wait for stub to exit
         time.sleep(0.2)
         sess = call(self.box, "codex", "sessions")

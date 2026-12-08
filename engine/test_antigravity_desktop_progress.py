@@ -55,6 +55,30 @@ class DesktopProgress(unittest.TestCase):
             f.write("\n" + json.dumps({"type": "USER_INPUT", "content": "fresh request"}))
         self.assertIsNone(driver.desktop_progress(self.session)["summary"])
 
+    def test_parses_json_string_questions_clears_when_answered_and_falls_back_to_focus(self):
+        ask_row = {
+            "step_index": 10, "type": "PLANNER_RESPONSE", "created_at": "2026-12-08T16:59:00Z",
+            "tool_calls": [{"name": "ask_question", "args": {
+                "questions": json.dumps([{"question": "How should we proceed?"}])}}],
+        }
+        self.transcript.write_text(json.dumps(ask_row) + "\n")
+        self.assertEqual(driver.desktop_progress(self.session)["summary"], "Asked: How should we proceed?")
+        ask = driver.asking(self.sid)
+        self.assertEqual(ask["kind"], "question_dialog")
+        self.assertEqual(ask["questions"][0]["question"], "How should we proceed?")
+
+        # Once answered via GENERIC step, asking clears and progress uses update_focus if no prose yet.
+        with self.transcript.open("a") as f:
+            f.write(json.dumps({"step_index": 11, "type": "GENERIC", "content": "A1: Option 1"}) + "\n")
+            f.write(json.dumps({
+                "step_index": 12, "type": "PLANNER_RESPONSE", "created_at": "2026-12-08T17:00:00Z",
+                "tool_calls": [{"name": "update_focus", "args": {"focus": "\"Running unit tests\""}}],
+            }) + "\n")
+        self.assertIsNone(driver.asking(self.sid))
+        prog = driver.desktop_progress(self.session)
+        self.assertEqual(prog["summary"], "Running unit tests")
+        self.assertEqual(prog["updated_at"], "2026-12-08T17:00:00Z")
+
     def test_only_enrolled_session_consumes_once(self):
         self.assertEqual(driver.desktop_actions(self.session), [])
         self.assertEqual(self.hook(), {})
