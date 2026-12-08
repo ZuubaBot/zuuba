@@ -4,7 +4,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ## Starting, watching and stopping sessions
 
-- **Workers** run as detached `codex exec --json` sessions tracked by the driver, with `--sandbox workspace-write --approve-for-me` and the job's model and reasoning effort from `zuuba context`.
+- **Workers** run as detached `codex exec --json` sessions tracked by the driver, with `--approve-for-me` (workspace-write sandbox and automatic approval review) and the job's model and reasoning effort from `zuuba context`.
 - **Continue a finished worker:** `zuuba resume <name> --message "<text>"` calls `codex exec resume` on the recorded session id with the model and effort it started on.
 - **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine records it as ended.
 - **Show the user how to inspect a session:** `codex resume <name>`.
