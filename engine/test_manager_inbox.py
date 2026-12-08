@@ -1,0 +1,194 @@
+"""Exercises a quota handoff through watch, with an isolated bot and AI tools."""
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+import unittest
+import urllib.parse
+import uuid
+from pathlib import Path
+
+from test_drivers_multi import with_all_tools
+from test_failover import access
+from test_up import stand_ins
+from testkit import T0, World, plus, write_stub
+
+
+class FallbackChat(unittest.TestCase):
+    def setUp(self):
+        self.world = World(self, **{"ai_tool.fallback": ["codex", "antigravity"], "ai_tool.cooldown_minutes": 15})
+        self.box = with_all_tools(stand_ins(self.world.machine("maca")))
+        access(self.box, {"dmPolicy": "allowlist", "allowFrom": ["42"]})
+        Path(self.box.dir, "telegram", ".env").write_text("TELEGRAM_BOT_TOKEN=123:fake\n")
+        self.updates, self.messages, self.polls = [], [], []
+        self.fail_send = False
+        self.fail_text = None
+        case = self
+
+        class Bot(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                form = json.loads(data) if data.startswith(b"{") else {
+                    k: v[0] for k, v in urllib.parse.parse_qs(data.decode()).items()}
+                if self.path.endswith("/getUpdates"):
+                    offset = int(form.get("offset", 0))
+                    case.polls.append(offset)
+                    result = [u for u in case.updates if u["update_id"] >= offset][:1]
+                else:
+                    if case.fail_send or (case.fail_text and case.fail_text in form.get("text", "")):
+                        self.send_error(503)
+                        return
+                    case.messages.append(form)
+                    result = {"message_id": len(case.messages)}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": True, "result": result}).encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Bot)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.box.env.pop("ZUUBA_NO_NOTIFY", None)
+        self.box.env["ZUUBA_TELEGRAM_API"] = "http://127.0.0.1:%d" % server.server_port
+        self.assertEqual(self.box.at(T0).json["action"], "take")
+        self.sid = self.box.sessions()[0]["sessionId"]
+
+    def quota(self):
+        self.box.transcript(self.sid, [{"type": "assistant", "error": "rate_limit", "isApiErrorMessage": True,
+                                        "message": {"content": [{"type": "text", "text": "Usage limit reached."}]}}])
+
+    def update(self, n, text, sender=42, kind="private"):
+        self.updates.append({"update_id": n, "message": {"message_id": n + 100, "chat": {"type": kind, "id": 42},
+                             "from": {"id": sender}, "text": text}})
+
+    def test_same_chat_fallback_resume_duplicate_filter_and_primary_recovery(self):
+        self.quota()
+        self.update(1, "untrusted", sender=43)
+        self.update(2, "group order", kind="group")
+        self.update(3, "owner order one")
+        self.update(4, "owner follow-up")
+        for minute, expected in [(1, "filtered"), (2, "filtered"), (3, "dispatched"), (4, "replied"),
+                                 (5, "dispatched"), (6, "replied"), (7, "waiting"), (16, "restore primary")]:
+            run = self.box.at(plus(minute))
+            self.assertEqual(run.json.get("inbox"), expected, run)
+        log = Path(self.box.env["STUB_DIR"], "codex.log").read_text()
+        self.assertIn("owner order one", log)
+        self.assertIn("owner follow-up", log)
+        self.assertNotIn("untrusted", log)
+        self.assertNotIn("group order", log)
+        self.assertEqual(log.count('"exec"'), 2)
+        self.assertIn('"resume", "codex-thread-0001"', log)
+        self.assertEqual(sum("Codex verdict" in m.get("text", "") for m in self.messages), 2)
+        self.assertNotIn("owner order", json.dumps(self.world.lease()))
+        self.assertEqual(self.box.at(plus(17)).json["action"], "renew")
+        self.assertEqual(self.box.names(), ["zuuba-demo"])
+
+    def test_normal_reply_about_limits_never_triggers_takeover(self):
+        self.box.transcript(self.sid, [{"type": "assistant", "message": {
+            "content": [{"type": "text", "text": "The worker reached its rate limit"}]}}])
+        self.assertNotIn("inbox", self.box.at(plus(1)).json)
+        self.assertEqual(self.polls, [])
+
+    def test_retry_reply_after_transport_failure_without_running_the_order_again(self):
+        self.quota()
+        self.update(8, "run once")
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "dispatched")
+        self.fail_send = True
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "delivery failed")
+        self.fail_send = False
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "replied")
+        self.assertEqual(self.box.at(plus(4)).json["inbox"], "waiting")
+        self.assertEqual(Path(self.box.env["STUB_DIR"], "codex.log").read_text().count('"exec"'), 1)
+
+    def test_revocation_stops_delivery_and_standby_never_polls(self):
+        self.quota()
+        self.update(9, "owner order")
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "dispatched")
+        before = list(self.polls)
+        self.world.machine("macb").at(plus(2))
+        access(self.box, {"dmPolicy": "disabled", "allowFrom": ["42"]})
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "pairing changed")
+        self.assertEqual(self.polls, before)
+        self.assertFalse(any("Codex verdict" in m.get("text", "") for m in self.messages))
+
+    def test_unstarted_rate_limited_backup_retries_original_order_on_next_provider(self):
+        write_stub(os.path.join(self.box.bin, "codex"), "#!/bin/sh\necho '429 quota exceeded' >&2\nexit 1\n")
+        self.quota()
+        self.update(20, "keep the original request")
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "dispatched")
+        self.assertEqual(self.world.lease()["manager_inbox"]["busy"]["driver"], "antigravity")
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "replied")
+        self.assertTrue(any("Antigravity triage:" in m.get("text", "") for m in self.messages))
+        self.assertIn("keep the original request", Path(self.box.env["STUB_DIR"], "agy.log").read_text())
+
+    def test_partial_delivery_retries_only_the_remaining_parts(self):
+        binary = Path(self.box.bin, "codex")
+        binary.write_text(binary.read_text().replace('"Codex verdict: MERGE"', r'"first " * 740 + "\n" + "LASTPART"'))
+        self.quota()
+        self.update(30, "long response")
+        self.fail_text = "LASTPART"
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "dispatched")
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "delivery failed")
+        self.assertGreater(self.world.lease()["manager_inbox"]["busy"]["sent_parts"], 0)
+        before = len(self.messages)
+        self.fail_text = None
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "replied")
+        self.assertEqual(len(self.messages), before + 1)
+        self.assertEqual(self.messages[-1]["text"], "LASTPART")
+
+    def test_pause_fences_running_resumed_turn(self):
+        self.quota()
+        self.update(40, "first")
+        self.update(41, "second")
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "dispatched")
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "replied")
+        Path(self.box.env["STUB_DIR"], "codex-stay-alive").touch()
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "dispatched")
+        reg = Path(self.box.user_home, ".codex", "zuuba-sessions", "registry.json")
+        pid = json.loads(reg.read_text())["zuuba-demo-inbox-41"]["pid"]
+        os.kill(pid, 0)
+        self.assertTrue(self.box.at(plus(4), "lease", "pause").json["paused"])
+        self.assertEqual(self.box.at(plus(4)).json["action"], "paused")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_refuses_to_signal_a_reused_pid(self):
+        from context import load_driver
+        mach = load_driver("macos", "machine")
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True) as child:
+            try:
+                self.assertTrue(mach.stop_session_group(child.pid, "zuuba-turn-from-an-earlier-boot"))
+                self.assertIsNone(child.poll())
+            finally:
+                child.terminate()
+
+    def test_native_start_quota_opens_backup_without_a_live_session(self):
+        self.box.set_sessions([])
+        native = Path(self.box.bin, "tool-sessions")
+        native.write_text(native.read_text().replace('print("boom", file=sys.stderr)', 'print("429 quota exceeded", file=sys.stderr)'))
+        self.update(50, "order after quota")
+        run = self.box.run("watch", STUB_BG_FAIL="1", ZUUBA_TEST_NOW=plus(1))
+        self.assertEqual(run.json.get("inbox"), "dispatched", run)
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "replied")
+
+    def test_fences_tagged_turn_after_crash_before_driver_registration(self):
+        tag = "zuuba-turn-" + uuid.uuid4().hex
+        # The process belongs to this fixture and is detached like a real turn.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", tag], start_new_session=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(lambda: child.terminate() if child.poll() is None else None)
+        ticket = Path(self.box.home, "manager-inbox-active.json")
+        ticket.write_text(json.dumps({"id": 91, "driver": "codex", "launch_tag": tag}))
+        self.assertTrue(self.box.at(plus(1), "lease", "pause").json["paused"])
+        # Reap the child concurrently, just as the system reaps a detached worker.
+        reaper = threading.Thread(target=child.wait)
+        reaper.start()
+        self.assertEqual(self.box.at(plus(2)).json["action"], "paused")
+        reaper.join(timeout=2)
+        self.assertIsNotNone(child.poll())
+        self.assertEqual(json.loads(ticket.read_text()), {})

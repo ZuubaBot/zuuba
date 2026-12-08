@@ -295,13 +295,13 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     try:
         log_fh = open(log_path, "wb")
     except OSError as e:
-        return {"ok": False, "error": "could not open session log: %s" % e, "output": "", "short_id": None}
+        return {"ok": False, "unstarted": True, "error": "could not open session log: %s" % e, "output": "", "short_id": None}
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT,
                                 start_new_session=True)
     except OSError as e:
         log_fh.close()
-        return {"ok": False, "error": "codex exec failed: %s" % e, "output": "", "short_id": None}
+        return {"ok": False, "unstarted": True, "error": "codex exec failed: %s" % e, "output": "", "short_id": None}
     log_fh.close()
 
     # Wait briefly for Codex to emit thread.started (or fail fast on bad args).
@@ -320,7 +320,7 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
             err_text = open(log_path, encoding="utf-8", errors="replace").read().strip()[:400]
         except OSError:
             err_text = "exit %d" % proc.returncode
-        return {"ok": False, "error": "codex exec failed: " + err_text, "output": err_text[:300], "short_id": None}
+        return {"ok": False, "unstarted": is_quota_error(err_text), "error": "codex exec failed: " + err_text, "output": err_text[:300], "short_id": None}
 
     sid = real_id or provisional
     short = sid[:8]
@@ -357,13 +357,13 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
     try:
         log_fh = open(log_path, "wb")
     except OSError as e:
-        return {"ok": False, "error": "could not open resume log: %s" % e}
+        return {"ok": False, "unstarted": True, "error": "could not open resume log: %s" % e}
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT,
                                 start_new_session=True)
     except OSError as e:
         log_fh.close()
-        return {"ok": False, "error": "codex exec resume failed: %s" % e}
+        return {"ok": False, "unstarted": True, "error": "codex exec resume failed: %s" % e}
     log_fh.close()
 
     time.sleep(0.1)
@@ -618,6 +618,33 @@ def _extract_last_assistant_text(path):
     if not text:
         return None, None
     return str(key or hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:16]), text
+
+
+def manager_chat_available():
+    return bool(shutil.which(binary()))
+
+
+def manager_result(name):
+    """The terminal result of this specific chat turn, never a previous reply."""
+    entry = _load_registry().get(name) or {}
+    if not entry or entry.get("mode") == "ls":
+        return {"error": "No local chat turn result is available"}
+    rows = _read_jsonl(entry["log"]) if entry.get("log") else []
+    text = ""
+    for row in rows:
+        kind = row.get("type")
+        if kind == "item.completed":
+            item = row.get("item") or {}
+            if item.get("type") == "agent_message":
+                text = item.get("text") or ""
+        elif kind == "turn.failed":
+            error = row.get("error") or {}
+            return {"error": error.get("message", "") if isinstance(error, dict) else str(error)}
+        elif kind == "turn.completed" and text:
+            return {"text": text}
+    if _pid_alive(entry.get("pid")) and not entry.get("stopped"):
+        return {"working": True}
+    return {"error": "The manager turn ended without a reply"}
 
 
 def final_message(session_id):

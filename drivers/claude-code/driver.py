@@ -537,6 +537,23 @@ def asking(session_id):
     return None
 
 
+def manager_quota(session_id):
+    """Look for a provider error on the latest turn, never words in a normal answer."""
+    path = _transcript(session_id)
+    for row in reversed(_tail(path) if path else []):
+        if row.get("type") == "system" and row.get("subtype") == "api_error":
+            err = row.get("error") or {}
+            if isinstance(err, dict) and (err.get("status") == 429 or err.get("statusCode") == 429):
+                return True
+        if row.get("type") == "assistant":
+            if not (row.get("isApiErrorMessage") or row.get("error")):
+                return False
+            content = (row.get("message") or {}).get("content") or []
+            text = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
+            return row.get("error") == "rate_limit" or is_quota_error(text)
+    return False
+
+
 def final_message(session_id):
     """(key, text) of the last thing a session said; the key is the same for
     the same message every time it is read. (None, None) when there is none."""

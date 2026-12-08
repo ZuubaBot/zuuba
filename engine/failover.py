@@ -30,8 +30,9 @@ import time
 import uuid
 
 import refs
+import manager_inbox
 import workers
-from base import env_int, fail, now_utc, out, sh, write_json
+from base import env_int, fail, now_utc, out, read_json, sh, write_json
 from capacity import live
 from profilestore import ROOT
 
@@ -129,9 +130,40 @@ def cmd_watch(ctx, args):
         out(ctx.answer(result))
         return
     try:
-        out(ctx.answer(watch_once(ctx, args.dry_run)))
+        result = watch_once(ctx, args.dry_run)
+        if result.get("inbox") == "restore primary":
+            result["primary_recovery"] = watch_once(ctx)
+        out(ctx.answer(result))
     finally:
         lock.close()
+    if getattr(args, "listen", False) and not args.dry_run and result.get("inbox"):
+        # Yield the normal watch lock between deliveries so restart and pause
+        # remain available. Finish before the next scheduled renewal.
+        seconds = min(ctx.stale_s, ctx.profile["machines"]["watch_minutes"] * 60)
+        deadline = time.monotonic() + max(0, seconds - 30)
+        while time.monotonic() < deadline:
+            time.sleep(3)
+            lock = watch_lock(ctx)
+            if lock is None:
+                return
+            try:
+                status = service_inbox(ctx)
+                if status in ("inactive", "stale lease", "restore primary", "pairing changed", "unavailable"):
+                    if status in ("inactive", "stale lease"):
+                        manager_inbox.stop_turns(ctx)
+                    if status == "restore primary":
+                        watch_once(ctx)
+                    return
+            finally:
+                lock.close()
+
+
+def service_inbox(ctx):
+    try:
+        return manager_inbox.service(ctx)
+    except (OSError, RuntimeError) as error:
+        log_watch(ctx, {"at": now_utc().isoformat(), "inbox_error": str(error)[:200]})
+        return "unavailable"
 
 
 def watch_once(ctx, dry_run=False):
@@ -149,6 +181,10 @@ def watch_once(ctx, dry_run=False):
         # two. The chat channel needs no code host, so the user is told.
         result = {"ok": False, "machine": me, "action": "none", "error": str(e)}
         last_ok = cfg.get("last_lease_ok")
+        ticket = read_json(ctx.path("manager-inbox-active.json"))
+        last_owner_check = last_ok if cfg.get("last_holder_me") else ticket.get("lease_renewed_at")
+        if ticket and lease_age_s({"renewed_at": last_owner_check}, now) >= stale_s and not dry_run:
+            result["inbox_fenced"] = manager_inbox.stop_turns(ctx)
         if cfg.get("last_holder_me") and last_ok and lease_age_s({"renewed_at": last_ok}, now) >= stale_s:
             if not dry_run and workers.live_session(ctx, ctx.manager):
                 workers.stop_manager(ctx)
@@ -165,7 +201,9 @@ def watch_once(ctx, dry_run=False):
         sh(["git", "-C", root, "fetch", "-q", "--no-tags", "origin", ctx.main], check=False)
         ctx.mach.keep_awake(seconds=ctx.profile["machines"]["watch_minutes"] * 60 + 120)
     manager = workers.live_session(ctx, ctx.manager)
-    action = decide(lease, me, role, bool(manager), now, stale_s)
+    inbox = (lease or {}).get("manager_inbox")
+    local_inbox = inbox and lease.get("holder") == me
+    action = decide(lease, me, role, bool(manager or local_inbox), now, stale_s)
     mine = cfg.get("install_id")
     if (lease and lease.get("holder") == me and lease.get("holder_install") and mine
             and lease["holder_install"] != mine and action in ("renew", "start+renew")):
@@ -180,13 +218,21 @@ def watch_once(ctx, dry_run=False):
     max_fail = env_int("ZUUBA_START_FAILURES", 3)
     if action in ("renew", "start+renew"):
         holder_me = True
-        if action == "start+renew" and not dry_run:
+        if not dry_run and not inbox and manager_inbox.configured(ctx):
+            last = manager or workers.load_registry(ctx).get(ctx.manager)
+            if last and last.get("session_id") != lease.get("last_manager_limit"):
+                inbox = manager_inbox.activation(ctx, last, owner)
+                if inbox:
+                    inbox["exhausted_session"] = last["session_id"]
+        if action == "start+renew" and not dry_run and not inbox:
             # Start BEFORE renewing: a machine that can't run the manager must
             # let the lease lapse so another takes over, not hold it forever.
             ctx.chat.ensure_access(owner, ctx.chat_dir)
             started = workers.start_manager(ctx)
             result["start"] = started
-            if not (started.get("ok") or started.get("already_running")):
+            if not started.get("ok"):
+                inbox = manager_inbox.activation(ctx, None, owner, started.get("error"))
+            if not (started.get("ok") or started.get("already_running") or inbox):
                 fails = int(cfg.get("start_failures") or 0) + 1
                 cfg["start_failures"] = fails
                 result["start_failures"] = fails
@@ -200,6 +246,8 @@ def watch_once(ctx, dry_run=False):
                 cfg["start_failures"] = 0
         if result["action"] != "lapse":
             fresh = dict(lease, renewed_at=now.isoformat(), **base)
+            if inbox:
+                fresh["manager_inbox"] = inbox
             if mine:
                 fresh["holder_install"] = mine
             if not refs.write(root, refs.LEASE, sha, fresh):
@@ -211,13 +259,26 @@ def watch_once(ctx, dry_run=False):
         prev = (lease or {}).get("holder")
         claim = dict({"holder": me, "term": int((lease or {}).get("term") or 0) + 1, "holder_install": mine,
                       "renewed_at": now.isoformat(), "taken_from": prev}, **base)
+        if inbox:
+            claim["manager_inbox"] = inbox
         if refs.write(root, refs.LEASE, sha, claim):
             holder_me = True
             result.update(term=claim["term"], holder=me)
             if not dry_run:
                 result["relay"] = workers.ensure_relay(ctx, want=False)
                 ctx.chat.ensure_access(claim.get("owner_chat_id"), ctx.chat_dir)
-                result["start"] = workers.start_manager(ctx)
+                if not inbox:
+                    started = workers.start_manager(ctx)
+                    result["start"] = started
+                    if not started.get("ok"):
+                        inbox = manager_inbox.activation(ctx, None, owner, started.get("error"))
+                        if inbox:
+                            current_sha, current = refs.read(root, refs.LEASE)
+                            if current != claim or not refs.write(root, refs.LEASE, current_sha,
+                                                                  dict(claim, manager_inbox=inbox)):
+                                inbox = None
+                                holder_me = False
+                                result["action"] = "lost"
                 cfg["start_failures"] = 0
                 if prev:
                     result["notified"] = notify(
@@ -241,6 +302,14 @@ def watch_once(ctx, dry_run=False):
             result["notified"] = notify(
                 ctx, "Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name "
                      "of its own in the profile, then run install on it under that name." % me, lease)
+    if not dry_run and holder_me and inbox:
+        status = service_inbox(ctx)
+        result["inbox"] = status
+        if not (lease or {}).get("manager_inbox"):
+            notify(ctx, "The primary manager reached its usage limit. Zuuba is switching this chat to a backup. "
+                        "If your last message went unanswered, please send it again.", lease)
+    if not dry_run and not holder_me and not manager_inbox.stop_turns(ctx):
+        result["inbox_fence_pending"] = True
     # A profile on the main branch that was refused: the holder tells the user
     # once per problem, since nothing else would.
     if holder_me and not dry_run and ctx.profile_problem != cfg.get("profile_problem_told"):
@@ -321,6 +390,8 @@ def restart(ctx):
     finally:
         lock.close()
     action = result.get("action")
+    if result.get("inbox") and result["inbox"] != "restore primary":
+        return dict(result, restarted=True, message="Backup manager inbox is active")
     new_name = ctx.manager if action in ("take", "start+renew", "renew") else ctx.relay()
     new = workers.live_session(ctx, new_name) if action in ("take", "start+renew", "renew", "stand-by", "stop") else None
     stopped_ids = [workers.short_id(s) for s in old]
@@ -527,7 +598,7 @@ def join(ctx, name=None, also_on_path=None):
     if also_on_path and also_on_path not in path.split(os.pathsep):
         path = also_on_path + os.pathsep + path
     env = {"PATH": path, "HOME": os.path.expanduser("~"), "ZUUBA_HOME": ctx.home, "ZUUBA_SID_TRIES": "30"}
-    job = ctx.mach.install_job(ctx.watch_job, [ctx.mach.python_for_jobs(), os.path.join(ROOT, "engine", "zuuba.py"), "watch"],
+    job = ctx.mach.install_job(ctx.watch_job, [ctx.mach.python_for_jobs(), os.path.join(ROOT, "engine", "zuuba.py"), "watch", "--listen"],
                                ctx.profile["machines"]["watch_minutes"], env, ctx.path("watch.out"))
     if not job["ok"]:
         raise Refused("this machine did not load the watcher (%s); without it this machine never renews or takes over"

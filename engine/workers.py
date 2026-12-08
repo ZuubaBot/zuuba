@@ -238,6 +238,8 @@ def cmd_pending(ctx, args):
         if not in_project(ctx, s, trees):
             continue
         name, sid = s["name"], s["session_id"] or ""
+        if name.startswith(ctx.manager + "-inbox-"):
+            continue
         drv = ctx.driver(s.get("driver"))
         base = {"name": name, "kind": s["kind"], "worker": bool(ctx.worker_re.match(name)),
                 "waiting_for": s["waiting_for"], "cwd": s["cwd"]}
@@ -310,7 +312,24 @@ def start_manager(ctx, channel=True, allow_sleep=False):
 
 
 def cmd_start(ctx, args):
-    result = start_manager(ctx, not args.no_channel, args.allow_sleep)
+    import failover
+    import manager_inbox
+    import refs
+
+    if manager_inbox.configured(ctx):
+        lock = failover.watch_lock(ctx)
+        if lock is None:
+            fail("the watcher is managing the chat reader; try again shortly")
+        try:
+            _, lease = refs.read(ctx.checkout, refs.LEASE)
+            if (lease or {}).get("manager_inbox"):
+                out(ctx.answer({"ok": True, "started": False, "message": "The backup manager inbox is active"}))
+                return
+            result = start_manager(ctx, not args.no_channel, args.allow_sleep)
+        finally:
+            lock.close()
+    else:
+        result = start_manager(ctx, not args.no_channel, args.allow_sleep)
     out(ctx.answer(result))
     if result.get("error") and not result.get("started"):
         raise SystemExit(1)
