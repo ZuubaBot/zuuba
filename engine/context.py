@@ -217,7 +217,7 @@ class Context:
 
     def ours(self, name):
         """Is a session by this name one Zuuba runs for this project?"""
-        return bool(name) and (name == self.manager or name.startswith(self.relay_prefix)
+        return bool(name) and (name == self.manager or name.startswith(self.manager + "-inbox-") or name.startswith(self.relay_prefix)
                                or bool(self.worker_re.match(name)))
 
     def job(self, kind):
@@ -237,9 +237,9 @@ class Context:
             out_jobs[kind] = row
         return out_jobs
 
-    def tool_guide(self):
+    def tool_guide(self, driver_name=None):
         """The page that says how the manager does things in the project's AI tool."""
-        return os.path.join(ROOT, "drivers", self.profile["ai_tool"]["driver"], "guide.md")
+        return os.path.join(ROOT, "drivers", driver_name or self.profile["ai_tool"]["driver"], "guide.md")
 
     def rulebooks(self):
         """Where each rulebook in force is, and each of the project's additions:

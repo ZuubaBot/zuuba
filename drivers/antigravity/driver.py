@@ -322,13 +322,13 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
         try:
             log_fh = open(log_path, "wb")
         except OSError as e:
-            return {"ok": False, "error": "could not open session log: %s" % e, "output": "", "short_id": None}
+            return {"ok": False, "unstarted": True, "error": "could not open session log: %s" % e, "output": "", "short_id": None}
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         except OSError as e:
             log_fh.close()
-            return {"ok": False, "error": "agy failed: %s" % e, "output": "", "short_id": None}
+            return {"ok": False, "unstarted": True, "error": "agy failed: %s" % e, "output": "", "short_id": None}
         log_fh.close()
 
         real_id = None
@@ -346,7 +346,7 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
                 err_text = open(log_path, encoding="utf-8", errors="replace").read().strip()[:400]
             except OSError:
                 err_text = "exit %d" % proc.returncode
-            return {"ok": False, "error": "agy failed: " + err_text, "output": err_text[:300], "short_id": None}
+            return {"ok": False, "unstarted": is_quota_error(err_text), "error": "agy failed: " + err_text, "output": err_text[:300], "short_id": None}
 
         sid = real_id or provisional
         short = sid[:8]
@@ -425,13 +425,13 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
     try:
         log_fh = open(log_path, "wb")
     except OSError as e:
-        return {"ok": False, "error": "could not open resume log: %s" % e}
+        return {"ok": False, "unstarted": True, "error": "could not open resume log: %s" % e}
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT,
                                 start_new_session=True)
     except OSError as e:
         log_fh.close()
-        return {"ok": False, "error": "agy --resume failed: %s" % e}
+        return {"ok": False, "unstarted": True, "error": "agy --resume failed: %s" % e}
     log_fh.close()
 
     time.sleep(0.1)
@@ -657,6 +657,29 @@ def _parse_transcript_messages(path):
     if text and not key:
         key = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:16]
     return asked, key, text
+
+
+def manager_chat_available():
+    return _has_cli()
+
+
+def manager_result(name):
+    """The terminal result of this specific chat turn, never a previous reply."""
+    entry = _load_registry().get(name) or {}
+    if not entry or entry.get("mode") == "ls":
+        return {"error": "No local chat turn result is available"}
+    rows = _read_jsonl(entry["log"]) if entry.get("log") else []
+    for row in reversed(rows):
+        if row.get("event") == "result" and isinstance(row.get("result"), dict):
+            result = row["result"]
+            if result.get("status") == "SUCCESS" and result.get("response"):
+                return {"text": result["response"]}
+            return {"error": result.get("error") or "The manager turn failed"}
+        if row.get("type") == "result" and isinstance(row.get("result"), str):
+            return {"text": row["result"]}
+    if _pid_alive(entry.get("pid")) and not entry.get("stopped"):
+        return {"working": True}
+    return {"error": "The manager turn ended without a reply"}
 
 
 def final_message(session_id):

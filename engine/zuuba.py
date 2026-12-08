@@ -288,6 +288,7 @@ def parser():
     sy.add_argument("text", nargs="?", help="the message; read from standard input when left out")
     sy.add_argument("--reply-to", help="the id of the user's message this answers")
     wp = sub.add_parser("watch")
+    wp.add_argument("--listen", action="store_true", help="service the backup inbox between scheduled watches")
     wp.add_argument("--dry-run", action="store_true", help="move the lease but start and stop nothing")
     lp = sub.add_parser("lease")
     lp.add_argument("action", choices=["status", "handoff", "pause", "resume"])

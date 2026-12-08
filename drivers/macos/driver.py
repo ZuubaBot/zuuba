@@ -18,6 +18,7 @@ Settings (environment):
 """
 
 import os
+import signal
 import re
 import shutil
 import subprocess
@@ -25,6 +26,54 @@ import sys
 import time
 
 NAME = "macos"
+
+
+def stop_session_group(pid, launch_tag):
+    """Stop a detached turn and its children, and confirm the group is gone."""
+    if not launch_tag:
+        return False
+    if pid is None:
+        # A watcher can exit between spawning the detached process and writing
+        # the provider registry. Only a group leader with this ticket matches.
+        listing = subprocess.run(["/bin/ps", "-ww", "-U", str(os.getuid()), "-o", "pid=,pgid=,command="],
+                                 capture_output=True, text=True)
+        if listing.returncode:
+            return False
+        for line in listing.stdout.splitlines():
+            fields = line.split(None, 2)
+            if len(fields) == 3 and fields[0] == fields[1] and launch_tag in fields[2]:
+                if not stop_session_group(int(fields[0]), launch_tag):
+                    return False
+        return True
+    if not isinstance(pid, int) or pid <= 1:
+        return False
+    try:
+        verified = False
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                if os.getpgid(pid) != pid:
+                    return True
+                # A PID saved before a reboot may now belong to any program.
+                # Only this invocation carries the unique tag in its arguments.
+                args = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="],
+                                      capture_output=True, text=True)
+                if args.returncode:
+                    return False
+                if launch_tag not in args.stdout:
+                    return True
+                verified = True
+            except ProcessLookupError:
+                if not verified:
+                    return True
+            os.killpg(pid, sig)
+            for _ in range(20):
+                time.sleep(0.05)
+                os.killpg(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
 
 
 def _run(args):

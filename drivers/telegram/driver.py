@@ -191,6 +191,50 @@ def save_secret(secret, state_dir):
     os.replace(tmp, path)
 
 
+def inbox_owner(state_dir):
+    """Only the paired owner's private chat can issue fallback manager orders."""
+    try:
+        with open(_access_path(state_dir)) as fh:
+            access = json.load(fh)
+        if access.get("dmPolicy") == "allowlist" and access.get("allowFrom"):
+            return str(access["allowFrom"][0])
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return None
+
+
+def receive_one(state_dir, owner_id, offset):
+    """Peek one update. The next request acknowledges it by advancing the offset."""
+    if not owner_id or owner_id != inbox_owner(state_dir):
+        raise RuntimeError("The fallback inbox needs a paired, enabled owner")
+    token = _token(state_dir)
+    if not token or os.environ.get("ZUUBA_NO_NOTIFY"):
+        raise RuntimeError("The chat inbox is unavailable")
+    params = {"limit": 1, "timeout": 1}
+    if offset is not None:
+        params["offset"] = offset
+    try:
+        with _open(_api() + "/bot%s/getUpdates" % token, urllib.parse.urlencode(params).encode(), timeout=5) as resp:
+            answer = json.load(resp)
+        if not answer.get("ok"):
+            raise ValueError()
+        rows = answer["result"]
+        if not rows:
+            return None
+        row = rows[0]
+        update = {"id": int(row["update_id"])}
+        msg = row.get("message") or {}
+        sender, chat = msg.get("from") or {}, msg.get("chat") or {}
+        if (chat.get("type") == "private" and str(chat.get("id")) == owner_id
+                and str(sender.get("id")) == owner_id and not sender.get("is_bot")
+                and isinstance(msg.get("message_id"), int)):
+            update.update(reply_to=msg["message_id"], text=msg.get("text"))
+        return update
+    except (ValueError, KeyError, TypeError, OSError, IndexError):
+        # A transport exception can contain the bot token in its URL.
+        raise RuntimeError("The chat inbox could not be read") from None
+
+
 def instructions(state_dir, account=None):
     """What to tell the user at the machine: {"secret": how to get the bot
     token, "pair": how to get a pairing code}. `account` is the bot's name,
@@ -374,7 +418,7 @@ def _send_one(token, chat_id, text, parse_mode=None, reply_to=None):
         return None, "Telegram could not be reached (%s)" % e
 
 
-def send(text, owner_id, state_dir, reply_to=None):
+def send(text, owner_id, state_dir, reply_to=None, skip_parts=0):
     """Send the manager's message, written in Markdown, formatted the way
     Telegram shows it. A part Telegram refuses as formatted goes again as plain
     text. Returns {"ok", "sent", "plain", "error"}: `sent` the message ids,
@@ -388,6 +432,8 @@ def send(text, owner_id, state_dir, reply_to=None):
         return {"ok": False, "sent": [], "plain": 0, "error": "no phone is paired with this machine's bot"}
     sent, plain = [], 0
     for n, (rendered, source) in enumerate(format_message(text)):
+        if n < skip_parts:
+            continue
         answer = reply_to if n == 0 else None
         mid, why = (None, "too long to format") if rendered is None else \
             _send_one(token, owner_id, rendered, "HTML", answer)
