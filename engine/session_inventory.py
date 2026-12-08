@@ -5,11 +5,12 @@ import workers
 from base import now_utc, out
 
 
-def snapshot(ctx):
+def observations(ctx):
     trees = capacity.linked_worktrees(ctx.checkout) or [ctx.checkout]
     sessions, unavailable = [], []
     for provider, driver in ctx.ai_drivers():
-        seen = set()
+        by_id, internal_ids = {}, set()
+        anonymous = []
         sources = [("sessions", driver.sessions, ())]
         if hasattr(driver, "external_sessions"):
             sources.append(("desktop", driver.external_sessions, (trees,)))
@@ -21,8 +22,6 @@ def snapshot(ctx):
                 continue
             for row in rows:
                 sid = row.get("session_id")
-                if sid and sid in seen:
-                    continue
                 name = row.get("name") or ""
                 # Desktop titles cannot establish ownership, even if they look like worker names.
                 scoped = dict(row, name="") if source == "desktop" else row
@@ -36,12 +35,25 @@ def snapshot(ctx):
                                      and row["state"] == "idle" and not row.get("pid"))
                 if not internal and (not capacity.live(row) or closed_background):
                     continue
-                if sid:
-                    seen.add(sid)
                 if internal:
+                    if sid:
+                        internal_ids.add(sid)
                     continue
-                sessions.append({"name": (name or row.get("short_id") or sid or "Untitled")[:160],
-                                 "provider": provider, "state": row["state"], "kind": row["kind"]})
+                observed = (provider, driver, source, row)
+                if sid:
+                    # Prefer the visible desktop title when a managed worker is open there.
+                    by_id[sid] = observed
+                else:
+                    anonymous.append(observed)
+        sessions.extend(item for sid, item in by_id.items() if sid not in internal_ids)
+        sessions.extend(anonymous)
+    return sessions, unavailable
+
+
+def snapshot(ctx):
+    rows, unavailable = observations(ctx)
+    sessions = [{"name": (r.get("name") or r.get("short_id") or r.get("session_id") or "Untitled")[:160],
+                 "provider": provider, "state": r["state"], "kind": r["kind"]} for provider, _, _, r in rows]
     return {"machine": ctx.name, "observed_at": now_utc().isoformat(), "sessions": sessions,
             "unavailable": unavailable}
 

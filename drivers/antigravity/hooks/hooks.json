@@ -21,5 +21,21 @@
         "timeout": 10
       }
     ]
+  },
+  "zuuba-desktop-control": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 \"/path/to/zuuba/drivers/antigravity/driver.py\" desktop-hook",
+        "timeout": 4
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 \"/path/to/zuuba/drivers/antigravity/driver.py\" desktop-hook",
+        "timeout": 4
+      }
+    ]
   }
 }

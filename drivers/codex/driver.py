@@ -287,6 +287,74 @@ def external_sessions(trees):
     return rows
 
 
+def desktop_progress(session):
+    """Latest visible update from the current turn of a freshly resolved desktop chat."""
+    sid = session["session_id"]
+    history = Path(_config_dir()).resolve() / "thread_history_1.sqlite"
+    try:
+        with closing(sqlite3.connect(history.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+            # The history projection already distinguishes assistant messages and plans
+            # from prompts, reasoning, command output, and private tool traffic.
+            row = db.execute("""
+                WITH current_turn AS (
+                    SELECT turn_id, status FROM thread_turns WHERE thread_id=?
+                    ORDER BY rollout_ordinal DESC LIMIT 1
+                ), updates AS (
+                    SELECT i.rollout_ordinal, coalesce(
+                        nullif(trim(json_extract(i.item_json, '$.questions[0].title')), ''),
+                        trim(json_extract(i.item_json, '$.text'))
+                    ) AS visible
+                    FROM thread_items i JOIN current_turn t ON i.turn_id=t.turn_id
+                    WHERE i.thread_id=? AND t.status='inProgress'
+                      AND i.item_type IN ('agentMessage', 'plan')
+                      AND json_extract(i.item_json, '$.type')=i.item_type
+                      AND coalesce(json_extract(i.item_json, '$.moderation.moderated'), 0)=0
+                      AND json_extract(i.item_json, '$.moderation.display') IS NULL
+                      AND coalesce(json_extract(i.item_json, '$.phase'), 'commentary')
+                          IN ('commentary', 'partial_answer', 'final_answer')
+                )
+                SELECT substr(visible, 1, 600) FROM updates WHERE visible IS NOT NULL AND visible<>''
+                ORDER BY rollout_ordinal DESC LIMIT 1
+            """, (sid, sid)).fetchone()
+    except sqlite3.Error as exc:
+        raise RuntimeError("Codex desktop progress is unavailable") from exc
+    return {"summary": row[0] if row else None}
+
+
+def desktop_actions(session):
+    """Only advertise the exact-thread queue command when the installed CLI offers it."""
+    try:
+        result = subprocess.run([binary(), "queue", "--help"], text=True, capture_output=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode == 0 and "--thread" in result.stdout and "--message" in result.stdout:
+        return ["send"]
+    return []
+
+
+def desktop_control(session, action, message):
+    """Queue one instruction in the owner's chat, even while its current turn runs."""
+    if action != "send" or not isinstance(message, str) or not message.strip():
+        return {"ok": False, "detail": "Choose send and supply a message for this Codex chat."}
+    sid = session["session_id"]
+    try:
+        if str(uuid.UUID(sid)) != sid:
+            raise ValueError("invalid UUID")
+    except (TypeError, ValueError, AttributeError):
+        return {"ok": False, "detail": "Codex requires an exact session UUID."}
+    if not any(row["session_id"] == sid and row["cwd"] == session["cwd"]
+               for row in external_sessions([session["cwd"]])):
+        return {"ok": False, "detail": "This Codex chat is no longer active in that workspace."}
+    try:
+        result = subprocess.run([binary(), "queue", "--thread", sid, "--message=" + message],
+                                text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"ok": False, "detail": "Queue delivery is unconfirmed. Check the chat before sending again."}
+    if result.returncode:
+        return {"ok": False, "detail": "Codex did not confirm queue delivery. Check the chat before sending again."}
+    return {"ok": True, "detail": "Codex queued the message for this chat."}
+
+
 def sessions():
     """Every Codex session Zuuba started on this machine, in the engine's terms."""
     reg = _load_registry()

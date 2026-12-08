@@ -134,6 +134,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import capacity  # noqa: E402
 import checks  # noqa: E402
+import desktop_commands  # noqa: E402
 import failover  # noqa: E402
 import gitguard  # noqa: E402
 import health  # noqa: E402
@@ -172,6 +173,11 @@ def cmd_profile(ctx, _args):
     out(ctx.answer({"ok": True, "source": ctx.profile_source, "profile": ctx.profile}))
 
 
+def cmd_desktop(ctx, args):
+    request = sys.stdin.read() if args.request is None else args.request
+    out(ctx.answer({"reply": desktop_commands.cli(ctx, request)}))
+
+
 def cmd_load(ctx, _args):
     out(ctx.answer(capacity.machine_load(ctx)))
 
@@ -196,7 +202,7 @@ def cmd_say(ctx, args):
 
 HANDLERS = {
     "context": cmd_context, "profile": cmd_profile, "clock": timing.cmd_clock, "health": health.cmd_health,
-    "load": cmd_load, "sessions": session_inventory.cmd_sessions,
+    "load": cmd_load, "sessions": session_inventory.cmd_sessions, "desktop": cmd_desktop,
     "release": timing.cmd_release, "spawn": workers.cmd_spawn,
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
@@ -232,6 +238,7 @@ def parser():
     sub.add_parser("health")
     sub.add_parser("load")
     sub.add_parser("sessions")
+    sub.add_parser("desktop", help="read progress for open desktop sessions").add_argument("request", nargs="?")
     sp = sub.add_parser("spawn")
     sp.add_argument("name")
     sp.add_argument("--brief", required=True)
