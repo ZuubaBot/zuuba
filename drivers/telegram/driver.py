@@ -385,25 +385,46 @@ def format_message(text):
     pairs, each within Telegram's limit, cut between blocks and never inside
     one. A block too long for one message on its own goes as plain text, in
     pieces."""
+    first, _, rest = text.strip("\n").partition("\n")
+    title = re.fullmatch(r"\*\*([A-Za-z][A-Za-z ]{0,39} - [^\n]{1,200})\*\*", first)
+    rich_prefix = plain_prefix = ""
+    if title:
+        label = title.group(1)
+        rich_prefix = "<b>%s</b>\n\n" % html.escape(label, quote=False)
+        plain_prefix = label + "\n\n"
+        text = rest
+    room = LIMIT - max(len(rich_prefix), len(plain_prefix))
     parts, html_now, plain_now = [], [], []
 
     def flush():
-        if html_now or plain_now:
-            parts.append(("\n".join(html_now).strip("\n"), "\n".join(plain_now).strip("\n")))
-        del html_now[:], plain_now[:]
+        if plain_now:
+            parts.append((rich_prefix + "\n".join(html_now), plain_prefix + "\n".join(plain_now)))
+            html_now.clear()
+            plain_now.clear()
 
+    gap = False
     for rendered, source in _blocks(text):
-        if len(rendered) > LIMIT or len(source) > LIMIT:
-            flush()
-            for at in range(0, len(source), LIMIT):
-                parts.append((None, source[at:at + LIMIT]))
+        if not rendered.strip():
+            gap = True
             continue
-        if len("\n".join(html_now + [rendered])) > LIMIT or len("\n".join(plain_now + [source])) > LIMIT:
+        section = _HEADING.match(source) or re.fullmatch(r"<b>[^<]+</b>", rendered)
+        separated = gap or section or _LIST_ITEM.match(source)
+        gap = False
+        if max(len(rendered), len(source)) > room:
             flush()
-        html_now.append(rendered)
-        plain_now.append(source)
+            for at in range(0, len(source), room):
+                parts.append((None, plain_prefix + source[at:at + room]))
+            continue
+        separator = "\n" if separated and plain_now else ""
+        if max(len("\n".join(html_now + [separator + rendered])), len("\n".join(plain_now + [separator + source]))) > room:
+            flush()
+            separator = ""
+        html_now.append(separator + rendered)
+        plain_now.append(separator + source)
     flush()
-    return [(h, p) for h, p in parts if (p or "").strip()]
+    if not parts and title:
+        return [(rich_prefix.rstrip(), plain_prefix.rstrip())]
+    return parts
 
 
 def _send_one(token, chat_id, text, parse_mode=None, reply_to=None):

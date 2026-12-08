@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -59,3 +60,17 @@ def write_json(path, data):
         json.dump(data, fh, indent=2, sort_keys=True)
         fh.write("\n")
     os.replace(tmp, path)
+
+
+def session_message(kind, name, body):
+    """One literal, single-line title followed by the session's message."""
+    title = " ".join(str(name).split())[:200]
+    return ("**%s - %s**\n\n%s" % (kind, title, body.strip())).rstrip()
+
+
+def manager_message(kind, name, body):
+    """Keep a manager-authored session heading when the report names its own subject."""
+    first = body.strip().split("\n", 1)[0]
+    if re.fullmatch(r"\*\*[A-Za-z][A-Za-z ]{0,39} - .{1,200}\*\*", first):
+        return body.strip()
+    return session_message(kind, name, body)

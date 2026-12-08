@@ -37,7 +37,7 @@ class Formatting(unittest.TestCase):
         self.assertEqual(html("## Morning report"), "<b>Morning report</b>")
         self.assertEqual(html("**Shipped:** #42, *maca*, _now_, ~~old~~"),
                          "<b>Shipped:</b> #42, <i>maca</i>, <i>now</i>, <s>old</s>")
-        self.assertEqual(html("- one\n* two\n  + three"), "1. one\n2. two\n  1. three")
+        self.assertEqual(html("- one\n* two\n  + three"), "1. one\n\n2. two\n\n  1. three")
         self.assertEqual(html("> held _back_"), "<blockquote>held <i>back</i></blockquote>")
         self.assertEqual(html("see [the PR](https://x.test/p?a=1&b=2)"),
                          'see <a href="https://x.test/p?a=1&amp;b=2">the PR</a>')
@@ -45,10 +45,10 @@ class Formatting(unittest.TestCase):
     def test_lists_keep_numbers_on_retry_and_restart_at_each_heading(self):
         source = "**Open**\n- First\n\n- Second\n  • Detail\n- Third\n**Next**\n- Act\n7) Original\n- Last"
         rich, plain = chat.format_message(source)[0]
-        points = "1. First\n\n2. Second\n  1. Detail\n3. Third"
-        self.assertEqual(rich, "<b>Open</b>\n" + points + "\n<b>Next</b>\n1. Act\n7. Original\n8. Last")
+        points = "1. First\n\n2. Second\n\n  1. Detail\n\n3. Third"
+        self.assertEqual(rich, "<b>Open</b>\n\n" + points + "\n\n<b>Next</b>\n\n1. Act\n\n7. Original\n\n8. Last")
         self.assertIn(points, plain)
-        self.assertIn("7. Original\n8. Last", plain)
+        self.assertIn("7. Original\n\n8. Last", plain)
         self.assertEqual(html("```\n- literal\n```"), "<pre><code>- literal</code></pre>")
 
     def test_what_is_not_formatting_stays_as_written_and_is_escaped(self):
@@ -58,6 +58,21 @@ class Formatting(unittest.TestCase):
                          "run <code>zuuba up &amp;&amp; **not bold**</code>")
         self.assertEqual(html("```sh\necho <x> *y*\n```"),
                          '<pre><code class="language-sh">echo &lt;x&gt; *y*</code></pre>')
+
+    def test_session_heading_repeats_on_every_part_and_plain_fallback(self):
+        title = "**Finished - A < B**"
+        body = "## Results\n- First\n\n\n- Second\n**Next**\nRead the report."
+        rich, plain = chat.format_message(title + "\n" + body)[0]
+        self.assertEqual(rich, "<b>Finished - A &lt; B</b>\n\n<b>Results</b>\n\n1. First\n\n2. Second\n\n<b>Next</b>\nRead the report.")
+        self.assertIn("1. First\n\n2. Second\n\n**Next**", plain)
+        parts = chat.format_message(title + "\n" + "x" * 8000 + "\n- Last")
+        self.assertGreater(len(parts), 1)
+        for rich, plain in parts:
+            self.assertTrue(plain.startswith("Finished - A < B\n\n"))
+            self.assertLessEqual(len(plain), chat.LIMIT)
+            if rich:
+                self.assertTrue(rich.startswith("<b>Finished - A &lt; B</b>\n\n"))
+                self.assertLessEqual(len(rich), chat.LIMIT)
 
     def test_a_table_stacks_labeled_fields_for_a_phone(self):
         self.assertEqual(html("| Item | Phase |\n|---|:--|\n| #12 **auth** | review |\n| #3 | build |"),
@@ -133,7 +148,7 @@ class Say(unittest.TestCase):
         r = self.a.run("say", "**Shipped:** #42", "--reply-to", "9", **self.real)
         self.assertEqual((r.status, r.json["ok"], r.json["sent"], r.json["plain"]), (0, True, [1], 0), r)
         got = Channel.got[0]
-        self.assertEqual((got["chat_id"], got["parse_mode"], got["text"]), ("777", "HTML", "<b>Shipped:</b> #42"))
+        self.assertEqual((got["chat_id"], got["parse_mode"], got["text"]), ("777", "HTML", "<b>Update - zuuba-demo</b>\n\n<b>Shipped:</b> #42"))
         self.assertEqual(json.loads(got["reply_parameters"])["message_id"], 9)
 
     def test_a_part_refused_as_formatted_goes_again_as_written(self):
@@ -141,7 +156,7 @@ class Say(unittest.TestCase):
         r = self.a.run("say", "**Shipped:** #42", **self.real)
         self.assertEqual((r.json["ok"], r.json["plain"]), (True, 1), r)
         self.assertEqual([("parse_mode" in g, g["text"]) for g in Channel.got],
-                         [(True, "<b>Shipped:</b> #42"), (False, "**Shipped:** #42")])
+                         [(True, "<b>Update - zuuba-demo</b>\n\n<b>Shipped:</b> #42"), (False, "Update - zuuba-demo\n\n**Shipped:** #42")])
 
     def test_only_the_first_part_answers_the_users_message(self):
         env = dict(os.environ)

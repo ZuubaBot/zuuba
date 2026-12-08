@@ -33,7 +33,7 @@ import shared
 import spend
 import timing
 import workers
-from base import fail, now_utc, out, read_json
+from base import session_message, fail, now_utc, out, read_json
 
 MODES = ("auto", "on", "off")
 DEFAULT_MODE = "auto"
@@ -542,7 +542,7 @@ def service_remote_inbox(ctx):
         _mark_escalation(ctx, eid, "answered" if ok else "closed", msg)
         _refresh_checkin(ctx)
         if owner:
-            ctx.chat.send(msg, owner, ctx.chat_dir)
+            ctx.chat.send(session_message("Answered" if ok else "Blocked", esc.get("title") or ctx.manager, msg), owner, ctx.chat_dir)
         handled += 1
     return handled
 
@@ -616,19 +616,19 @@ def handle_owner_reply(ctx, eid, text, owner=None):
     esc = local_escs.get(eid)
     if esc:
         if esc.get("status") != "open":
-            return {"ok": False, "reply": "Question `%s` (**%s**) is already %s." % (eid, esc.get("title"), esc.get("status"))}
+            return {"ok": False, "session_title": esc.get("title"), "reply": "Question `%s` (**%s**) is already %s." % (eid, esc.get("title"), esc.get("status"))}
         rpath = _reply_path(ctx, eid)
         _write_private_json(rpath, {"id": eid, "text": text, "source": "local", "at": now_utc().isoformat()})
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             if not os.path.exists(rpath):
-                return {"ok": True, "reply": "Delivered your answer to **%s** on %s." % (esc.get("title"), ctx.name)}
+                return {"ok": True, "session_title": esc.get("title"), "reply": "Delivered your answer to **%s** on %s." % (esc.get("title"), ctx.name)}
             time.sleep(0.25)
         _consume_local_reply(ctx, eid)
         ok, msg = _deliver_to_existing_session(ctx, esc, text)
         _mark_escalation(ctx, eid, "answered" if ok else "closed", msg)
         _refresh_checkin(ctx)
-        return {"ok": ok, "reply": msg}
+        return {"ok": ok, "session_title": esc.get("title"), "reply": msg}
 
     # Check peers
     target = next((e for e in open_all if not e["local"] and e["id"] == eid), None)
@@ -636,15 +636,17 @@ def handle_owner_reply(ctx, eid, text, owner=None):
         return {"ok": False, "reply": "No open question with ID `%s` found on %s or checked-in machines." % (eid, ctx.name)}
     eff_owner = str(owner or _owner_id(ctx) or "")
     if not eff_owner:
-        return {"ok": False, "reply": "Cannot forward answer: no paired owner is recorded."}
+        return {"ok": False, "session_title": target["title"], "reply": "Cannot forward answer: no paired owner is recorded."}
     try:
         queued = _queue_remote_reply(ctx, target["machine"], eid, eff_owner, text)
     except RuntimeError as e:
-        return {"ok": False, "reply": "Could not forward answer to %s: %s" % (target["machine"], e)}
+        return {"ok": False, "session_title": target["title"], "reply": "Could not forward answer to %s: %s" % (target["machine"], e)}
     if not queued:
-        return {"ok": False, "reply": "Could not queue your answer for %s; try again." % target["machine"]}
+        return {"ok": False, "session_title": target["title"], "reply": "Could not queue your answer for %s; try again." % target["machine"]}
     return {
         "ok": True,
+        "session_title": target["title"],
+        "queued": True,
         "reply": "Queued your answer for **%s** on %s; %s will deliver and confirm shortly." % (
             target["title"], target["machine"], target["machine"]),
     }
@@ -872,8 +874,7 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
         reply_text = "Zuuba, answering for the owner: %s (because %s)." % (ans, why)
         _record_answer_event(ctx, session_key, qhash, "answer", ans)
         if owner and timing.progress_updates_enabled(ctx) and not _in_quiet_hours(ctx):
-            fyi = "**Answered for you** (`%s` · %s · %s)\n%s — %s" % (
-                ctx.name, provider, shown_title, ans[:250], why[:150])
+            fyi = session_message("Answered", shown_title, "%s — %s" % (ans[:250], why[:150]))
             ctx.chat.send(fyi, owner, ctx.chat_dir)
         return {
             "ok": True,
@@ -893,21 +894,21 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
     esc = _register_escalation(ctx, provider, session_id, shown_title, cwd, event_kind, summary)
     eid = esc["id"]
     if owner:
-        sections = ["**Needs your call**\n%s · %s · %s" % (shown_title, provider, ctx.name), summary[:400]]
+        sections = [summary[:400]]
         choices = ["- " + str(option).strip() for option in opts[:5] if str(option).strip()]
         if choices:
             sections.append("\n".join(choices))
         if rec:
             sections.append("**Recommendation**\n" + rec[:250])
         sections.append("**Reply here**\n`answer %s <your answer>`" % eid)
-        ctx.chat.send("\n\n".join(sections), owner, ctx.chat_dir)
+        ctx.chat.send(session_message("Question", shown_title, "\n\n".join(sections)), owner, ctx.chat_dir)
 
     owner_text, notify_owner = _wait_for_owner_reply(ctx, eid, st["mode"], wait_seconds)
     if owner_text:
         _mark_escalation(ctx, eid, "answered", "delivered via live hook")
         _refresh_checkin(ctx)
         if owner and notify_owner:
-            ctx.chat.send("Delivered your answer to **%s** on %s." % (shown_title, ctx.name), owner, ctx.chat_dir)
+            ctx.chat.send(session_message("Answered", shown_title, "Delivered your answer on %s." % ctx.name), owner, ctx.chat_dir)
         return {
             "ok": True,
             "action": "answer",
@@ -978,7 +979,9 @@ def handle_chat_command(ctx, command, owner=None):
             return "Delegation is now **OFF** across all machines (all questions go straight to you)."
         return "Delegation is now **AUTO** (activates after %d min of keyboard idle on each machine)." % st["idle_minutes"]
     if kind == "answer":
-        return handle_owner_reply(ctx, a, b, owner=owner)["reply"]
+        result = handle_owner_reply(ctx, a, b, owner=owner)
+        kind = "Queued" if result.get("queued") else "Answered" if result["ok"] else "Blocked"
+        return session_message(kind, result.get("session_title") or ctx.manager, result["reply"])
     return "Unknown delegation command."
 
 

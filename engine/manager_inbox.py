@@ -18,7 +18,7 @@ import refs
 import session_inventory
 import spend
 import workers
-from base import now_utc, read_json, write_json
+from base import manager_message, session_message, now_utc, read_json, write_json
 from profilestore import ROOT
 
 
@@ -151,7 +151,7 @@ def service(ctx):
         if not save(dict(next_state, busy=busy)):
             return "lease moved"
         try:
-            response = desktop_commands.reply(ctx, command)
+            response = session_message("Status", command[1] or ctx.manager, desktop_commands.reply(ctx, command))
         except (OSError, RuntimeError):
             response = "The host could not confirm this desktop request. Check the session before retrying."
         with tempfile.NamedTemporaryFile(mode="w", dir=ctx.home, delete=False) as output:
@@ -227,6 +227,7 @@ def finish(ctx, state, busy, lease, save):
         save(completed)
         return "replied"
     text = busy.get("notice")
+    kind = "Blocked" if text else "Status"
     if busy.get("desktop"):
         cached = read_json(ctx.path("desktop-reply.json"))
         if (busy["machine"] == ctx.name and busy["install"] == lease.get("holder_install")
@@ -235,6 +236,7 @@ def finish(ctx, state, busy, lease, save):
             text = cached["text"]
         else:
             busy = dict(busy, sent_parts=0)
+            kind = "Blocked"
             text = "Zuuba could not confirm this desktop request after the handoff. Check the session before retrying."
     if text is None:
         name = busy["driver"]
@@ -250,6 +252,7 @@ def finish(ctx, state, busy, lease, save):
             return "working"
         text = result.get("text")
         if not text:
+            kind = "Blocked"
             if drv.is_quota_error(result.get("error")):
                 providers.record_cooldown(ctx, name, "backup manager reached its usage limit")
             text = ("The backup manager could not confirm completion. Check the work ledger before repeating "
@@ -262,7 +265,7 @@ def finish(ctx, state, busy, lease, save):
     if not save(dict(state, busy=busy)):
         return "lease moved"
     parts = busy.get("sent_parts", 0)
-    sent = ctx.chat.send(text, state["owner"], ctx.chat_dir, reply_to=busy["reply"], skip_parts=parts)
+    sent = ctx.chat.send(manager_message(kind, ctx.manager, text), state["owner"], ctx.chat_dir, reply_to=busy["reply"], skip_parts=parts)
     if not sent.get("ok"):
         if sent.get("sent"):
             save(dict(state, busy=dict(busy, sent_parts=parts + len(sent["sent"]))))

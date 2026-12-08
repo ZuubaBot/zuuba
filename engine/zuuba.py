@@ -159,7 +159,7 @@ import tools  # noqa: E402
 import up  # noqa: E402
 import workers  # noqa: E402
 import worktrees  # noqa: E402
-from base import fail, out  # noqa: E402
+from base import manager_message, fail, out  # noqa: E402
 from context import Context  # noqa: E402
 
 
@@ -205,7 +205,7 @@ def cmd_say(ctx, args):
         _, lease = refs.read(ctx.checkout, refs.LEASE)
     except RuntimeError:
         lease = None
-    out(ctx.answer(ctx.chat.send(text, failover.owner_id(ctx, lease), ctx.chat_dir, reply_to=args.reply_to)))
+    out(ctx.answer(ctx.chat.send(manager_message("Update", ctx.manager, text), failover.owner_id(ctx, lease), ctx.chat_dir, reply_to=args.reply_to)))
 
 
 HANDLERS = {

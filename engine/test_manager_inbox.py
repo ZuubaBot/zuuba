@@ -221,7 +221,7 @@ class FallbackChat(unittest.TestCase):
         self.fail_text = None
         self.assertEqual(self.box.at(plus(3)).json["inbox"], "replied")
         self.assertEqual(len(self.messages), before + 1)
-        self.assertEqual(self.messages[-1]["text"], "LASTPART")
+        self.assertEqual(self.messages[-1]["text"], "<b>Status - zuuba-demo</b>\n\nLASTPART")
 
     def test_pause_fences_running_resumed_turn(self):
         self.quota()

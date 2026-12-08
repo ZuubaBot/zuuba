@@ -426,7 +426,7 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
                    "--session-id", "loop-sess", "--title", "Loop test",
                    "--text", "Question four?", "--wait-seconds", "0").json
         self.assertEqual((r4["action"], r4.get("escalated")), ("pass", True), r4)
-        self.assertTrue(any("Needs your call" in m.get("text", "") and r4["escalation_id"] in m.get("text", "")
+        self.assertTrue(any("<b>Question - " in m.get("text", "") and r4["escalation_id"] in m.get("text", "")
                             for m in tg.messages))
 
     def test_live_wait_delivers_local_reply_without_duplicate_notice(self):
@@ -473,8 +473,8 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
         res = holder["res"]
         self.assertEqual((res["action"], res["from_owner"], res["answer"]), ("answer", True, "Hold for now"))
         # The owner sees each option and the copyable reply on its own line.
-        notice = next(m["text"] for m in tg.messages if "Needs your call" in m.get("text", ""))
-        self.assertIn("1. Approve\n2. Hold", notice)
+        notice = next(m["text"] for m in tg.messages if "<b>Question - " in m.get("text", ""))
+        self.assertIn("1. Approve\n\n2. Hold", notice)
         self.assertIn("<b>Reply here</b>\n<code>answer ", notice)
 
         # Only the escalation prompt went to Telegram from the hook (no duplicate delivery message).
@@ -580,7 +580,7 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         self.assertEqual(a.at(plus(4)).json.get("inbox"), "desktop reply pending")
         r_ans = a.at(plus(5)).json
         self.assertEqual(r_ans.get("inbox"), "replied", r_ans)
-        self.assertTrue(any("Queued your answer for" in m.get("text", "") and "Billing fix" in m.get("text", "")
+        self.assertTrue(any(m.get("text", "").startswith("<b>Queued - Billing fix</b>") and "Queued your answer for" in m["text"]
                             and "on macb" in m.get("text", "") for m in tg.messages), tg.messages)
 
         # macb's waiting hook picks up the remote reply (either directly or via watch) and finishes!
@@ -590,7 +590,7 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         res = holder["res"]
         self.assertEqual((res["action"], res["from_owner"], res["answer"]),
                          ("answer", True, "Approve after checking ledger"), res)
-        self.assertTrue(any("Delivered your answer to" in m.get("text", "") and "Billing fix" in m.get("text", "")
+        self.assertTrue(any(m.get("text", "").startswith("<b>Answered - Billing fix</b>") and "Delivered your answer" in m["text"]
                             and "on macb" in m.get("text", "") for m in tg.messages), tg.messages)
 
         # Inbox ref is pruned and open_escalations is cleared

@@ -98,7 +98,7 @@ class SessionMonitorTest(unittest.TestCase):
         self.assertEqual(r1["sent"], 1)
         self.assertEqual(len(self.chat.sent), 1)
         self.assertIn("Live deploy", self.chat.sent[0]["text"])
-        self.assertIn("**Needs input**\nLive deploy · tool\n\nShip to prod?\n- Ship\n- Hold\n\n**Controls**\n", self.chat.sent[0]["text"])
+        self.assertIn("**Question - Live deploy**\n\nShip to prod?\n- Ship\n- Hold\n\n**Controls**\n", self.chat.sent[0]["text"])
         self.assertIn("session send Live deploy", self.chat.sent[0]["text"])
 
         # Repeating the same waiting question does not duplicate.
@@ -111,6 +111,14 @@ class SessionMonitorTest(unittest.TestCase):
         r3 = self.run_check(10)
         self.assertEqual(r3["sent"], 1)
         self.assertIn("Rollback?", self.chat.sent[-1]["text"])
+
+    def test_permission_block_uses_the_waiting_session_title(self):
+        driver = FakeDriver(ask={"kind": "permission_prompt", "tool": "Export"})
+        self.drivers["tool"] = driver
+        row = {"name": "Weekly sales", "session_id": "s1", "state": "waiting"}
+        self.obs = ([("tool", driver, "desktop", row)], [])
+        self.assertEqual(self.run_check(0)["sent"], 1)
+        self.assertTrue(self.chat.sent[0]["text"].startswith("**Blocked - Weekly sales**\n\n"))
 
     def test_working_to_gone_and_unavailable_guard(self):
         drv = FakeDriver(
@@ -131,7 +139,7 @@ class SessionMonitorTest(unittest.TestCase):
         self.obs = ([], [])
         self.assertEqual(self.run_check(10)["sent"], 1)
         self.assertIn("Release run", self.chat.sent[0]["text"])
-        self.assertIn("failed", self.chat.sent[0]["text"])
+        self.assertTrue(self.chat.sent[0]["text"].startswith("**Failed - Release run**"))
         self.assertIn("Smoke test returned 500", self.chat.sent[0]["text"])
 
         # Subsequent passes do not repeat.
@@ -189,7 +197,7 @@ class SessionMonitorTest(unittest.TestCase):
         drv._final = ("k-done", "All services healthy")
         self.obs = ([("tool", drv, "desktop", dict(work_row, state="idle"))], [])
         self.assertEqual(self.run_check(70)["sent"], 1)
-        self.assertIn("finished", self.chat.sent[-1]["text"])
+        self.assertTrue(self.chat.sent[-1]["text"].startswith("**Finished - Long build**"))
         self.assertIn("All services healthy", self.chat.sent[-1]["text"])
 
     def test_quiet_hours_defers_and_drops_cleared_questions(self):
@@ -345,7 +353,7 @@ class SessionMonitorTest(unittest.TestCase):
         self.assertEqual(self.run_check(1)["sent"], 0)
         # Second disappearance -> reports stopped (never finished).
         self.assertEqual(self.run_check(2)["sent"], 1)
-        self.assertIn("stopped", self.chat.sent[-1]["text"])
+        self.assertTrue(self.chat.sent[-1]["text"].startswith("**Stopped - Live chat**"))
         self.assertNotIn("finished", self.chat.sent[-1]["text"])
 
     def test_quiet_hours_stall_dedupes_and_drops_when_progress_resumes_and_replaces_stale_ask(self):

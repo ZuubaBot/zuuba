@@ -35,7 +35,7 @@ import manager_inbox
 import session_inventory
 import session_monitor
 import workers
-from base import env_int, fail, now_utc, out, read_json, sh, write_json
+from base import session_message, env_int, fail, now_utc, out, read_json, sh, write_json
 from capacity import live
 from profilestore import ROOT
 
@@ -74,8 +74,8 @@ def owner_id(ctx, lease):
     return ctx.chat.owner(ctx.chat_dir) or (lease or {}).get("owner_chat_id")
 
 
-def notify(ctx, text, lease):
-    return ctx.chat.notify(text, owner_id(ctx, lease), ctx.chat_dir)
+def notify(ctx, text, lease, kind="Status"):
+    return ctx.chat.notify(session_message(kind, ctx.manager, text), owner_id(ctx, lease), ctx.chat_dir)
 
 
 def decide(lease, me, role, manager_live, now, stale_s):
@@ -235,7 +235,7 @@ def watch_once(ctx, dry_run=False):
                 result.update(action="fenced", notified=notify(
                     ctx, "Zuuba stopped on %s: this machine couldn't reach the code host for %d min, so another "
                          "machine may be running Zuuba now." % (me, int(lease_age_s({"renewed_at": last_ok}, now) // 60)),
-                    None))
+                    None, kind="Stopped"))
         log_watch(ctx, dict(result, at=now.isoformat()))
         return result
     if not dry_run:
@@ -285,7 +285,7 @@ def watch_once(ctx, dry_run=False):
                     if fails == max_fail:
                         result["notified"] = notify(
                             ctx, "Zuuba can't start on %s (%s). Letting another machine take over within %d min."
-                                 % (me, (started.get("error") or "unknown error")[:120], takeover_min), lease)
+                                 % (me, (started.get("error") or "unknown error")[:120], takeover_min), lease, kind="Blocked")
             else:
                 cfg["start_failures"] = 0
         if result["action"] != "lapse":
@@ -345,7 +345,7 @@ def watch_once(ctx, dry_run=False):
             cfg["twin_notified"] = True
             result["notified"] = notify(
                 ctx, "Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name "
-                     "of its own in the profile, then run install on it under that name." % me, lease)
+                     "of its own in the profile, then run install on it under that name." % me, lease, kind="Blocked")
     if not dry_run and holder_me and inbox:
         status = service_inbox(ctx)
         result["inbox"] = status

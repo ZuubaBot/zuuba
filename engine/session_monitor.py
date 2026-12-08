@@ -13,7 +13,7 @@ import providers
 import session_inventory
 import timing
 import workers
-from base import now_utc, read_json, write_json
+from base import session_message, now_utc, read_json, write_json
 
 STALL_MINUTES = 45
 STALL_REPEAT_MINUTES = 60
@@ -111,7 +111,8 @@ def _describe_ask(driver, source, row):
             controls = driver.desktop_actions(row) or []
         except (OSError, RuntimeError):
             controls = []
-    return key or _hash(row.get("waiting_for") or "waiting"), text, controls
+    kind = "Blocked" if isinstance(ask, dict) and ask.get("kind") == "permission_prompt" else "Question"
+    return key or _hash(row.get("waiting_for") or "waiting"), text, controls, kind
 
 
 def _read_progress(driver, source, row):
@@ -201,8 +202,8 @@ def _clean_text(text, limit=400):
     return (compact[:limit - 1] + "…") if len(compact) > limit else compact
 
 
-def _alert_text(heading, name, provider, body, limit, controls=""):
-    sections = ["**%s**\n%s · %s" % (heading, name, provider)]
+def _alert_text(heading, name, body, limit, controls=""):
+    sections = []
     if body and body.strip():
         detail = body.strip()
         if len(detail) > limit:
@@ -210,7 +211,7 @@ def _alert_text(heading, name, provider, body, limit, controls=""):
         sections.append(detail)
     if controls:
         sections.append(controls)
-    return "\n\n".join(sections)
+    return session_message(heading, name, "\n\n".join(sections))
 
 
 def _record_worker_quota(ctx, provider, source, name, driver, text):
@@ -285,10 +286,10 @@ def check(ctx, owner):
                 rec["last_activity_at"] = now_iso
                 rec.pop("current_ask_key", None)
             elif state == "waiting":
-                ask_key, ask_text, controls = _describe_ask(driver, source, row)
+                ask_key, ask_text, controls, kind = _describe_ask(driver, source, row)
                 rec["last_activity_at"] = now_iso
                 rec["current_ask_key"] = ask_key
-                text = _alert_text("Needs input", name, provider, ask_text, 500, _controls_hint(exact_name, controls))
+                text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
                 queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key)
             else:
                 rec.pop("current_ask_key", None)
@@ -309,10 +310,10 @@ def check(ctx, owner):
         if state == "waiting":
             rec["last_activity_at"] = now_iso
             rec.pop("notified_stall_at", None)
-            ask_key, ask_text, controls = _describe_ask(driver, source, row)
+            ask_key, ask_text, controls, kind = _describe_ask(driver, source, row)
             rec["current_ask_key"] = ask_key
             if ask_key != prev.get("notified_ask"):
-                text = _alert_text("Needs input", name, provider, ask_text, 500, _controls_hint(exact_name, controls))
+                text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
                 queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key)
         elif state == "working":
             rec.pop("current_ask_key", None)
@@ -344,11 +345,11 @@ def check(ctx, owner):
                         controls = driver.desktop_actions(row) or []
                     except (OSError, RuntimeError):
                         controls = []
-                heading = "Check progress"
+                heading = "Progress"
                 body = "There has been no visible progress for %d min." % int(idle_min)
                 if rec.get("last_summary"):
                     body += "\n\n" + rec["last_summary"]
-                text = _alert_text(heading, name, provider, body, 450, _controls_hint(exact_name, controls))
+                text = _alert_text(heading, name, body, 450, _controls_hint(exact_name, controls))
                 queue_alert("stall:%s" % key, text, key, "notified_stall_at", now_iso)
         else:
             rec.pop("notified_ask", None)
@@ -370,7 +371,7 @@ def check(ctx, owner):
                         continue
                     label = {"failed": "failed", "interrupted": "stopped", "stopped": "stopped"}.get(status, label)
                 _record_worker_quota(ctx, provider, source, exact_name, driver, ftext)
-                text = _alert_text("Session " + label, name, provider, ftext, 450)
+                text = _alert_text(label.capitalize(), name, ftext, 450)
                 queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
                 rec["last_activity_at"] = now_iso
         tracked[key] = rec
@@ -406,7 +407,7 @@ def check(ctx, owner):
             done_key = done_key or ("gone:" + _hash(summary or rec.get("last_summary") or label))
             if done_key != rec.get("notified_done"):
                 _record_worker_quota(ctx, provider, source, rec.get("exact_name") or rec.get("name"), driver, summary)
-                text = _alert_text("Session " + label, rec.get("name") or "Session", provider,
+                text = _alert_text(label.capitalize(), rec.get("name") or "Session",
                                    summary or rec.get("last_summary"), 450)
                 queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
             rec["state"] = "idle"
@@ -461,7 +462,7 @@ def check(ctx, owner):
             "last_seen_at": now_iso,
             "last_activity_at": now_iso,
         }
-        text = _alert_text("Session finished", _clean_text(wname, 120), provider, ftext, 450)
+        text = _alert_text("Finished", _clean_text(wname, 120), ftext, 450)
         queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
 
     # Drop stale deferred alerts whose underlying condition already cleared.
