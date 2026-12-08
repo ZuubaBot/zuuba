@@ -46,8 +46,9 @@ APP_BINS = (
 INSTRUCTION_FILES = ("AGENTS.md",)
 
 # Models and reasoning efforts verified from codex-cli 0.173.0-alpha.4.1
-# (`~/.codex/models_cache.json`) on 2026-12-07.
-MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")
+# (`~/.codex/models_cache.json`) and the models page on 2026-12-07. GPT-6 Luna
+# takes every effort but `ultra`.
+MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna")
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 
 # Token-optimized defaults following decision 0040:
@@ -70,19 +71,33 @@ PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
 
 # Official documentation sources checked when refreshing models, flags and guides.
 SOURCES = {
-    "models": "https://developers.openai.com/codex/models",
-    "cli": "https://developers.openai.com/codex/cli/reference",
-    "hooks": "https://developers.openai.com/codex/hooks",
-    "changelog": "https://developers.openai.com/codex/changelog",
+    "models": "https://learn.chatgpt.com/docs/models",
+    "cli": "https://learn.chatgpt.com/docs/developer-commands?surface=cli",
+    "hooks": "https://learn.chatgpt.com/docs/hooks",
+    "changelog": "https://learn.chatgpt.com/docs/changelog",
+    "pricing": "https://developers.openai.com/api/docs/pricing",
 }
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ZUUBA_ROOT = os.path.dirname(os.path.dirname(HERE))
 OUR_HOOK = re.compile(r"/drivers/codex/hooks/[a-z_]+\.py")
 
-# OpenAI token weights relative to a fresh input token.
-WEIGHTS = {"input": 1.0, "cache_write": 1.0, "cache_read": 0.1, "output": 4.0}
+# OpenAI token weights relative to a fresh input token, short context (up to
+# 272K input), read from the pricing page on 2026-12-07. A cache write is
+# counted at the 30-minute rate (the 12-hour one is 2.5x; usage does not say
+# which). A cache read differs by model: looked up by the model's id (first
+# matching prefix in CACHE_READ_BY_MODEL), else WEIGHTS["cache_read"].
+WEIGHTS = {"input": 1.0, "cache_write": 1.25, "cache_read": 0.05, "output": 5.0}
+CACHE_READ_BY_MODEL = (("gpt-6-astra", 0.1), ("gpt-6-luna", 0.1))
 EMPTY = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "calls": 0, "iet": 0.0}
+
+
+def _cache_read_weight(model):
+    model = str(model or "")
+    for prefix, weight in CACHE_READ_BY_MODEL:
+        if model.startswith(prefix):
+            return weight
+    return WEIGHTS["cache_read"]
 
 
 def _config_dir():
@@ -1195,15 +1210,15 @@ def asking(session_id):
     return None
 
 
-def _iet(fresh_in, cache_write, cache_read, out_tokens):
+def _iet(fresh_in, cache_write, cache_read, out_tokens, model=None):
     return (fresh_in * WEIGHTS["input"]
             + cache_write * WEIGHTS["cache_write"]
-            + cache_read * WEIGHTS["cache_read"]
+            + cache_read * _cache_read_weight(model)
             + out_tokens * WEIGHTS["output"])
 
 
 def _add_usage(per_sid, per_model, sid, model, fresh_in, cache_write, cache_read, out_tokens):
-    iet = _iet(fresh_in, cache_write, cache_read, out_tokens)
+    iet = _iet(fresh_in, cache_write, cache_read, out_tokens, model)
     for bucket, k in ((per_sid, sid or "?"), (per_model, model or "?")):
         acc = bucket.setdefault(k, dict(EMPTY))
         acc["input"] += fresh_in

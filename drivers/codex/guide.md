@@ -19,14 +19,15 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ## Models and effort
 
-- Supported models: `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`.
-- Supported efforts: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`.
-- Always pass an effort: several Codex models default to `low` when effort is omitted.
+- Supported models: `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`.
+- Supported efforts: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. `gpt-6-luna` takes every one but `ultra`.
+- Always pass an effort: left out, each model takes a default of its own (`low` on some, `high` on `gpt-6-luna`).
 
 ## Limits
 
 - Codex has no built-in Telegram chat bridge or automatic cross-machine session inbox. Run Codex as a worker driver alongside a primary manager driver that supports your chat channel, or run without a chat channel (`zuuba start --no-channel`).
+- On one machine, `codex queue --thread <session id> --message "<text>"` queues a message into another Codex session. The driver does not use it yet.
 
 ---
 
-Checked against `codex-cli 0.173.0-alpha.4.1` and `~/.codex/models_cache.json` on 2026-12-07.
+Checked against Codex's documentation (models, commands, hooks, changelog to 0.174.0, pricing) on 2026-12-07, and earlier that day against `codex-cli 0.173.0-alpha.4.1` and `~/.codex/models_cache.json`. Not tried against a live `codex` since: none is installed on the machine checked.

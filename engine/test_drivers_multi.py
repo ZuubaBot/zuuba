@@ -127,7 +127,7 @@ class CodexDriver(unittest.TestCase):
         key, text = call(self.box, "codex", "final_message", "codex-thread-0001")
         self.assertTrue(key)
         self.assertIn("Codex verdict: MERGE", text)
-        # Spend reads exec log usage (fresh_in=50k, cache_read=50k*0.1=5k, out=25k*4=100k => 155k)
+        # Spend reads exec log usage (fresh_in=50k, cache_read=50k*0.05=2.5k, out=25k*5=125k => 177.5k)
         since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)).isoformat()
         code = (
             "import datetime as dt, importlib.util, json, sys;"
@@ -139,7 +139,7 @@ class CodexDriver(unittest.TestCase):
                            env=self.box.env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         per_sid, per_model = json.loads(p.stdout)
-        self.assertEqual(per_sid["codex-thread-0001"]["iet"], 155000.0)
+        self.assertEqual(per_sid["codex-thread-0001"]["iet"], 177500.0)
         self.assertIn("gpt-6.2-astra", per_model)
         # Resume and stop
         res = call(self.box, "codex", "resume", "codex-thread-0001", "demo-w-1-review", "Fix nit", self.box.dir, "gpt-6.2-astra", "xhigh")
@@ -203,8 +203,8 @@ class CodexDriver(unittest.TestCase):
         p = subprocess.run([sys.executable, "-c", code, os.path.join(k.ROOT, "drivers", "codex", "driver.py"), since],
                            env=self.box.env, capture_output=True, text=True)
         per_sid, per_model = json.loads(p.stdout)
-        # fresh=4000*1 + cached=6000*0.1 + output=1000*4 = 8600
-        self.assertEqual(per_sid["rollout-sid-1"]["iet"], 8600.0)
+        # fresh=4000*1 + cached=6000*0.05 + output=1000*5 = 9300
+        self.assertEqual(per_sid["rollout-sid-1"]["iet"], 9300.0)
         self.assertEqual(per_model["gpt-6.2-sol"]["input"], 4000)
 
 
@@ -239,6 +239,9 @@ class AntigravityDriver(unittest.TestCase):
         self.assertIn("--effort", launch)
         self.assertIn("medium", launch)
         time.sleep(0.2)
+        with open(os.path.join(self.box.dir, "agy.log")) as fh:
+            first_call = json.loads(fh.readline())
+        self.assertEqual(first_call[first_call.index("--effort") + 1], "medium")
         sess = call(self.box, "antigravity", "sessions")
         self.assertEqual(len(sess), 1)
         self.assertEqual((sess[0]["name"], sess[0]["session_id"], sess[0]["state"]),
@@ -268,8 +271,8 @@ class AntigravityDriver(unittest.TestCase):
         p = subprocess.run([sys.executable, "-c", code, os.path.join(k.ROOT, "drivers", "antigravity", "driver.py"), since],
                            env=self.box.env, capture_output=True, text=True)
         per_sid, per_model = json.loads(p.stdout)
-        # fresh=10000*1 + cache_read=10000*0.1 + output=1000*6 = 17000
-        self.assertEqual(per_sid["brain-sid-1"]["iet"], 17000.0)
+        # fresh=10000*1 + cache_read=10000*0.05 + output=1000*5 = 15500
+        self.assertEqual(per_sid["brain-sid-1"]["iet"], 15500.0)
         self.assertIn("gemini-4-neon-high", per_model)
 
     def test_conversation_service_fallback_when_cli_absent(self):
@@ -388,11 +391,27 @@ class MultiToolIntegration(unittest.TestCase):
         self.assertEqual((one.status, list(one.json["tools"])), (0, ["antigravity"]), one)
         self.assertEqual(a.run("tools", "--tool", "abacus").status, 2)
 
-    def test_antigravity_change_guard_passes_through_with_empty_stdout(self):
+    def test_antigravity_change_guard_passes_through_with_an_explicit_allow(self):
+        # `decision` is required in Antigravity's PreToolUse output; `allow` hands
+        # the call on to the user's own permission rules, unlike `auto_approve`.
         hook = os.path.join(k.ROOT, "drivers", "antigravity", "hooks", "change_guard.py")
-        payload = json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls -la"}}, "cwd": k.ROOT})
-        p = subprocess.run([sys.executable, hook], input=payload, capture_output=True, text=True)
-        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        for payload in (json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls -la"}}, "cwd": k.ROOT}),
+                        "not json"):
+            p = subprocess.run([sys.executable, hook], input=payload, capture_output=True, text=True)
+            self.assertEqual((p.returncode, json.loads(p.stdout)), (0, {"decision": "allow"}), payload)
+
+    def test_a_cache_read_weighs_what_its_model_charges(self):
+        # Pricing pages, 2026-12-07. OpenAI: 0.05x input on GPT-6.2 and 6.1,
+        # 0.1x on GPT-6 Astra and Luna. Gemini: 0.05x on Gemini 4, 0.1x on 3.x.
+        import importlib.util
+        expect = {"codex": {"gpt-6.2-sol": 50.0, "gpt-6.1-terra": 50.0, "gpt-6-luna": 100.0, "gpt-6-astra": 100.0},
+                  "antigravity": {"gemini-4-neon-high": 50.0, "gemini-3.8-flash-medium": 100.0}}
+        for tool, by_model in expect.items():
+            spec = importlib.util.spec_from_file_location("d_" + tool, os.path.join(k.ROOT, "drivers", tool, "driver.py"))
+            drv = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(drv)
+            got = {model: drv._iet(0, 0, 1000, 0, model) for model in by_model}
+            self.assertEqual(got, by_model, tool)
 
 
 class ProviderSwitchingAndFailover(unittest.TestCase):

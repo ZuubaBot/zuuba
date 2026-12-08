@@ -48,7 +48,10 @@ INSTRUCTION_FILES = ("GEMINI.md", "AGENTS.md")
 
 # Tier aliases accepted across Antigravity CLI, ConversationService, and subagents.
 MODELS = ("pro", "flash", "flash_lite")
-EFFORTS = ("low", "medium", "high")
+# `agy --effort` takes these, depending on the model: most stop at `high`;
+# Gemini 4 Neon and Hydrogen add `xhigh`. Orchestrator takes none. Read from the
+# CLI reference on 2026-12-07.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # Token-optimized defaults following decision 0040:
 # - One model builds (`pro`); hard work raises effort (`high`).
@@ -71,10 +74,12 @@ PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
 # Official documentation sources checked when refreshing models, flags and guides.
 SOURCES = {
     "sitemap": "https://antigravity.google/llms.txt",
+    "models": "https://antigravity.google/docs/models.md",
     "cli": "https://antigravity.google/docs/cli/reference.md",
     "plugins": "https://antigravity.google/docs/plugins.md",
     "hooks": "https://antigravity.google/docs/hooks.md",
     "changelog": "https://antigravity.google/docs/changelog.md",
+    "pricing": "https://aistudio.google.com/docs/pricing",
 }
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -87,9 +92,22 @@ PLUGIN_MANIFEST = {
     "description": "Zuuba engineering manager playbooks and guard hooks.",
 }
 
-# Gemini token weights relative to a fresh input token.
-WEIGHTS = {"input": 1.0, "cache_write": 1.0, "cache_read": 0.1, "output": 6.0}
+# Gemini token weights relative to a fresh input token, read from the Gemini
+# Developer API pricing page on 2026-12-07. Gemini 4 caches implicitly, with no
+# write charge. A cache read differs by model: looked up by the model's id
+# (first matching prefix in CACHE_READ_BY_MODEL; the Gemini 3.x models are
+# 0.1x), else WEIGHTS["cache_read"].
+WEIGHTS = {"input": 1.0, "cache_write": 1.0, "cache_read": 0.05, "output": 5.0}
+CACHE_READ_BY_MODEL = (("gemini-3", 0.1),)
 EMPTY = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "calls": 0, "iet": 0.0}
+
+
+def _cache_read_weight(model):
+    model = str(model or "")
+    for prefix, weight in CACHE_READ_BY_MODEL:
+        if model.startswith(prefix):
+            return weight
+    return WEIGHTS["cache_read"]
 
 
 def _config_dir():
@@ -1465,15 +1483,15 @@ def _parse_ts(value):
         return None
 
 
-def _iet(fresh_in, cache_write, cache_read, out_tokens):
+def _iet(fresh_in, cache_write, cache_read, out_tokens, model=None):
     return (fresh_in * WEIGHTS["input"]
             + cache_write * WEIGHTS["cache_write"]
-            + cache_read * WEIGHTS["cache_read"]
+            + cache_read * _cache_read_weight(model)
             + out_tokens * WEIGHTS["output"])
 
 
 def _add_usage(per_sid, per_model, sid, model, fresh_in, cache_write, cache_read, out_tokens):
-    iet = _iet(fresh_in, cache_write, cache_read, out_tokens)
+    iet = _iet(fresh_in, cache_write, cache_read, out_tokens, model)
     for bucket, k in ((per_sid, sid or "?"), (per_model, model or "?")):
         acc = bucket.setdefault(k, dict(EMPTY))
         acc["input"] += fresh_in

@@ -67,12 +67,12 @@ DEFAULT_JOBS = {
     "review": {"model": "opus", "effort": "xhigh"},
     "procedure": {"model": "sonnet", "effort": "high"},
     "log_reading": {"model": "haiku", "effort": "medium"},
-    "relay": {"model": "sonnet"},
+    "relay": {"model": "sonnet", "effort": "medium"},
     "research": {"model": "opus", "effort": "high"},
 }
 
 # The names this tool takes for a model and for an effort, for a user who
-# changes a job's at setup. Read from its documentation on 2026-12-05.
+# changes a job's at setup. Read from its documentation on 2026-12-07.
 MODELS = ("fable", "opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -763,15 +763,27 @@ def final_message(session_id):
 # --- spend ----------------------------------------------------------------------
 
 # Spend is measured in INPUT-EQUIVALENT TOKENS: each kind of token weighted by
-# its price relative to a fresh input token on the same model. These ratios
-# hold across current Claude models; the absolute price differs by model, which
-# is why a budget is kept in this unit rather than in money (a money figure
-# would need a rate table that goes stale).
+# its price relative to a fresh input token on the same model. The absolute
+# price differs by model, which is why a budget is kept in this unit rather
+# than in money (a money figure would need a rate table that goes stale).
+# Output and both cache writes hold across current Claude models; a cache read
+# does not, so it is looked up by the model's id (first matching prefix in
+# CACHE_READ_BY_MODEL) and falls back to WEIGHTS["cache_read"]. Read from
+# Anthropic's pricing page on 2026-12-07.
 WEIGHTS = {"input": 1.0, "cache_write_5m": 1.25, "cache_write_1h": 2.0, "cache_read": 0.1, "output": 5.0}
+CACHE_READ_BY_MODEL = (("claude-fable-5-2", 0.025), ("claude-opus-5-5", 0.05), ("claude-sonnet-5-5", 0.05))
 EMPTY = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "calls": 0, "iet": 0.0}
 
 
-def _iet(usage):
+def _cache_read_weight(model):
+    model = str(model or "")
+    for prefix, weight in CACHE_READ_BY_MODEL:
+        if model.startswith(prefix):
+            return weight
+    return WEIGHTS["cache_read"]
+
+
+def _iet(usage, model=None):
     cw = int(usage.get("cache_creation_input_tokens") or 0)
     split = usage.get("cache_creation") or {}
     cw_1h = int(split.get("ephemeral_1h_input_tokens") or 0) if isinstance(split, dict) else 0
@@ -779,7 +791,7 @@ def _iet(usage):
     return (int(usage.get("input_tokens") or 0) * WEIGHTS["input"]
             + (cw - cw_1h) * WEIGHTS["cache_write_5m"]
             + cw_1h * WEIGHTS["cache_write_1h"]
-            + int(usage.get("cache_read_input_tokens") or 0) * WEIGHTS["cache_read"]
+            + int(usage.get("cache_read_input_tokens") or 0) * _cache_read_weight(model)
             + int(usage.get("output_tokens") or 0) * WEIGHTS["output"])
 
 
@@ -829,7 +841,7 @@ def spend(since):
                     "cache_read": int(usage.get("cache_read_input_tokens") or 0),
                     "output": int(usage.get("output_tokens") or 0),
                 }
-                iet = _iet(usage)
+                iet = _iet(usage, msg.get("model"))
                 for bucket, k in ((per_sid, row.get("sessionId") or "?"), (per_model, msg.get("model") or "?")):
                     acc = bucket.setdefault(k, dict(EMPTY))
                     for t, v in tokens.items():

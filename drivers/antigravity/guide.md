@@ -5,7 +5,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 ## Starting, watching and stopping sessions
 
 - **Workers** run as detached `agy -p --output-format stream-json` sessions tracked by the driver (or via the local `ConversationService` when `ANTIGRAVITY_LS_ADDRESS` is active), using the job's model tier from `zuuba context`.
-- **Continue a finished worker:** `zuuba resume <name> --message "<text>"` runs `agy --resume` on the recorded conversation id.
+- **Continue a finished worker:** `zuuba resume <name> --message "<text>"` runs `agy --resume` (an alias of `--conversation` since CLI 1.5.16) on the recorded conversation id.
 - **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine marks it ended.
 - **Show the user how to inspect a session:** `agy --resume <name>`.
 - **Show open sessions:** `zuuba sessions` includes this project's directly opened conversations and the App's Running list, including work continuing in the background under a parent conversation. The driver matches live provider activity to workspace metadata in the conversation index.
@@ -14,7 +14,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ## In-session tools (helpers, timers and questions)
 
-- **Starting a helper:** `invoke_subagent()` (with `Model` set from `zuuba context`: `flash_lite`, `flash`, or `pro`, and `Workspace` set to `branch` or `share` when editing in isolation).
+- **Starting a helper:** `invoke_subagent()`, with `Workspace` set to `branch` or `share` when editing in isolation. Its documented arguments (`Prompt`, `Role`, `TypeName`, `Workspace`) name no model, so a helper's model cannot be set from `zuuba context` here.
 - **Messaging a helper:** `send_message()` using its conversation id.
 - **Timers and schedules:** `schedule` (`DurationSeconds` for a wake timer, `CronExpression` for recurring jobs).
 - **Asking the user a question with choices** (only in the user's own session): `ask_question`.
@@ -29,8 +29,8 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ## Models and effort
 
-- Supported model tiers: `pro`, `flash`, `flash_lite`.
-- Supported efforts: `low`, `medium`, `high`.
+- Supported model tiers: `pro`, `flash`, `flash_lite`. These short names do not appear in Antigravity's documentation, which passes full model ids to `--model` (`agy models` lists them); they are to be checked against `agy models` before Antigravity runs real work.
+- Supported efforts: `low`, `medium`, `high`, and `xhigh` and `max` on the models that take them (Gemini 4 Neon and Hydrogen add `xhigh`; Orchestrator takes none). The driver passes the job's effort as `agy --effort`; left out, Antigravity takes `medium`.
 - Keep `log_reading` on `flash_lite` and deterministic procedures on `flash` to minimize token spend; reserve `pro` for planning, building, and review.
 
 ## Limits
@@ -39,4 +39,4 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ---
 
-Checked against Antigravity's plugin, hooks, Conversations API, and `transcript.jsonl` schema on 2026-12-07.
+Checked against Antigravity's models, CLI reference, hooks, plugins and changelog pages and the Gemini pricing page on 2026-12-07: `--effort`, `--resume`, the PreToolUse `decision` (required; the guard answers `allow`, which leaves the user's own permission rules in force), the SessionStart entry's shape, and the arguments of `invoke_subagent()`. Earlier that day: the plugin, hooks, Conversations API and `transcript.jsonl` schema. Not tried against a live `agy`: none is installed on the machine checked.
