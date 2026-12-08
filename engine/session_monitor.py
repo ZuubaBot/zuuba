@@ -20,7 +20,7 @@ STALL_REPEAT_MINUTES = 60
 STALE_PRUNE_HOURS = 24
 SHORT_WORKER_WINDOW_HOURS = 2
 IDLE_GAP_RESET_MINUTES = 30
-MAX_DEFERRED = 20
+MAX_SENDS_PER_PASS = 20
 
 
 def _parse_iso(value):
@@ -69,7 +69,7 @@ def _format_ask(ask):
                             if isinstance(lbl, str) and lbl.strip():
                                 labels.append(lbl.strip())
                     if labels:
-                        parts.append("Options: " + " | ".join(labels))
+                        parts.extend("- " + label for label in labels)
         text = "\n".join(parts).strip()
         call_id = ask.get("call_id")
         key = str(call_id) if call_id not in (None, "") else (_hash(text) if text else None)
@@ -171,7 +171,7 @@ def _read_terminal(driver, prev):
                 return "completed", key or _hash(text), text.strip()[:500]
         except (OSError, RuntimeError):
             pass
-    return "completed", None, None
+    return "unknown", None, None
 
 
 def _controls_hint(exact_name, controls):
@@ -181,10 +181,10 @@ def _controls_hint(exact_name, controls):
         return ""
     parts = []
     if "send" in controls:
-        parts.append("`session send %s` (instruction on next line)" % exact_name)
+        parts.append("- `session send %s` (instruction on next line)" % exact_name)
     if "stop" in controls:
-        parts.append("`session stop %s`" % exact_name)
-    return ("Controls: " + " · ".join(parts)) if parts else ""
+        parts.append("- `session stop %s`" % exact_name)
+    return ("**Controls**\n" + "\n".join(parts)) if parts else ""
 
 
 def _session_key(provider, row):
@@ -199,6 +199,18 @@ def _clean_text(text, limit=400):
         return ""
     compact = " ".join(str(text).split())
     return (compact[:limit - 1] + "…") if len(compact) > limit else compact
+
+
+def _alert_text(heading, name, provider, body, limit, controls=""):
+    sections = ["**%s**\n%s · %s" % (heading, name, provider)]
+    if body and body.strip():
+        detail = body.strip()
+        if len(detail) > limit:
+            detail = detail[:limit - 1].rstrip() + "…"
+        sections.append(detail)
+    if controls:
+        sections.append(controls)
+    return "\n\n".join(sections)
 
 
 def _record_worker_quota(ctx, provider, source, name, driver, text):
@@ -276,13 +288,8 @@ def check(ctx, owner):
                 ask_key, ask_text, controls = _describe_ask(driver, source, row)
                 rec["last_activity_at"] = now_iso
                 rec["current_ask_key"] = ask_key
-                lines = ["**%s** (%s) needs input" % (name, provider)]
-                if ask_text:
-                    lines.append(_clean_text(ask_text, 500))
-                hint = _controls_hint(exact_name, controls)
-                if hint:
-                    lines.append(hint)
-                queue_alert("ask:%s:%s" % (key, ask_key), "\n".join(lines), key, "notified_ask", ask_key)
+                text = _alert_text("Needs input", name, provider, ask_text, 500, _controls_hint(exact_name, controls))
+                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key)
             else:
                 rec.pop("current_ask_key", None)
                 summary, updated_at = _read_progress(driver, source, row)
@@ -305,13 +312,8 @@ def check(ctx, owner):
             ask_key, ask_text, controls = _describe_ask(driver, source, row)
             rec["current_ask_key"] = ask_key
             if ask_key != prev.get("notified_ask"):
-                lines = ["**%s** (%s) needs input" % (name, provider)]
-                if ask_text:
-                    lines.append(_clean_text(ask_text, 500))
-                hint = _controls_hint(exact_name, controls)
-                if hint:
-                    lines.append(hint)
-                queue_alert("ask:%s:%s" % (key, ask_key), "\n".join(lines), key, "notified_ask", ask_key)
+                text = _alert_text("Needs input", name, provider, ask_text, 500, _controls_hint(exact_name, controls))
+                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key)
         elif state == "working":
             rec.pop("current_ask_key", None)
             summary, updated_at = _read_progress(driver, source, row)
@@ -335,20 +337,19 @@ def check(ctx, owner):
             idle_min = (now - last_act).total_seconds() / 60.0
             last_stall = _parse_iso(rec.get("notified_stall_at"))
             can_alert = last_stall is None or (now - last_stall).total_seconds() >= STALL_REPEAT_MINUTES * 60
-            if idle_min >= STALL_MINUTES and can_alert:
+            if timing.progress_updates_enabled(ctx) and idle_min >= STALL_MINUTES and can_alert:
                 controls = []
                 if source == "desktop" and hasattr(driver, "desktop_actions"):
                     try:
                         controls = driver.desktop_actions(row) or []
                     except (OSError, RuntimeError):
                         controls = []
-                lines = ["**%s** (%s) has had no visible progress for %d min" % (name, provider, int(idle_min))]
+                heading = "Check progress"
+                body = "There has been no visible progress for %d min." % int(idle_min)
                 if rec.get("last_summary"):
-                    lines.append("Last update: " + _clean_text(rec["last_summary"], 350))
-                hint = _controls_hint(exact_name, controls)
-                if hint:
-                    lines.append(hint)
-                queue_alert("stall:%s" % key, "\n".join(lines), key, "notified_stall_at", now_iso)
+                    body += "\n\n" + rec["last_summary"]
+                text = _alert_text(heading, name, provider, body, 450, _controls_hint(exact_name, controls))
+                queue_alert("stall:%s" % key, text, key, "notified_stall_at", now_iso)
         else:
             rec.pop("notified_ask", None)
             rec.pop("current_ask_key", None)
@@ -360,11 +361,17 @@ def check(ctx, owner):
                 or (prev_state == "idle" and fkey and ftext and fkey != prev.get("notified_done"))
             )
             if should_notify:
+                label = "finished"
+                if source == "desktop" and hasattr(driver, "desktop_turn_status"):
+                    status, _, _ = _read_terminal(driver, rec)
+                    if status in ("working", "waiting"):
+                        rec["state"] = status
+                        tracked[key] = rec
+                        continue
+                    label = {"failed": "failed", "interrupted": "stopped", "stopped": "stopped"}.get(status, label)
                 _record_worker_quota(ctx, provider, source, exact_name, driver, ftext)
-                lines = ["**%s** (%s) finished" % (name, provider)]
-                if ftext:
-                    lines.append(_clean_text(ftext, 450))
-                queue_alert("done:%s:%s" % (key, done_key), "\n".join(lines), key, "notified_done", done_key)
+                text = _alert_text("Session " + label, name, provider, ftext, 450)
+                queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
                 rec["last_activity_at"] = now_iso
         tracked[key] = rec
 
@@ -382,7 +389,13 @@ def check(ctx, owner):
                 driver = ctx.driver(provider)
             except RuntimeError:
                 driver = None
-            status, done_key, summary = _read_terminal(driver, rec) if driver else ("completed", None, None)
+            status, done_key, summary = _read_terminal(driver, rec) if driver else ("unknown", None, None)
+            if not timing.progress_updates_enabled(ctx) and status not in ("completed", "failed", "interrupted", "stopped"):
+                # Closing a window or losing its inventory row does not finish the turn.
+                last_seen = _parse_iso(rec.get("last_seen_at")) or now
+                if now - last_seen > dt.timedelta(hours=STALE_PRUNE_HOURS):
+                    tracked.pop(key, None)
+                continue
             if status in ("working", "waiting"):
                 rec["missing_count"] = int(rec.get("missing_count") or 0) + 1
                 if rec["missing_count"] < 2:
@@ -393,11 +406,9 @@ def check(ctx, owner):
             done_key = done_key or ("gone:" + _hash(summary or rec.get("last_summary") or label))
             if done_key != rec.get("notified_done"):
                 _record_worker_quota(ctx, provider, source, rec.get("exact_name") or rec.get("name"), driver, summary)
-                lines = ["**%s** (%s) %s" % (rec.get("name") or "Session", provider, label)]
-                shown = summary or rec.get("last_summary")
-                if shown:
-                    lines.append(_clean_text(shown, 450))
-                queue_alert("done:%s:%s" % (key, done_key), "\n".join(lines), key, "notified_done", done_key)
+                text = _alert_text("Session " + label, rec.get("name") or "Session", provider,
+                                   summary or rec.get("last_summary"), 450)
+                queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
             rec["state"] = "idle"
             rec["last_seen_at"] = now_iso
             rec.pop("notified_ask", None)
@@ -450,8 +461,8 @@ def check(ctx, owner):
             "last_seen_at": now_iso,
             "last_activity_at": now_iso,
         }
-        lines = ["**%s** (%s) finished" % (_clean_text(wname, 120), provider), _clean_text(ftext, 450)]
-        queue_alert("done:%s:%s" % (key, done_key), "\n".join(lines), key, "notified_done", done_key)
+        text = _alert_text("Session finished", _clean_text(wname, 120), provider, ftext, 450)
+        queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
 
     # Drop stale deferred alerts whose underlying condition already cleared.
     fresh_deferred = []
@@ -465,7 +476,7 @@ def check(ctx, owner):
             if not rec or rec.get("state") != "waiting" or item.get("update_value") != rec.get("current_ask_key"):
                 continue
         if ufield == "notified_stall_at":
-            if not rec or rec.get("state") != "working":
+            if not timing.progress_updates_enabled(ctx) or not rec or rec.get("state") != "working":
                 continue
             last_act = _parse_iso(rec.get("last_activity_at")) or now
             if (now - last_act).total_seconds() < STALL_MINUTES * 60:
@@ -486,7 +497,6 @@ def check(ctx, owner):
         else:
             index_by_dedupe[dkey] = len(merged)
             merged.append(item)
-    merged = merged[-MAX_DEFERRED:]
 
     sent_count = 0
     remaining = []
@@ -495,6 +505,9 @@ def check(ctx, owner):
         remaining = merged
     else:
         for idx, item in enumerate(merged):
+            if idx == MAX_SENDS_PER_PASS:
+                remaining.extend(merged[idx:])
+                break
             res = ctx.chat.send(item["text"], owner, ctx.chat_dir)
             if res.get("ok"):
                 sent_count += 1

@@ -85,7 +85,7 @@ class SessionMonitorTest(unittest.TestCase):
 
     def test_idle_baseline_is_silent_and_waiting_alerts_once(self):
         drv = FakeDriver(
-            ask={"kind": "question_dialog", "call_id": "q-1", "questions": [{"question": "Ship to prod?"}]},
+            ask={"kind": "question_dialog", "call_id": "q-1", "questions": [{"question": "Ship to prod?", "options": ["Ship", "Hold"]}]},
             actions=["send"],
             final=("m-old", "Old finished summary"),
         )
@@ -98,7 +98,7 @@ class SessionMonitorTest(unittest.TestCase):
         self.assertEqual(r1["sent"], 1)
         self.assertEqual(len(self.chat.sent), 1)
         self.assertIn("Live deploy", self.chat.sent[0]["text"])
-        self.assertIn("Ship to prod?", self.chat.sent[0]["text"])
+        self.assertIn("**Needs input**\nLive deploy · tool\n\nShip to prod?\n- Ship\n- Hold\n\n**Controls**\n", self.chat.sent[0]["text"])
         self.assertIn("session send Live deploy", self.chat.sent[0]["text"])
 
         # Repeating the same waiting question does not duplicate.
@@ -136,6 +136,35 @@ class SessionMonitorTest(unittest.TestCase):
 
         # Subsequent passes do not repeat.
         self.assertEqual(self.run_check(15)["sent"], 0)
+
+    def test_important_updates_skip_inactivity_and_deliver_every_finished_chat(self):
+        self.ctx.profile["reach"]["digests"] = {"progress": []}
+        drv = FakeDriver(final=("same-turn", "Work complete"))
+        self.drivers["tool"] = drv
+        rows = [{"name": str(i), "session_id": str(i), "state": "working"} for i in range(21)]
+        self.obs = ([("tool", drv, "desktop", row) for row in rows], [])
+        self.run_check(0)
+        self.assertEqual(self.run_check(90)["sent"], 0)
+        self.obs = ([("tool", drv, "desktop", dict(row, state="idle")) for row in rows], [])
+        self.assertEqual(self.run_check(91)["sent"], 20)
+        self.assertEqual(self.run_check(92)["sent"], 1)
+        self.assertEqual(self.run_check(93)["sent"], 0)
+        self.assertEqual(len({m["text"] for m in self.chat.sent}), 21)
+
+    def test_missing_chat_waits_for_a_confirmed_terminal_outcome_in_important_mode(self):
+        self.ctx.profile["reach"]["digests"] = {"progress": []}
+        drv = FakeDriver(turn_status={"status": "working", "summary": "Still running"})
+        self.drivers["tool"] = drv
+        row = {"name": "Build", "session_id": "build", "state": "working"}
+        self.obs = ([("tool", drv, "desktop", row)], [])
+        self.run_check(0)
+        self.obs = ([], [])
+        self.run_check(5)
+        self.assertEqual(self.run_check(10)["sent"], 0)
+        drv._turn_status = {"status": "failed", "summary": "Build failed", "key": "turn-1"}
+        self.assertEqual(self.run_check(15)["sent"], 1)
+        self.assertIn("Build failed", self.chat.sent[0]["text"])
+        self.assertEqual(self.run_check(20)["sent"], 0)
 
     def test_stall_detection_and_progress_reset(self):
         drv = FakeDriver(

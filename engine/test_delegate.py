@@ -393,7 +393,7 @@ class ThinToolHooks(unittest.TestCase):
 
 class LoopGuardAndEscalationLiveWait(unittest.TestCase):
     def test_duplicate_skip_and_loop_cap_escalates_on_fourth_answer(self):
-        w = World(self)
+        w = World(self, **{"reach.digests.progress": []})
         a = stand_ins(w.machine("maca"))
         tg = _TelegramHarness(self)
         tg.attach(a)
@@ -420,6 +420,7 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
                        "--session-id", "loop-sess", "--title", "Loop test",
                        "--text", q, "--wait-seconds", "0").json
             self.assertEqual(rx["action"], "answer")
+        self.assertEqual(tg.messages, [])
         # 4th answer hits MAX_CONSECUTIVE_ANSWERS=3 and escalates to owner
         r4 = a.run("answer", "--provider", "claude-code", "--event", "dialog",
                    "--session-id", "loop-sess", "--title", "Loop test",
@@ -471,6 +472,11 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
         self.assertFalse(t.is_alive())
         res = holder["res"]
         self.assertEqual((res["action"], res["from_owner"], res["answer"]), ("answer", True, "Hold for now"))
+        # The owner sees each option and the copyable reply on its own line.
+        notice = next(m["text"] for m in tg.messages if "Needs your call" in m.get("text", ""))
+        self.assertIn("1. Approve\n2. Hold", notice)
+        self.assertIn("<b>Reply here</b>\n<code>answer ", notice)
+
         # Only the escalation prompt went to Telegram from the hook (no duplicate delivery message).
         delivered_msgs = [m for m in tg.messages if "Delivered your answer" in m.get("text", "")]
         self.assertEqual(len(delivered_msgs), 0)

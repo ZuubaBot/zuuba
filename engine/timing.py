@@ -42,6 +42,11 @@ def inside(minute, window):
     return start <= minute < end if start < end else (minute >= start or minute < end)
 
 
+def progress_updates_enabled(ctx):
+    """An empty progress schedule opts out of routine chat updates."""
+    return ctx.profile.get("reach", {}).get("digests", {}).get("progress") != []
+
+
 def jobs(ctx):
     """Everything the profile says happens at a time of day: (job, time, days)."""
     p = ctx.profile

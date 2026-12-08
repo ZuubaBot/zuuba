@@ -94,7 +94,7 @@
               "items": {
                 "$ref": "#/$defs/time"
               },
-              "description": "When progress reports are sent during the day. One is skipped when nothing changed."
+              "description": "When progress reports are sent during the day. An empty list mutes routine updates, including inactivity reminders and notices about questions Zuuba answered itself."
             }
           }
         },

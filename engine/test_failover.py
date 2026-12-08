@@ -222,7 +222,7 @@ class Watch(unittest.TestCase):
                 got.append((self.path, body))
                 self.send_response(200)
                 self.end_headers()
-                self.wfile.write(b'{"ok":true}')
+                self.wfile.write(b'{"ok":true,"result":{"message_id":1}}')
 
             def log_message(self, *_args):
                 pass
@@ -239,6 +239,7 @@ class Watch(unittest.TestCase):
         self.assertEqual(got[0][0], "/bot123:abc/sendMessage")
         form = urllib.parse.parse_qs(got[0][1])
         self.assertEqual(form["chat_id"], ["777"])
+        self.assertEqual(form["parse_mode"], ["HTML"])
         self.assertRegex(form["text"][0], "Zuuba moved to macb.*move to maca")
 
     def test_a_holder_that_cannot_reach_origin_for_a_full_takeover_time_fences_itself(self):

@@ -249,18 +249,7 @@ def instructions(state_dir, account=None):
 def notify(text, owner_id, state_dir):
     """Best effort, straight to the Bot API, with no session involved. True
     when Telegram took the message."""
-    if os.environ.get("ZUUBA_NO_NOTIFY"):
-        return False
-    token = _token(state_dir)
-    if not (owner_id and token):
-        return False
-    base = _api()
-    data = urllib.parse.urlencode({"chat_id": owner_id, "text": text}).encode()
-    try:
-        with _open(base + "/bot%s/sendMessage" % token, data=data) as r:
-            return r.status == 200
-    except OSError:
-        return False
+    return send(text, owner_id, state_dir)["ok"]
 
 
 # --- the manager's messages, formatted --------------------------------------------
@@ -270,14 +259,14 @@ def notify(text, owner_id, state_dir):
 # one unescaped full stop. So the Markdown is turned into the small set of HTML
 # Telegram reads (b, i, s, code, pre, a, blockquote), where only &, < and > need
 # escaping, and a message Telegram still refuses goes again as the plain text
-# it was written as. Headings become a bold line, list items a bullet, a table
-# a block of aligned columns.
+# it was written as. Headings become a bold line, list items a number, a table
+# a vertical list of labeled values.
 
 LIMIT = 4096   # Telegram's longest message, in characters
 
 _FENCE = re.compile(r"^\s*(```|~~~)\s*([\w+-]*)\s*$")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
-_BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+_LIST_ITEM = re.compile(r"^([ \t]*)(?:[-*+•]|([0-9]{1,9})[.)])\s+(.*)$")
 _RULE = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
 _QUOTE = re.compile(r"^\s{0,3}>\s?(.*)$")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
@@ -309,19 +298,29 @@ def _inline(text):
     return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
 
 
-def _plain_cell(cell):
-    """A table cell without its Markdown, for a block where nothing is formatted."""
-    cell = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", cell.strip())
-    return re.sub(r"\*\*|__|~~|`", "", cell)
+def _table_blocks(header, rows):
+    """Stack fields so values wrap naturally in a narrow chat bubble."""
+    def cells(line):
+        return [c.strip().replace(r"\|", "|") for c in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
 
-
-def _table(rows):
-    cells = [[_plain_cell(c) for c in row.strip().strip("|").split("|")] for row in rows]
-    width = max(len(r) for r in cells)
-    cells = [r + [""] * (width - len(r)) for r in cells]
-    sizes = [max(len(r[i]) for r in cells) for i in range(width)]
-    lines = ["  ".join(c.ljust(sizes[i]) for i, c in enumerate(r)).rstrip() for r in cells]
-    return "<pre>%s</pre>" % html.escape("\n".join(lines), quote=False)
+    labels = cells(header)
+    if not rows:
+        title = " · ".join(labels)
+        yield _inline(title), title
+        return
+    for index, row in enumerate(rows):
+        if index:
+            yield "", ""
+        prefix = "%d. " % (index + 1)
+        for column, value in enumerate(cells(row)):
+            label = labels[column] if column < len(labels) else ""
+            if label:
+                yield prefix + "<b>%s</b>  %s" % (_inline(label), _inline(value)), prefix + "%s: %s" % (label, value)
+            elif value:
+                yield prefix + _inline(value), prefix + value
+            else:
+                continue
+            prefix = ""
 
 
 def _blocks(text):
@@ -329,8 +328,22 @@ def _blocks(text):
     table, a quote, or one line. Each is (html, source)."""
     lines = text.replace("\r\n", "\n").split("\n")
     out, i = [], 0
+    counters = {}
     while i < len(lines):
         line = lines[i]
+        item = _LIST_ITEM.match(line)
+        if item and not _RULE.match(line):
+            indent, explicit, content = item.groups()
+            depth = len(indent.expandtabs(4))
+            counters = {level: count for level, count in counters.items() if level <= depth}
+            number = int(explicit) if explicit is not None else counters.get(depth, 0) + 1
+            counters[depth] = number
+            prefix = "%s%d. " % (indent, number)
+            out.append((prefix + _inline(content), prefix + content))
+            i += 1
+            continue
+        if line.strip() and not line.startswith((" ", "\t")):
+            counters.clear()
         fence = _FENCE.match(line)
         if fence:
             j = i + 1
@@ -346,7 +359,7 @@ def _blocks(text):
             j = i + 2
             while j < len(lines) and _TABLE_ROW.match(lines[j]):
                 j += 1
-            out.append((_table([lines[i]] + lines[i + 2:j]), "\n".join(lines[i:j])))
+            out.extend(_table_blocks(line, lines[i + 2:j]))
             i = j
             continue
         if _QUOTE.match(line):
@@ -361,9 +374,6 @@ def _blocks(text):
             out.append(("", line))
         elif _HEADING.match(line):
             out.append(("<b>%s</b>" % _inline(_HEADING.match(line).group(1)), line))
-        elif _BULLET.match(line):
-            indent, item = _BULLET.match(line).groups()
-            out.append(("%s• %s" % (indent, _inline(item)), line))
         else:
             out.append((_inline(line), line))
         i += 1

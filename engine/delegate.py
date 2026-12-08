@@ -871,7 +871,7 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
             return {"ok": True, "action": "pass", "reason": "empty answer"}
         reply_text = "Zuuba, answering for the owner: %s (because %s)." % (ans, why)
         _record_answer_event(ctx, session_key, qhash, "answer", ans)
-        if owner and not _in_quiet_hours(ctx):
+        if owner and timing.progress_updates_enabled(ctx) and not _in_quiet_hours(ctx):
             fyi = "**Answered for you** (`%s` · %s · %s)\n%s — %s" % (
                 ctx.name, provider, shown_title, ans[:250], why[:150])
             ctx.chat.send(fyi, owner, ctx.chat_dir)
@@ -893,13 +893,14 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
     esc = _register_escalation(ctx, provider, session_id, shown_title, cwd, event_kind, summary)
     eid = esc["id"]
     if owner:
-        lines = ["**Needs your call** (`%s` · %s · %s)" % (ctx.name, provider, shown_title), summary[:400]]
-        if opts:
-            lines.append("Options: " + " | ".join(str(o).strip() for o in opts[:5] if str(o).strip()))
+        sections = ["**Needs your call**\n%s · %s · %s" % (shown_title, provider, ctx.name), summary[:400]]
+        choices = ["- " + str(option).strip() for option in opts[:5] if str(option).strip()]
+        if choices:
+            sections.append("\n".join(choices))
         if rec:
-            lines.append("Recommendation: " + rec[:250])
-        lines.append("Reply: `answer %s <your answer>` (or answer in the app)" % eid)
-        ctx.chat.send("\n".join(lines), owner, ctx.chat_dir)
+            sections.append("**Recommendation**\n" + rec[:250])
+        sections.append("**Reply here**\n`answer %s <your answer>`" % eid)
+        ctx.chat.send("\n\n".join(sections), owner, ctx.chat_dir)
 
     owner_text, notify_owner = _wait_for_owner_reply(ctx, eid, st["mode"], wait_seconds)
     if owner_text:

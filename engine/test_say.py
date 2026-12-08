@@ -37,10 +37,19 @@ class Formatting(unittest.TestCase):
         self.assertEqual(html("## Morning report"), "<b>Morning report</b>")
         self.assertEqual(html("**Shipped:** #42, *maca*, _now_, ~~old~~"),
                          "<b>Shipped:</b> #42, <i>maca</i>, <i>now</i>, <s>old</s>")
-        self.assertEqual(html("- one\n* two\n  + three"), "• one\n• two\n  • three")
+        self.assertEqual(html("- one\n* two\n  + three"), "1. one\n2. two\n  1. three")
         self.assertEqual(html("> held _back_"), "<blockquote>held <i>back</i></blockquote>")
         self.assertEqual(html("see [the PR](https://x.test/p?a=1&b=2)"),
                          'see <a href="https://x.test/p?a=1&amp;b=2">the PR</a>')
+
+    def test_lists_keep_numbers_on_retry_and_restart_at_each_heading(self):
+        source = "**Open**\n- First\n\n- Second\n  • Detail\n- Third\n**Next**\n- Act\n7) Original\n- Last"
+        rich, plain = chat.format_message(source)[0]
+        points = "1. First\n\n2. Second\n  1. Detail\n3. Third"
+        self.assertEqual(rich, "<b>Open</b>\n" + points + "\n<b>Next</b>\n1. Act\n7. Original\n8. Last")
+        self.assertIn(points, plain)
+        self.assertIn("7. Original\n8. Last", plain)
+        self.assertEqual(html("```\n- literal\n```"), "<pre><code>- literal</code></pre>")
 
     def test_what_is_not_formatting_stays_as_written_and_is_escaped(self):
         self.assertEqual(html("fix_login_flow v1.2.3: 3 * 4 < 5 & a_b_c"),
@@ -50,9 +59,9 @@ class Formatting(unittest.TestCase):
         self.assertEqual(html("```sh\necho <x> *y*\n```"),
                          '<pre><code class="language-sh">echo &lt;x&gt; *y*</code></pre>')
 
-    def test_a_table_becomes_aligned_columns(self):
+    def test_a_table_stacks_labeled_fields_for_a_phone(self):
         self.assertEqual(html("| Item | Phase |\n|---|:--|\n| #12 **auth** | review |\n| #3 | build |"),
-                         "<pre>Item      Phase\n#12 auth  review\n#3        build</pre>")
+                         "1. <b>Item</b>  #12 <b>auth</b>\n<b>Phase</b>  review\n\n2. <b>Item</b>  #3\n<b>Phase</b>  build")
 
     def test_a_long_message_goes_in_parts_cut_between_blocks(self):
         line = "word " * 150
