@@ -568,6 +568,10 @@ def ready():
     return [_row("the AI tool", "ok", "Codex %s, signed in" % version.stdout.strip())]
 
 
+def ensure_worker_ready(check=False):
+    return ready()
+
+
 def update(check=False):
     what = "the AI tool's version"
     if check:
@@ -696,6 +700,125 @@ def install_hooks(check=False):
     data["hooks"] = merged
     _save_json(path, data)
     return [_row(what, "changed", "wired in %s (every other hook left as it was)" % path)]
+
+
+def _matches_tool(matcher, tool_name):
+    if matcher in (None, "", "*"):
+        return True
+    try:
+        return bool(re.fullmatch(str(matcher), tool_name))
+    except re.error:
+        return str(matcher) == tool_name
+
+
+def project_skills(checkout):
+    """Project-local skills stored in Codex's native workspace roots."""
+    found = {}
+    for rel in (os.path.join(".codex", "skills"), os.path.join(".agents", "skills")):
+        folder = os.path.join(checkout, rel)
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            if name in found or name.startswith("."):
+                continue
+            skill_dir = os.path.join(folder, name)
+            if os.path.isfile(os.path.join(skill_dir, "SKILL.md")):
+                found[name] = os.path.realpath(skill_dir)
+    return found
+
+
+def project_shell_hooks(checkout):
+    """Shell-command (`Bash`) hooks declared in `<checkout>/.codex/hooks.json`."""
+    found, seen = [], set()
+    path = os.path.join(checkout, ".codex", "hooks.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return found
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    if not isinstance(hooks, dict):
+        return found
+    for event in ("PreToolUse", "PostToolUse"):
+        groups = hooks.get(event)
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            if not isinstance(group, dict) or not _matches_tool(group.get("matcher"), "Bash"):
+                continue
+            for hook in group.get("hooks") or []:
+                if not isinstance(hook, dict) or hook.get("type", "command") != "command":
+                    continue
+                cmd = hook.get("command")
+                if not isinstance(cmd, str) or not cmd.strip() or OUR_HOOK.search(cmd):
+                    continue
+                key = (event, cmd)
+                if key not in seen:
+                    seen.add(key)
+                    found.append({"event": event, "command": cmd})
+    return found
+
+
+def sync_project_skills(slug, checkout, skills, check=False):
+    """Symlink non-native project-local skills into `$CODEX_HOME/skills/`,
+    pruning only stale symlinks pointing into `checkout`."""
+    native = project_skills(checkout)
+    wanted = {name: os.path.realpath(src) for name, src in sorted(skills.items()) if name not in native}
+    folder = os.path.join(_config_dir(), "skills")
+    prefix = os.path.realpath(checkout) + os.sep
+    stale = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if name.startswith("."):
+            continue
+        link = os.path.join(folder, name)
+        if name not in wanted and os.path.islink(link) and os.path.realpath(link).startswith(prefix):
+            stale.append(name)
+    if not wanted and not stale:
+        return []
+    linked, made, taken = 0, [], []
+    for name, source in wanted.items():
+        link = os.path.join(folder, name)
+        if os.path.islink(link):
+            target = os.path.realpath(link)
+            if target == source:
+                linked += 1
+                continue
+            if not target.startswith(prefix):
+                taken.append(name)
+                continue
+        elif os.path.lexists(link):
+            taken.append(name)
+            continue
+        made.append(name)
+        if not check:
+            os.makedirs(folder, exist_ok=True)
+            if os.path.islink(link):
+                os.unlink(link)
+            os.symlink(source, link)
+    if not check:
+        for name in stale:
+            os.unlink(os.path.join(folder, name))
+    what = "the project's skills"
+    rows = []
+    if made or stale:
+        parts = []
+        if made:
+            parts.append("%s %d in %s" % ("would link" if check else "linked", len(made), folder))
+        if stale:
+            parts.append("%s %d removed from project" % ("would remove" if check else "removed", len(stale)))
+        rows.append(_row(what, "would" if check else "changed", "%s; %d were in place" % (", ".join(parts), linked)))
+    elif linked:
+        rows.append(_row(what, "ok", "%d linked in %s" % (linked, folder)))
+    if taken:
+        rows.append(_row("project skills by the same name", "warn",
+                         "%s already holds %s: project copy not linked" % (folder, ", ".join(taken))))
+    return rows
+
+
+def sync_project_hooks(slug, checkout, shell_hooks, check=False):
+    """Codex loads `.codex/hooks.json` natively per checkout; global hooks are
+    not mutated with project-specific hooks."""
+    return []
 
 
 def prepare_channel(name, check=False):

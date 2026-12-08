@@ -30,9 +30,14 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 | `watch_hint(name)` | What a person types to watch a session. |
 | `channel(name)` | `{"state_dir": …, "needs": […]}`: where this tool's bridge for that chat channel keeps its state, and the programs the bridge needs on the machine, each as `{"program", "packages"}` with the package that provides it in each package manager. Raise `RuntimeError` for a channel it cannot bridge. |
 | `ready()` | Is the tool installed on this machine, and signed in? Rows (below). |
+| `ensure_worker_ready(check=False)` | Is the tool ready to spawn headless background workers on this machine? Installs its CLI when missing and supported. Rows. |
 | `update(check=False)` | Bring the tool to its latest version. Rows. A failure is a `warn`, never a stop. |
 | `install_skills(skills, check=False)` | Make each of Zuuba's skills (`{name: folder}`: the manager's and every shipped playbook) one this tool offers on this machine, in every project and every worktree, without copying it. Never replace a skill of the user's own. Rows. |
 | `install_hooks(check=False)` | Wire the wrappers in `hooks/` into this tool on this machine, leaving every hook that is not Zuuba's as it was. Rows. |
+| `project_skills(checkout)` | Discover project-local skills (`{name: folder}`) living in this tool's native workspace folder inside `checkout`. |
+| `project_shell_hooks(checkout)` | Discover project-local shell-command hooks (`[{"event", "command"}]`) declared in this tool's native workspace hook config inside `checkout`. |
+| `sync_project_skills(slug, checkout, skills, check=False)` | Expose non-native project-local skills from other tools to this tool without copying files or touching the repository's working tree. Rows (empty when nothing applies). |
+| `sync_project_hooks(slug, checkout, shell_hooks, check=False)` | Adapt non-native project-local shell hooks from other tools to this tool, scoped strictly to `checkout` and its worktrees, without touching the repository's working tree. Rows (empty when nothing applies). |
 | `prepare_channel(name, check=False)` | Make the bridge for that chat channel ready, and switched off for every session: the manager's session alone switches it on (`start`), so one session reads the channel and never two. Rows. |
 | `link_machines(check=False)` | Let a session on another of the user's machines message a session on this one. Rows. |
 

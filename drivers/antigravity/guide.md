@@ -22,8 +22,10 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 ## Playbooks, instructions and guards
 
 - `zuuba up` installs a single live plugin at `~/.gemini/config/plugins/zuuba/` (`plugin.json`, symlinked `skills/`, and root `hooks.json`), leaving user-owned skills and `~/.gemini/config/hooks.json` untouched.
+- When a project keeps project-local skills or shell hooks under another AI tool's folder (such as `.claude/skills/` or `.claude/settings.json`), `zuuba up` also maintains a per-project plugin at `~/.gemini/config/plugins/zuuba-project-<slug>/` with symlinked project skills and `project_hook.py`-adapted `run_command` hooks scoped strictly to that checkout and its git worktrees.
+- When Antigravity is configured as a worker or fallback driver, `zuuba up` checks for the `agy` CLI (on `PATH` or `~/.local/bin/agy`) and installs it from `https://antigravity.google/cli/install.sh` when missing.
 - Antigravity reads `GEMINI.md` and `AGENTS.md` in a project.
-- Two hooks in `drivers/antigravity/hooks/` run via the plugin: `PreToolUse` on the shell command tool checks `gh pr merge` through `zuuba review check`, and `SessionStart` triggers `zuuba worktrees clean` in the background.
+- Three hooks in `drivers/antigravity/hooks/` run via the plugins: `PreToolUse` on `run_command` checks `gh pr merge` through `zuuba review check`, `SessionStart` triggers `zuuba worktrees clean` in the background, and `project_hook.py` adapts project-local shell hooks scoped to the project's checkout and worktrees.
 
 ## Models and effort
 

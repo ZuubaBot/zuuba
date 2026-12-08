@@ -449,5 +449,212 @@ class ProviderSwitchingAndFailover(unittest.TestCase):
         self.assertIn("codex", a.run("provider", "status").json["cooldowns"])
 
 
+class ProjectSyncAndWorkerCli(unittest.TestCase):
+    def setUp(self):
+        self.box = with_all_tools(stand_ins(k.Box(k.tmp(self, "zuuba-sync-"), k.ROOT, "maca")))
+
+    def test_antigravity_binary_detects_local_bin_and_ensure_worker_ready_installs_cli(self):
+        os.unlink(os.path.join(self.box.bin, "agy"))
+        would = call(self.box, "antigravity", "ensure_worker_ready", True)
+        self.assertEqual(would[0]["state"], "would")
+        self.assertFalse(os.path.exists(user(self.box, ".local", "bin", "agy")))
+
+        installer = os.path.join(self.box.dir, "install-agy.sh")
+        with open(installer, "w") as fh:
+            fh.write(
+                "#!/bin/sh\n"
+                "mkdir -p \"$HOME/.local/bin\"\n"
+                "cat > \"$HOME/.local/bin/agy\" <<'EOF'\n"
+                "#!/bin/sh\n"
+                "echo 'agy 2.1.0-local'\n"
+                "EOF\n"
+                "chmod +x \"$HOME/.local/bin/agy\"\n"
+            )
+        os.chmod(installer, 0o755)
+        done = call(self.box, "antigravity", "ensure_worker_ready", False, ZUUBA_AGY_INSTALLER=installer)
+        self.assertEqual(done[0]["state"], "changed", done)
+        self.assertIn("2.1.0-local", done[0]["found"])
+        self.assertEqual(call(self.box, "antigravity", "binary"), user(self.box, ".local", "bin", "agy"))
+        again = call(self.box, "antigravity", "ensure_worker_ready", False, ZUUBA_AGY_INSTALLER=installer)
+        self.assertEqual(again[0]["state"], "ok", again)
+
+    def test_project_hook_adapter_scopes_to_checkout_and_worktree_and_translates_deny(self):
+        base = k.tmp(self, "zuuba-phook-")
+        repo = os.path.join(base, "repo")
+        wt = os.path.join(base, "wt")
+        other = os.path.join(base, "other")
+        os.makedirs(repo)
+        os.makedirs(other)
+        for cmd in (
+            ["git", "-C", repo, "init", "-q"],
+            ["git", "-C", repo, "config", "user.email", "t@example.com"],
+            ["git", "-C", repo, "config", "user.name", "Test"],
+        ):
+            subprocess.run(cmd, check=True)
+        hook_script = os.path.join(repo, ".claude", "hooks", "gate.sh")
+        os.makedirs(os.path.dirname(hook_script), exist_ok=True)
+        with open(hook_script, "w") as fh:
+            fh.write(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "data = json.load(sys.stdin)\n"
+                "cmd = (data.get('tool_input') or {}).get('command', '')\n"
+                "if 'pnpm test' in cmd:\n"
+                "    sys.stderr.write('BLOCKED in ' + os.environ.get('CLAUDE_PROJECT_DIR', ''))\n"
+                "    sys.exit(2)\n"
+            )
+        os.chmod(hook_script, 0o755)
+        subprocess.run(["git", "-C", repo, "add", "."], check=True)
+        subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", "feat/x", wt], check=True)
+
+        cfg_path = os.path.join(base, "project_hooks.json")
+        with open(cfg_path, "w") as fh:
+            json.dump({
+                "checkout": repo,
+                "hooks": {
+                    "PreToolUse": ['"$CLAUDE_PROJECT_DIR"/.claude/hooks/gate.sh'],
+                    "PostToolUse": ['"$CLAUDE_PROJECT_DIR"/.claude/hooks/gate.sh'],
+                },
+            }, fh)
+        adapter = os.path.join(k.ROOT, "drivers", "antigravity", "hooks", "project_hook.py")
+
+        def run_adapter(event_name, cwd, command):
+            payload = json.dumps({
+                "hookEventName": event_name,
+                "conversationId": "conv-1",
+                "cwd": cwd,
+                "toolCall": {"name": "run_command", "args": {"CommandLine": command}},
+            })
+            return subprocess.run([sys.executable, adapter, "--config", cfg_path],
+                                  input=payload, capture_output=True, text=True)
+
+        # Blocked in main checkout
+        p1 = run_adapter("PreToolUse", repo, "pnpm test")
+        self.assertEqual(p1.returncode, 0)
+        d1 = json.loads(p1.stdout)
+        self.assertEqual(d1["decision"], "deny")
+        self.assertIn(os.path.realpath(repo), d1["reason"])
+
+        # Blocked in linked git worktree, with CLAUDE_PROJECT_DIR pointed at the worktree
+        p2 = run_adapter("PreToolUse", wt, "pnpm test")
+        self.assertEqual(p2.returncode, 0)
+        d2 = json.loads(p2.stdout)
+        self.assertEqual(d2["decision"], "deny")
+        self.assertIn(os.path.realpath(wt), d2["reason"])
+
+        # Allowed command passes through with empty stdout
+        p3 = run_adapter("PreToolUse", repo, "ls -la")
+        self.assertEqual((p3.returncode, p3.stdout), (0, ""))
+
+        # Unrelated directory is completely unaffected
+        p4 = run_adapter("PreToolUse", other, "pnpm test")
+        self.assertEqual((p4.returncode, p4.stdout), (0, ""))
+
+        # PostToolUse returns empty JSON object
+        p5 = run_adapter("PostToolUse", repo, "ls -la")
+        self.assertEqual((p5.returncode, json.loads(p5.stdout)), (0, {}))
+
+    def test_up_syncs_project_skills_and_deduped_hooks_and_installs_worker_cli(self):
+        w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"]})
+        a = with_all_tools(machine(w))
+        os.unlink(os.path.join(a.bin, "agy"))
+        # Pretend Antigravity desktop config dir exists without agy CLI
+        os.makedirs(user(a, ".gemini", "config"), exist_ok=True)
+
+        # Seed project-local skills and shell hooks in the demo repo
+        for rel, content in (
+            (".claude/skills/my-deploy/SKILL.md", "---\nname: my-deploy\n---\n"),
+            (".claude/skills/helper-only/notes.txt", "not a skill\n"),
+            (".claude/skills/ship/SKILL.md", "should not shadow zuuba shipped skill\n"),
+            (".claude/settings.json", json.dumps({
+                "hooks": {
+                    "PreToolUse": [
+                        {"matcher": "Bash", "hooks": [{"type": "command", "command": '"$CLAUDE_PROJECT_DIR"/.claude/hooks/gate.sh'}]},
+                        {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": '"$CLAUDE_PROJECT_DIR"/.claude/hooks/agent.sh'}]},
+                    ],
+                    "PostToolUse": [
+                        {"matcher": "Bash", "hooks": [{"type": "command", "command": '"$CLAUDE_PROJECT_DIR"/.claude/hooks/gate.sh'}]},
+                    ],
+                }
+            })),
+            (".codex/hooks.json", json.dumps({
+                "hooks": {
+                    "PreToolUse": [
+                        {"matcher": "Bash", "hooks": [{"type": "command", "command": "./.claude/hooks/gate.sh"}]},
+                    ],
+                }
+            })),
+        ):
+            full = os.path.join(a.repo, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as fh:
+                fh.write(content)
+
+        # --check previews everything without mutating disk
+        chk = a.at(T0, "up", "--check", "--name", "maca")
+        chk_rows = rows(chk)
+        self.assertEqual(chk_rows["the AI tool's CLI (antigravity)"]["state"], "would")
+        self.assertEqual(chk_rows["the project's skills (antigravity)"]["state"], "would")
+        self.assertEqual(chk_rows["the project's skills (codex)"]["state"], "would")
+        self.assertEqual(chk_rows["the project's shell hooks (antigravity)"]["state"], "would")
+        self.assertFalse(os.path.exists(user(a, ".gemini", "config", "plugins", "zuuba-project-demo")))
+
+        # Real run with stubbed installer installs agy CLI + project skills + deduped hooks
+        installer = os.path.join(a.dir, "install-agy.sh")
+        with open(installer, "w") as fh:
+            fh.write(
+                "#!/bin/sh\n"
+                "mkdir -p \"$HOME/.local/bin\"\n"
+                "cat > \"$HOME/.local/bin/agy\" <<'EOF'\n"
+                "#!/bin/sh\n"
+                "echo 'agy 2.1.0-installed'\n"
+                "EOF\n"
+                "chmod +x \"$HOME/.local/bin/agy\"\n"
+            )
+        os.chmod(installer, 0o755)
+
+        a.env["ZUUBA_AGY_INSTALLER"] = installer
+        r = a.at(T0, "up", "--name", "maca")
+        self.assertEqual(r.status, 0, r)
+        r_rows = rows(r)
+        self.assertEqual(r_rows["the AI tool's CLI (antigravity)"]["state"], "changed")
+        self.assertEqual(r_rows["the project's skills (antigravity)"]["state"], "changed")
+        self.assertEqual(r_rows["the project's skills (codex)"]["state"], "changed")
+        self.assertEqual(r_rows["the project's shell hooks (antigravity)"]["state"], "changed")
+
+        pdir = user(a, ".gemini", "config", "plugins", "zuuba-project-demo")
+        self.assertTrue(os.path.isfile(os.path.join(pdir, "plugin.json")))
+        self.assertEqual(os.path.realpath(os.path.join(pdir, "skills", "my-deploy")),
+                         os.path.realpath(os.path.join(a.repo, ".claude", "skills", "my-deploy")))
+        self.assertFalse(os.path.lexists(os.path.join(pdir, "skills", "helper-only")))
+        self.assertFalse(os.path.lexists(os.path.join(pdir, "skills", "ship")))
+        self.assertEqual(os.path.realpath(user(a, ".codex", "skills", "my-deploy")),
+                         os.path.realpath(os.path.join(a.repo, ".claude", "skills", "my-deploy")))
+        self.assertFalse(os.path.lexists(user(a, ".claude", "skills", "my-deploy")))
+        with open(os.path.join(pdir, "project_hooks.json")) as fh:
+            ph = json.load(fh)
+        self.assertEqual(len(ph["hooks"]["PreToolUse"]), 1)
+        self.assertEqual(len(ph["hooks"]["PostToolUse"]), 1)
+        self.assertIn("gate.sh", ph["hooks"]["PreToolUse"][0])
+
+        # Second run is idempotent (all ok)
+        r2 = a.at(T0, "up", "--name", "maca")
+        self.assertEqual(r2.status, 0, r2)
+        r2_rows = rows(r2)
+        self.assertEqual(r2_rows["the AI tool's CLI (antigravity)"]["state"], "ok")
+        self.assertEqual(r2_rows["the project's skills (antigravity)"]["state"], "ok")
+        self.assertEqual(r2_rows["the project's skills (codex)"]["state"], "ok")
+        self.assertEqual(r2_rows["the project's shell hooks (antigravity)"]["state"], "ok")
+
+        # Removing the project skill prunes stale symlinks on next up
+        os.unlink(os.path.join(a.repo, ".claude", "skills", "my-deploy", "SKILL.md"))
+        os.rmdir(os.path.join(a.repo, ".claude", "skills", "my-deploy"))
+        r3 = a.at(T0, "up", "--name", "maca")
+        self.assertEqual(r3.status, 0, r3)
+        self.assertFalse(os.path.lexists(os.path.join(pdir, "skills", "my-deploy")))
+        self.assertFalse(os.path.lexists(user(a, ".codex", "skills", "my-deploy")))
+
+
 if __name__ == "__main__":
     unittest.main()

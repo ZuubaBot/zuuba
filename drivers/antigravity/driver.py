@@ -9,7 +9,8 @@ logs. The engine calls the functions listed in drivers/README.md and nothing
 else.
 
 Settings (environment):
-  ZUUBA_AGY                 the agy binary (default: `agy` on PATH)
+  ZUUBA_AGY                 the agy binary (default: `agy` on PATH or ~/.local/bin/agy)
+  ZUUBA_AGY_INSTALLER       optional shell script overriding the official agy installer (tests)
   ANTIGRAVITY_CONFIG_DIR    Antigravity's global config dir (default ~/.gemini/config)
   ZUUBA_ANTIGRAVITY_DATA    where brain transcripts live (default ~/.gemini/antigravity
                             and ~/.gemini/antigravity-cli)
@@ -40,6 +41,8 @@ from urllib.parse import unquote, urlsplit
 NAME = "antigravity"
 
 DESKTOP_APP = "/Applications/Antigravity.app"
+CLI_INSTALL_URL = "https://antigravity.google/cli/install.sh"
+OUR_HOOK = re.compile(r"drivers/[^/]+/hooks/|project_hook\.py")
 
 INSTRUCTION_FILES = ("GEMINI.md", "AGENTS.md")
 
@@ -116,7 +119,13 @@ def binary():
     override = os.environ.get("ZUUBA_AGY")
     if override:
         return override
-    return shutil.which("agy") or "agy"
+    found = shutil.which("agy")
+    if found:
+        return found
+    local = os.path.expanduser("~/.local/bin/agy")
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    return "agy"
 
 
 def _has_cli():
@@ -736,6 +745,41 @@ def ready():
     return [_row("the AI tool", "todo", "Antigravity is not installed (no agy on PATH): install it, then run this again")]
 
 
+def ensure_worker_ready(check=False):
+    """Ensure Antigravity can spawn headless background workers via the `agy`
+    CLI (ephemeral session language-server env vars are not available to the
+    background manager or job runner). Installs `agy` when missing."""
+    what = "the AI tool's CLI"
+    if _has_cli():
+        version = _run(["--version"])
+        if version.returncode != 0:
+            return [_row(what, "failed", "Antigravity CLI is installed but will not start: " + _last_line(version))]
+        return [_row(what, "ok", "Antigravity CLI %s (%s)" % (version.stdout.strip(), binary()))]
+    if check:
+        return [_row(what, "would", "Antigravity CLI (agy) is not installed (needed for headless workers/failover; "
+                                    "would install via %s)" % CLI_INSTALL_URL)]
+    installer = os.environ.get("ZUUBA_AGY_INSTALLER")
+    if installer:
+        cmd = ["/bin/sh", installer]
+    elif shutil.which("curl") and shutil.which("bash"):
+        cmd = ["bash", "-c", "curl -fsSL %s | bash" % CLI_INSTALL_URL]
+    else:
+        return [_row(what, "todo", "Antigravity CLI (agy) is missing and curl/bash are unavailable: "
+                                   "install it from %s, then run this again" % CLI_INSTALL_URL)]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return [_row(what, "warn", "could not install Antigravity CLI automatically (%s); headless failover needs "
+                                   "`agy` — run: curl -fsSL %s | bash" % (e, CLI_INSTALL_URL))]
+    if p.returncode == 0 and _has_cli():
+        version = _run(["--version"])
+        ver = version.stdout.strip() if version.returncode == 0 else "installed"
+        return [_row(what, "changed", "installed Antigravity CLI (%s) at %s; run `agy` once if not yet signed in"
+                                      % (ver, binary()))]
+    return [_row(what, "warn", "could not install Antigravity CLI automatically (%s); headless failover needs "
+                               "`agy` — run: curl -fsSL %s | bash" % (_last_line(p), CLI_INSTALL_URL))]
+
+
 def update(check=False):
     what = "the AI tool's version"
     if not _has_cli():
@@ -842,6 +886,225 @@ def install_hooks(check=False):
         return [_row(what, "would", "not wired in %s (would write Zuuba's plugin hooks)" % path)]
     _save_json(path, wanted)
     return [_row(what, "changed", "wired in %s (user hooks untouched)" % path)]
+
+
+def _matches_tool(matcher, tool_name):
+    if matcher in (None, "", "*"):
+        return True
+    try:
+        return bool(re.fullmatch(str(matcher), tool_name))
+    except re.error:
+        return str(matcher) == tool_name
+
+
+def project_skills(checkout):
+    """Project-local skills stored in Antigravity's native workspace roots."""
+    found = {}
+    for rel in (os.path.join(".agents", "skills"), os.path.join(".agent", "skills")):
+        folder = os.path.join(checkout, rel)
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            if name in found or name.startswith("."):
+                continue
+            skill_dir = os.path.join(folder, name)
+            if os.path.isfile(os.path.join(skill_dir, "SKILL.md")):
+                found[name] = os.path.realpath(skill_dir)
+    return found
+
+
+def project_shell_hooks(checkout):
+    """Shell-command (`run_command`) hooks declared in Antigravity workspace configs."""
+    found, seen = [], set()
+    for rel in (os.path.join(".agents", "hooks.json"), os.path.join(".agent", "hooks.json")):
+        path = os.path.join(checkout, rel)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for spec in data.values():
+            if not isinstance(spec, dict) or spec.get("enabled") is False:
+                continue
+            for event in ("PreToolUse", "PostToolUse"):
+                groups = spec.get(event)
+                if not isinstance(groups, list):
+                    continue
+                for group in groups:
+                    if not isinstance(group, dict) or not _matches_tool(group.get("matcher"), "run_command"):
+                        continue
+                    for hook in group.get("hooks") or []:
+                        if not isinstance(hook, dict) or hook.get("type", "command") != "command":
+                            continue
+                        cmd = hook.get("command")
+                        if not isinstance(cmd, str) or not cmd.strip() or OUR_HOOK.search(cmd):
+                            continue
+                        key = (event, cmd)
+                        if key not in seen:
+                            seen.add(key)
+                            found.append({"event": event, "command": cmd})
+    return found
+
+
+def _project_plugin_dir(slug):
+    safe = re.sub(r"[^a-z0-9._-]", "-", str(slug or "project").lower()).strip("-") or "project"
+    return os.path.join(_config_dir(), "plugins", "zuuba-project-%s" % safe)
+
+
+def _project_manifest(slug):
+    safe = re.sub(r"[^a-z0-9._-]", "-", str(slug or "project").lower()).strip("-") or "project"
+    return {
+        "name": "zuuba-project-%s" % safe,
+        "displayName": "Zuuba (%s)" % slug,
+        "version": "1.0.0",
+        "description": "Project skills and adapted shell hooks synced by Zuuba for %s." % slug,
+    }
+
+
+def _ensure_project_manifest(slug, check):
+    pdir = _project_plugin_dir(slug)
+    path = os.path.join(pdir, "plugin.json")
+    wanted = _project_manifest(slug)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            current = json.load(fh)
+    except (OSError, ValueError):
+        current = None
+    if current == wanted:
+        return False
+    if not check:
+        _save_json(path, wanted)
+    return True
+
+
+def _prune_empty_project_plugin(slug):
+    pdir = _project_plugin_dir(slug)
+    if not os.path.isdir(pdir):
+        return
+    skills_dir = os.path.join(pdir, "skills")
+    has_skills = os.path.isdir(skills_dir) and any(os.listdir(skills_dir))
+    has_hooks = os.path.isfile(os.path.join(pdir, "hooks.json"))
+    if not has_skills and not has_hooks:
+        shutil.rmtree(pdir, ignore_errors=True)
+
+
+def sync_project_skills(slug, checkout, skills, check=False):
+    """Expose non-native project-local skills in a dedicated per-project
+    Antigravity plugin (`~/.gemini/config/plugins/zuuba-project-<slug>/skills/`)."""
+    native = project_skills(checkout)
+    wanted = {name: os.path.realpath(src) for name, src in sorted(skills.items()) if name not in native}
+    pdir = _project_plugin_dir(slug)
+    folder = os.path.join(pdir, "skills")
+    user_skills = os.path.join(_config_dir(), "skills")
+    existing = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    stale = [n for n in existing if n not in wanted and os.path.islink(os.path.join(folder, n))]
+    if not wanted and not stale:
+        return []
+    manifest_changed = _ensure_project_manifest(slug, check) if wanted else False
+    linked, made, taken = 0, [], []
+    for name, source in wanted.items():
+        if os.path.lexists(os.path.join(user_skills, name)):
+            taken.append(name)
+            continue
+        link = os.path.join(folder, name)
+        if os.path.islink(link) and os.path.realpath(link) == source:
+            linked += 1
+            continue
+        if os.path.lexists(link) and not os.path.islink(link):
+            taken.append(name)
+            continue
+        made.append(name)
+        if not check:
+            os.makedirs(folder, exist_ok=True)
+            if os.path.islink(link):
+                os.unlink(link)
+            os.symlink(source, link)
+    if not check:
+        for name in stale:
+            os.unlink(os.path.join(folder, name))
+        if not wanted and os.path.isdir(folder) and not os.listdir(folder):
+            os.rmdir(folder)
+        _prune_empty_project_plugin(slug)
+    what = "the project's skills"
+    rows = []
+    if made or stale or manifest_changed:
+        parts = []
+        if made:
+            parts.append("%s %d in %s" % ("would link" if check else "linked", len(made), folder))
+        if stale:
+            parts.append("%s %d removed from project" % ("would remove" if check else "removed", len(stale)))
+        if manifest_changed and not parts:
+            parts.append("%s plugin manifest in %s" % ("would write" if check else "wrote", pdir))
+        rows.append(_row(what, "would" if check else "changed", "%s; %d were in place" % (", ".join(parts), linked)))
+    elif linked:
+        rows.append(_row(what, "ok", "%d linked in %s" % (linked, folder)))
+    if taken:
+        rows.append(_row("project skills by the same name", "warn",
+                         "%s already holds %s: project copy not linked" % (user_skills, ", ".join(taken))))
+    return rows
+
+
+def sync_project_hooks(slug, checkout, shell_hooks, check=False):
+    """Adapt non-native project shell hooks for Antigravity via `project_hook.py`
+    inside `~/.gemini/config/plugins/zuuba-project-<slug>/`, scoped to `checkout`
+    and its git worktrees."""
+    native_cmds = {(h["event"], h["command"]) for h in project_shell_hooks(checkout)}
+    grouped = {}
+    for item in shell_hooks or []:
+        event, cmd = item.get("event"), item.get("command")
+        if event not in ("PreToolUse", "PostToolUse") or not isinstance(cmd, str) or not cmd.strip():
+            continue
+        if (event, cmd) in native_cmds:
+            continue
+        bucket = grouped.setdefault(event, [])
+        if cmd not in bucket:
+            bucket.append(cmd)
+    pdir = _project_plugin_dir(slug)
+    hooks_path = os.path.join(pdir, "hooks.json")
+    cfg_path = os.path.join(pdir, "project_hooks.json")
+    what = "the project's shell hooks"
+    if not grouped:
+        if not (os.path.exists(hooks_path) or os.path.exists(cfg_path)):
+            return []
+        if check:
+            return [_row(what, "would", "would remove stale adapted hooks in %s" % pdir)]
+        for p in (hooks_path, cfg_path):
+            if os.path.exists(p):
+                os.unlink(p)
+        _prune_empty_project_plugin(slug)
+        return [_row(what, "changed", "removed stale adapted hooks in %s" % pdir)]
+    adapter = os.path.join(HERE, "hooks", "project_hook.py")
+    wanted_cfg = {"checkout": os.path.realpath(checkout), "hooks": grouped}
+    adapter_cmd = '"%s" --config "%s"' % (adapter, cfg_path)
+    hook_spec = {}
+    for event in ("PreToolUse", "PostToolUse"):
+        if event in grouped:
+            hook_spec[event] = [{
+                "matcher": "run_command",
+                "hooks": [{"type": "command", "command": adapter_cmd, "timeout": 60}],
+            }]
+    wanted_hooks = {"zuuba-project-shell-hooks": hook_spec}
+    try:
+        with open(cfg_path, encoding="utf-8") as fh:
+            cur_cfg = json.load(fh)
+    except (OSError, ValueError):
+        cur_cfg = None
+    try:
+        with open(hooks_path, encoding="utf-8") as fh:
+            cur_hooks = json.load(fh)
+    except (OSError, ValueError):
+        cur_hooks = None
+    manifest_changed = _ensure_project_manifest(slug, check)
+    total = sum(len(v) for v in grouped.values())
+    if cur_cfg == wanted_cfg and cur_hooks == wanted_hooks and not manifest_changed:
+        return [_row(what, "ok", "%d adapted in %s" % (total, hooks_path))]
+    if check:
+        return [_row(what, "would", "would adapt %d in %s" % (total, hooks_path))]
+    _save_json(cfg_path, wanted_cfg)
+    _save_json(hooks_path, wanted_hooks)
+    return [_row(what, "changed", "adapted %d in %s" % (total, hooks_path))]
 
 
 def prepare_channel(name, check=False):

@@ -32,7 +32,9 @@ INTERFACE = {
     "ai_tool": ("sessions", "start", "resume", "stop", "asking", "final_message", "is_quota_error", "spend",
                 "playbook_prompt", "watch_hint", "channel",
                 # what a machine needs before a session there can be Zuuba's (up.py)
-                "ready", "update", "install_skills", "install_hooks", "prepare_channel", "link_machines"),
+                "ready", "ensure_worker_ready", "update", "install_skills", "install_hooks",
+                "project_skills", "project_shell_hooks", "sync_project_skills", "sync_project_hooks",
+                "prepare_channel", "link_machines"),
     "chat_channel": ("pair", "owner", "ensure_access", "notify", "send",
                      "secret_status", "save_secret", "instructions"),
     "machine": ("free_memory_percent", "keep_awake", "python_for_jobs", "install_job",

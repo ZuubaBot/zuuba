@@ -207,11 +207,45 @@ def update_self(args):
 
 # --- the steps ---------------------------------------------------------------------
 
+def worker_ai_tools(run):
+    """Non-primary AI tool drivers configured to run headless workers via job
+    overrides or the failover chain."""
+    if not run.ctx:
+        return []
+    primary = getattr(run.ai, "NAME", None)
+    names = []
+    ai_cfg = run.ctx.profile.get("ai_tool") or {}
+    for job in (ai_cfg.get("jobs") or {}).values():
+        d = job.get("driver") if isinstance(job, dict) else None
+        if d and d != primary and d not in names:
+            names.append(d)
+    for d in ai_cfg.get("fallback") or ():
+        if d and d != primary and d not in names:
+            names.append(d)
+    return [(name, run.ctx.driver(name)) for name in names]
+
+
 def step_tools(run):
     rows = list(run.ai.ready())
+    seen = {r["what"] for r in rows}
+    if not any(r["state"] in ("failed", "todo") for r in rows):
+        for r in run.ai.ensure_worker_ready(run.check):
+            if r["what"] not in seen:
+                rows.append(r)
+                seen.add(r["what"])
     ok, why = codehost.ready(run.checkout)
     rows.append(row("the code host's tool", "ok" if ok else "todo", "installed and signed in" if ok else why))
     run.add("tools", rows, stop_on=("failed", "todo"))
+    if run.stopped:
+        return
+    extra_rows = []
+    for name, drv in worker_ai_tools(run):
+        for r in _tag_rows(drv.ensure_worker_ready(run.check), name):
+            if r["state"] in ("todo", "failed"):
+                r = dict(r, state="warn")
+            extra_rows.append(r)
+    if extra_rows:
+        run.add("tools", extra_rows, stop_on=())
 
 
 def step_updates(run, own):
@@ -256,6 +290,9 @@ def extra_ai_tools(run):
     synced on this machine: any driver referenced by the project profile
     (job overrides or `also_install`), plus any other shipped AI tool that is
     already installed and ready here."""
+    cached = getattr(run, "_extra_ai_tools", None)
+    if cached is not None:
+        return cached
     primary = getattr(run.ai, "NAME", None)
     names = []
     if run.ctx:
@@ -272,25 +309,96 @@ def extra_ai_tools(run):
             continue
         if status and status[0].get("state") == "ok":
             names.append(name)
-    return [(name, run.ctx.driver(name) if run.ctx else load_driver(name, "ai_tool")) for name in names]
+    result = [(name, run.ctx.driver(name) if run.ctx else load_driver(name, "ai_tool")) for name in names]
+    run._extra_ai_tools = result
+    return result
 
 
 def _tag_rows(rows, tool_name):
     return [dict(r, what="%s (%s)" % (r["what"], tool_name)) for r in rows]
 
 
+def _normalize_hook_cmd(command, checkout):
+    text = str(command or "").strip()
+    if checkout:
+        real = os.path.realpath(checkout)
+        text = text.replace('"%s"/' % real, "").replace("%s/" % real, "")
+    text = re.sub(r'^"?\$\{?[A-Z0-9_]+\}?"?/', "", text)
+    text = re.sub(r"^\./", "", text)
+    return text.strip()
+
+
+def _project_slug(run):
+    if run.ctx:
+        return run.ctx.slug
+    return os.path.basename(os.path.realpath(run.checkout)) or "project"
+
+
+def _all_shipped_ai_drivers(run):
+    """Primary driver first, then every other shipped AI tool driver, so
+    project-local skills and hooks are discovered whichever tool they live under."""
+    primary = getattr(run.ai, "NAME", None)
+    drivers = [(primary, run.ai)]
+    for name in shipped("ai_tool"):
+        if name == primary:
+            continue
+        drivers.append((name, run.ctx.driver(name) if run.ctx else load_driver(name, "ai_tool")))
+    return drivers
+
+
+def collect_project_skills(run):
+    """{name: folder} of project-local skills discovered across every shipped
+    AI tool's workspace folder, excluding names Zuuba itself ships."""
+    reserved = set(shipped_skills())
+    found = {}
+    for _name, drv in _all_shipped_ai_drivers(run):
+        for skill_name, folder in sorted(drv.project_skills(run.checkout).items()):
+            if skill_name not in reserved and skill_name not in found:
+                found[skill_name] = folder
+    return found
+
+
+def collect_project_shell_hooks(run):
+    """Project-local shell hooks discovered across every shipped AI tool's
+    workspace config, deduplicated by normalized script path."""
+    found, seen = [], set()
+    for _name, drv in _all_shipped_ai_drivers(run):
+        for item in drv.project_shell_hooks(run.checkout):
+            event = item.get("event")
+            cmd = item.get("command")
+            if event not in ("PreToolUse", "PostToolUse") or not cmd:
+                continue
+            key = (event, _normalize_hook_cmd(cmd, run.checkout))
+            if key not in seen:
+                seen.add(key)
+                found.append({"event": event, "command": cmd})
+    return found
+
+
 def step_skills(run):
     rows = list(run.ai.install_skills(shipped_skills(), run.check))
-    for name, drv in extra_ai_tools(run):
+    extras = extra_ai_tools(run)
+    for name, drv in extras:
         rows += _tag_rows(drv.install_skills(shipped_skills(), run.check), name)
+    proj_skills = collect_project_skills(run)
+    slug = _project_slug(run)
+    rows += list(run.ai.sync_project_skills(slug, run.checkout, proj_skills, run.check))
+    for name, drv in extras:
+        rows += _tag_rows(drv.sync_project_skills(slug, run.checkout, proj_skills, run.check), name)
     run.add("skills", rows)
 
 
 def step_hooks(run):
     rows = list(run.ai.install_hooks(run.check))
-    for name, drv in extra_ai_tools(run):
+    extras = extra_ai_tools(run)
+    for name, drv in extras:
         rows += _tag_rows(drv.install_hooks(run.check), name)
     rows.append(git_hooks(run.checkout, run.check))
+    proj_hooks = collect_project_shell_hooks(run)
+    slug = _project_slug(run)
+    rows += list(run.ai.sync_project_hooks(slug, run.checkout, proj_hooks, run.check))
+    for name, drv in extras:
+        rows += _tag_rows(drv.sync_project_hooks(slug, run.checkout, proj_hooks, run.check), name)
     run.add("hooks", rows)
 
 
