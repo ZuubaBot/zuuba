@@ -29,6 +29,7 @@ import re
 import time
 import uuid
 
+import delegate
 import refs
 import manager_inbox
 import session_inventory
@@ -170,6 +171,22 @@ def cmd_watch(ctx, args):
                 if status in ACTIVE_INBOX_STATUSES and time.monotonic() - last_monitor >= 60:
                     last_monitor = time.monotonic()
                     monitor_sessions(ctx, None)
+            finally:
+                lock.close()
+    elif getattr(args, "listen", False) and not args.dry_run and delegate.has_open_escalations(ctx):
+        seconds = min(ctx.stale_s, ctx.profile["machines"]["watch_minutes"] * 60)
+        deadline = started_at + max(0, seconds - 40)
+        while time.monotonic() < deadline and delegate.has_open_escalations(ctx):
+            time.sleep(min(10.0, max(0.5, deadline - time.monotonic())))
+            if time.monotonic() >= deadline:
+                return
+            lock = watch_lock(ctx)
+            if lock is None:
+                return
+            try:
+                delegate.service_remote_inbox(ctx)
+            except (OSError, RuntimeError):
+                pass
             finally:
                 lock.close()
 
@@ -347,6 +364,15 @@ def watch_once(ctx, dry_run=False):
         if ctx.profile_problem:
             notify(ctx, "Zuuba: " + ctx.profile_problem[:300] + " The last valid profile stays in force.", lease)
         cfg["profile_problem_told"] = ctx.profile_problem
+    if not dry_run:
+        # Refresh local delegation mirror and consume any cross-machine owner replies.
+        try:
+            delegate.sync_state(ctx)
+            delivered = delegate.service_remote_inbox(ctx)
+            if delivered:
+                result["replies_delivered"] = delivered
+        except (OSError, RuntimeError):
+            pass
     # Every machine whose watcher runs checks in, so a handoff can only name a
     # machine that will start the manager (a standby too: it is the usual target).
     # Include compact read-only session metadata so the active manager sees open

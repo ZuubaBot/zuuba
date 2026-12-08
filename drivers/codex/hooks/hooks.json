@@ -10,6 +10,16 @@
             "timeout": 60
           }
         ]
+      },
+      {
+        "matcher": "request_user_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/path/to/zuuba/drivers/codex/hooks/answer_hook.py\"",
+            "timeout": 240
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -20,6 +30,18 @@
             "type": "command",
             "command": "\"/path/to/zuuba/drivers/codex/hooks/session_start.py\"",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/path/to/zuuba/drivers/codex/hooks/answer_hook.py\"",
+            "timeout": 240
           }
         ]
       }

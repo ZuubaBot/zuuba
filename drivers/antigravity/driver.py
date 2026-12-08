@@ -863,6 +863,71 @@ def stop(target):
     return True
 
 
+def evaluate(prompt, cwd, model=None, effort=None, timeout=45):
+    """Run one single-turn evaluation via `agy -p` and return {"ok", "text", "error", "quota"}."""
+    if not _has_cli():
+        return {"ok": False, "text": None, "error": "Antigravity CLI (`agy`) is not installed", "quota": False}
+    cmd = [binary(), "-p", prompt, "--output-format", "json", "--disable-slash-commands"]
+    if model:
+        cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
+    if cwd:
+        cmd += ["--add-dir", os.path.realpath(cwd)]
+    env = dict(os.environ, ZUUBA_IN_EVAL="1")
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "text": None, "error": str(e), "quota": False}
+    raw_out = (p.stdout or "").strip()
+    raw_err = (p.stderr or "").strip()
+    if p.returncode != 0:
+        err = (raw_err or raw_out or ("exit %d" % p.returncode))[:400]
+        return {"ok": False, "text": None, "error": err, "quota": is_quota_error(err)}
+    text = None
+    if raw_out:
+        try:
+            data = json.loads(raw_out)
+            if isinstance(data, dict):
+                if isinstance(data.get("response"), str):
+                    text = data["response"]
+                elif isinstance(data.get("result"), dict):
+                    res = data["result"]
+                    if res.get("status") not in (None, "SUCCESS") and res.get("error"):
+                        err = str(res["error"])[:400]
+                        return {"ok": False, "text": None, "error": err, "quota": is_quota_error(err)}
+                    if isinstance(res.get("response"), str):
+                        text = res["response"]
+                elif isinstance(data.get("result"), str):
+                    text = data["result"]
+        except ValueError:
+            for line in reversed(raw_out.splitlines()):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    if row.get("event") == "result" and isinstance(row.get("result"), dict):
+                        res = row["result"]
+                        if isinstance(res.get("response"), str):
+                            text = res["response"]
+                            break
+                    if row.get("type") == "result" and isinstance(row.get("result"), str):
+                        text = row["result"]
+                        break
+            if text is None:
+                text = raw_out
+    if not text:
+        return {"ok": False, "text": None, "error": "empty evaluation response", "quota": False}
+    if is_quota_error(text) and len(text) < 300:
+        return {"ok": False, "text": None, "error": text[:400], "quota": True}
+    return {"ok": True, "text": text, "error": None, "quota": False}
+
+
 def playbook_prompt(role):
     return PLAYBOOK_PROMPTS[role]
 

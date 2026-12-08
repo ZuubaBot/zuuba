@@ -349,7 +349,7 @@ class ToolLayer(unittest.TestCase):
             settings = json.load(fh)
         wired = set()
         for event, groups in settings["hooks"].items():
-            self.assertIn(event, ("PreToolUse", "SessionStart"))
+            self.assertIn(event, ("PreToolUse", "SessionStart", "Stop"))
             for group in groups:
                 for hook in group["hooks"]:
                     self.assertEqual(hook["type"], "command")

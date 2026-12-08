@@ -95,6 +95,13 @@ def checkin_payload(ctx):
     }
     if len(rows) > MAX_PEER_SESSIONS:
         payload["sessions_truncated"] = len(rows) - MAX_PEER_SESSIONS
+    try:
+        import delegate
+        escs = delegate.open_escalations_metadata(ctx)
+        if escs:
+            payload["open_escalations"] = escs
+    except (OSError, RuntimeError, AttributeError):
+        pass
     return payload
 
 
@@ -169,6 +176,19 @@ def peer_snapshots(ctx):
             entry["sessions"] = []
             entry["unavailable"] = [{"provider": "peer", "source": "check-in"}]
             entry["note"] = "machine has not published session metadata yet (update Zuuba there)"
+        raw_escs = r.get("open_escalations")
+        if isinstance(raw_escs, list) and raw_escs:
+            clean_escs = []
+            for item in raw_escs[:10]:
+                if isinstance(item, dict) and item.get("id"):
+                    clean_escs.append({
+                        "id": str(item["id"])[:16],
+                        "provider": str(item.get("provider") or "unknown")[:40],
+                        "title": _clean_title(item.get("title"), 120),
+                        "created_at": item.get("created_at"),
+                    })
+            if clean_escs:
+                entry["open_escalations"] = clean_escs
         newest[key] = (age, entry)
     return [entry for _age, entry in sorted(newest.values(), key=lambda pair: pair[0])], False
 

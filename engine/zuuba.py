@@ -66,6 +66,12 @@ instead of in a model's judgement:
   provider status|use NAME|auto|cooldown NAME|clear NAME
                        live AI tool provider override and quota cooldowns,
                        shared across machines
+  delegate status|on|off|auto [--idle-minutes N]|answer [ID] TEXT
+                       control autonomous question answering on the owner's
+                       behalf (default: auto after 5 min idle) and deliver
+                       owner replies to escalated sessions across machines
+  answer --provider P --event dialog|stop [--session-id ID] [--title T]
+                       called by AI tool hooks when a session asks a question
   release check [--urgent]   may a release start now (windows, the daily limit,
                        the user's hold), and how: propose, heads-up or alone
   release record       count one release as started
@@ -135,6 +141,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import capacity  # noqa: E402
 import checks  # noqa: E402
+import delegate  # noqa: E402
 import desktop_commands  # noqa: E402
 import failover  # noqa: E402
 import gitguard  # noqa: E402
@@ -208,6 +215,7 @@ HANDLERS = {
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
     "power": shared.cmd_power, "hold": shared.cmd_hold, "provider": providers.cmd_provider,
+    "delegate": delegate.cmd_delegate, "answer": delegate.cmd_answer,
     "start": workers.cmd_start,
     "restart": failover.cmd_restart, "pair": cmd_pair, "say": cmd_say, "watch": failover.cmd_watch,
     "lease": failover.cmd_lease,
@@ -286,6 +294,19 @@ def parser():
     pv.add_argument("driver", nargs="?", help="shipped AI tool driver name")
     pv.add_argument("--minutes", type=int, help="cooldown: duration in minutes")
     pv.add_argument("--reason", help="cooldown: why the provider was cooled down")
+    dl = sub.add_parser("delegate")
+    dl.add_argument("action", choices=["status", "on", "off", "auto", "answer"])
+    dl.add_argument("id", nargs="?", help="answer: escalation ID (optional when one is open)")
+    dl.add_argument("text", nargs="*", help="answer: reply text")
+    dl.add_argument("--idle-minutes", type=int, help="auto: idle minutes before activating (default 5)")
+    an = sub.add_parser("answer")
+    an.add_argument("--provider", required=True, help="AI tool driver invoking this hook")
+    an.add_argument("--event", required=True, choices=["dialog", "stop"])
+    an.add_argument("--session-id")
+    an.add_argument("--title")
+    an.add_argument("--cwd")
+    an.add_argument("--text")
+    an.add_argument("--wait-seconds", type=int, help="seconds to wait for an owner reply on escalation")
     rl = sub.add_parser("release")
     rl.add_argument("action", choices=["check", "record"])
     rl.add_argument("--urgent", action="store_true", help="a fix for a production fault")

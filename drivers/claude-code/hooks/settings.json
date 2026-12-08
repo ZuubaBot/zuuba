@@ -12,6 +12,17 @@
             "statusMessage": "Zuuba: checking the review this change needs"
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/path/to/zuuba/drivers/claude-code/hooks/answer_hook.py\"",
+            "timeout": 240,
+            "statusMessage": "Zuuba: checking whether to answer on your behalf"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -22,6 +33,18 @@
             "type": "command",
             "command": "\"/path/to/zuuba/drivers/claude-code/hooks/session_start.py\"",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/path/to/zuuba/drivers/claude-code/hooks/answer_hook.py\"",
+            "timeout": 240
           }
         ]
       }

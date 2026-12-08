@@ -10,6 +10,7 @@ nothing else.
 Settings (environment):
   ZUUBA_PYTHON             the Python background jobs run on
   ZUUBA_TEST_FREE_MEM      pretend this much memory is free (tests)
+  ZUUBA_TEST_IDLE_S        pretend this many seconds since last user input (tests)
   ZUUBA_NO_KEEP_AWAKE      never keep the machine awake (tests)
   ZUUBA_LAUNCH_AGENTS_DIR  where job files are written (tests)
   ZUUBA_NO_LAUNCHCTL       write the job file but do not load it (tests)
@@ -89,6 +90,25 @@ def free_memory_percent():
         return None
     m = re.search(r"free percentage:\s*(\d+)%", _run(["memory_pressure", "-Q"]).stdout)
     return int(m.group(1)) if m else None
+
+
+def idle_seconds():
+    """Seconds since the last keyboard/mouse input on this Mac, or None if unavailable."""
+    override = os.environ.get("ZUUBA_TEST_IDLE_S")
+    if override is not None:
+        try:
+            return max(0.0, float(override))
+        except ValueError:
+            return None
+    try:
+        import ctypes
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cg.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+        cg.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
+        val = float(cg.CGEventSourceSecondsSinceLastEventType(1, 0xFFFFFFFF))
+        return max(0.0, val) if val >= 0 else None
+    except (OSError, AttributeError, ValueError):
+        return None
 
 
 def keep_awake(seconds=None, pid=None):

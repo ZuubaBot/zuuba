@@ -9,6 +9,7 @@ Zuuba's guards are commands of the engine (`guards/README.md`). They run from gi
 | `change_guard.py` | `PreToolUse`, before a `Bash` command that runs `gh pr merge` | `zuuba review check` for that change | The guard's "no" denies the command, with the reason and what to do next. Anything else lets it run. |
 | `change_guard.py` | The same, for `gh pr create` | `zuuba review size` for the branch | A note to the session when the change is large. Never a refusal. |
 | `session_start.py` | `SessionStart`, for a new session | `zuuba worktrees clean`, in the background, at most once a day | Nothing. It prints nothing and never waits. |
+| `answer_hook.py` | `PreToolUse` on `AskUserQuestion`, and `Stop` | `zuuba answer --provider claude-code` when delegation is active | `hookSpecificOutput` `permissionDecision: "deny"` with the answer on `PreToolUse`, or `{"decision": "block", "reason": "..."}` on `Stop`, when Zuuba or the owner answers; fails open otherwise. |
 
 Both fail open: a command they cannot read, a project that is not Zuuba's, a guard that has no answer. The merge the hook let through is still refused by `zuuba check-pr` and by the check on the code host.
 

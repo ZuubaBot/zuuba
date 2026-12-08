@@ -29,7 +29,7 @@ JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay"
 # What a driver of each kind must provide. What each function must do is in
 # drivers/README.md.
 INTERFACE = {
-    "ai_tool": ("sessions", "start", "resume", "stop", "asking", "final_message", "is_quota_error", "spend",
+    "ai_tool": ("sessions", "start", "resume", "stop", "evaluate", "asking", "final_message", "is_quota_error", "spend",
                 "playbook_prompt", "watch_hint", "channel",
                 # what a machine needs before a session there can be Zuuba's (up.py)
                 "ready", "ensure_worker_ready", "update", "install_skills", "install_hooks",
@@ -37,7 +37,7 @@ INTERFACE = {
                 "prepare_channel", "link_machines"),
     "chat_channel": ("pair", "owner", "ensure_access", "notify", "send",
                      "secret_status", "save_secret", "instructions"),
-    "machine": ("free_memory_percent", "keep_awake", "python_for_jobs", "install_job",
+    "machine": ("free_memory_percent", "idle_seconds", "keep_awake", "python_for_jobs", "install_job",
                 "this_machine", "job_status", "run_job", "put_on_path", "install_program", "trust_roots"),
 }
 

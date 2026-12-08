@@ -185,6 +185,44 @@ def stop(target):
     return _run(["stop", target]).returncode == 0
 
 
+def evaluate(prompt, cwd, model=None, effort=None, timeout=45):
+    """Run one read-only, tool-free evaluation prompt and return {"ok", "text", "error", "quota"}."""
+    cmd = [binary(), "-p", "--output-format", "json", "--no-session-persistence", "--tools", ""]
+    if model:
+        cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
+    cmd += ["--", prompt]
+    env = dict(os.environ, ZUUBA_IN_EVAL="1")
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "text": None, "error": str(e), "quota": False}
+    raw_out = (p.stdout or "").strip()
+    raw_err = (p.stderr or "").strip()
+    if p.returncode != 0:
+        err = (raw_err or raw_out or ("exit %d" % p.returncode))[:400]
+        return {"ok": False, "text": None, "error": err, "quota": is_quota_error(err)}
+    text = raw_out
+    if raw_out:
+        try:
+            data = json.loads(raw_out)
+            if isinstance(data, dict):
+                if data.get("is_error"):
+                    err = str(data.get("result") or data.get("error") or "evaluation error")[:400]
+                    return {"ok": False, "text": None, "error": err, "quota": is_quota_error(err)}
+                if isinstance(data.get("result"), str):
+                    text = data["result"]
+        except ValueError:
+            pass
+    if not text:
+        return {"ok": False, "text": None, "error": "empty evaluation response", "quota": False}
+    if is_quota_error(text) and len(text) < 300:
+        return {"ok": False, "text": None, "error": text[:400], "quota": True}
+    return {"ok": True, "text": text, "error": None, "quota": False}
+
+
 def playbook_prompt(role):
     return PLAYBOOK_PROMPTS[role]
 

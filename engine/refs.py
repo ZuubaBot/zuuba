@@ -21,6 +21,7 @@ LEASE = "refs/zuuba/lease"
 SHARED = "refs/zuuba/shared"
 CHECKIN_PREFIX = "refs/zuuba/checkin/"
 CHECKIN_SEEN = "refs/zuuba/seen/checkin/"  # local copies, fetched with --prune
+INBOX_PREFIX = "refs/zuuba/inbox/"
 
 
 def git_env():
@@ -100,3 +101,13 @@ def check_in(root, name, data):
     sha = sh(args + (["-p", parent] if parent else []), env=env).stdout.strip()
     p = sh(["git", "-C", root, "push", "-q", "origin", "%s:%s%s" % (sha, CHECKIN_PREFIX, name)], check=False, env=env)
     return p.returncode == 0
+
+
+def read_inbox(root, name):
+    """(sha, dict) for one machine's ephemeral owner-reply inbox ref."""
+    return read(root, INBOX_PREFIX + name)
+
+
+def write_inbox(root, name, parent, data):
+    """Compare-and-swap update to one machine's ephemeral owner-reply inbox ref."""
+    return write(root, INBOX_PREFIX + name, parent, data)

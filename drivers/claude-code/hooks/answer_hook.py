@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""answer_hook: Claude Code PreToolUse (AskUserQuestion) and Stop hook for Zuuba delegation.
+
+A thin wrapper over `zuuba answer`. It holds no rules of its own:
+- On `PreToolUse` for `AskUserQuestion`, forwards the structured questions to
+  `zuuba answer --provider claude-code --event dialog`. When Zuuba returns an
+  answer, denies the tool call with the answer in `permissionDecisionReason`
+  so the session proceeds without interrupting the user.
+- On `Stop` (when `stop_hook_active` is false), forwards the last assistant
+  message to `zuuba answer --provider claude-code --event stop`. When Zuuba
+  returns an answer, returns `{"decision": "block", "reason": "..."}`.
+
+Fails open on any error, non-Zuuba checkout, inactive delegation, or recursion
+(`ZUUBA_IN_EVAL=1`).
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+ZUUBA = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin", "zuuba")
+
+
+def _extract_message_text(content):
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        return "\n".join(parts).strip()
+    return ""
+
+
+def _read_transcript_tail(transcript_path):
+    """Return (last_assistant_text, custom_title) from a Claude Code JSONL transcript."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return "", ""
+    try:
+        with open(transcript_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 262_144))
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return "", ""
+    last_text = ""
+    title = ""
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if row.get("type") == "custom-title" and isinstance(row.get("customTitle"), str):
+            title = row["customTitle"].strip()[:120]
+        msg = row.get("message")
+        if row.get("type") == "assistant" and isinstance(msg, dict):
+            text = _extract_message_text(msg.get("content"))
+            if text:
+                last_text = text
+    return last_text, title
+
+
+def _call_zuuba(event_kind, session_id, title, cwd, payload):
+    cmd = [
+        sys.executable, ZUUBA, "answer",
+        "--provider", "claude-code",
+        "--event", event_kind,
+        "--cwd", cwd,
+    ]
+    if session_id:
+        cmd += ["--session-id", session_id]
+    if title:
+        cmd += ["--title", title]
+    wait_override = os.environ.get("ZUUBA_HOOK_WAIT_SECONDS")
+    if wait_override:
+        try:
+            cmd += ["--wait-seconds", str(max(0, int(wait_override)))]
+        except ValueError:
+            pass
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=225,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        return json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def main():
+    if os.environ.get("ZUUBA_IN_EVAL"):
+        return
+    try:
+        event = json.load(sys.stdin)
+    except (ValueError, OSError):
+        return
+    if not isinstance(event, dict):
+        return
+
+    event_name = event.get("hook_event_name") or ""
+    cwd = event.get("cwd") or os.getcwd()
+    if not isinstance(cwd, str) or not os.path.isdir(cwd):
+        return
+
+    session_id = str(event.get("session_id") or "")
+    transcript_path = event.get("transcript_path") or ""
+
+    if event_name == "PreToolUse":
+        if event.get("tool_name") != "AskUserQuestion":
+            return
+        tool_input = event.get("tool_input") or {}
+        if not isinstance(tool_input, dict):
+            return
+        questions = tool_input.get("questions")
+        payload = {"questions": questions} if isinstance(questions, list) and questions else {
+            "text": json.dumps(tool_input, ensure_ascii=False)
+        }
+        _text, title = _read_transcript_tail(transcript_path)
+        title = str(event.get("session_name") or title or "")
+        result = _call_zuuba("dialog", session_id, title, cwd, payload)
+        if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
+            reason = result["text"] + " Proceed using this answer without asking the user again."
+            print(json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }
+            }))
+        return
+
+    if event_name == "Stop":
+        if event.get("stop_hook_active"):
+            return
+        text = event.get("last_assistant_message")
+        transcript_text, title = _read_transcript_tail(transcript_path)
+        if not isinstance(text, str) or not text.strip():
+            text = transcript_text
+        if not text or not text.strip():
+            return
+        title = str(event.get("session_name") or title or "")
+        result = _call_zuuba("stop", session_id, title, cwd, {"text": text.strip()})
+        if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
+            print(json.dumps({"decision": "block", "reason": result["text"]}))
+
+
+if __name__ == "__main__":
+    main()

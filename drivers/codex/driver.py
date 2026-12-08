@@ -724,6 +724,55 @@ def stop(target):
     return True
 
 
+def evaluate(prompt, cwd, model=None, effort=None, timeout=45):
+    """Run one read-only evaluation turn and return {"ok", "text", "error", "quota"}."""
+    if not shutil.which(binary()):
+        return {"ok": False, "text": None, "error": "Codex CLI is not installed", "quota": False}
+    cmd = [binary(), "exec", "--json", "-s", "read-only"]
+    if cwd:
+        cmd += ["-C", cwd]
+    if model:
+        cmd += ["-m", model]
+    if effort:
+        cmd += ["-c", 'model_reasoning_effort="%s"' % effort]
+    cmd += ["--", prompt]
+    env = dict(os.environ, ZUUBA_IN_EVAL="1")
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "text": None, "error": str(e), "quota": False}
+    text, failed = "", None
+    for line in (p.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        kind = row.get("type")
+        if kind == "item.completed":
+            item = row.get("item") or {}
+            if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                text = item["text"]
+        elif kind == "turn.failed":
+            err = row.get("error") or {}
+            failed = err.get("message", "") if isinstance(err, dict) else str(err)
+    if failed:
+        return {"ok": False, "text": None, "error": failed[:400], "quota": is_quota_error(failed)}
+    if p.returncode != 0:
+        err = ((p.stderr or "").strip() or (p.stdout or "").strip() or ("exit %d" % p.returncode))[:400]
+        return {"ok": False, "text": None, "error": err, "quota": is_quota_error(err)}
+    if not text:
+        return {"ok": False, "text": None, "error": "empty evaluation response", "quota": False}
+    if is_quota_error(text) and len(text) < 300:
+        return {"ok": False, "text": None, "error": text[:400], "quota": True}
+    return {"ok": True, "text": text, "error": None, "quota": False}
+
+
 def playbook_prompt(role):
     return PLAYBOOK_PROMPTS[role]
 

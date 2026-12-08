@@ -418,7 +418,8 @@ class Up(unittest.TestCase):
         wired = settings(a)
         commands = [h["command"] for groups in wired["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertEqual(sorted(commands), sorted('"%s/drivers/claude-code/hooks/%s"' % (k.ROOT, n)
-                                                  for n in ("change_guard.py", "session_start.py")))
+                                                  for n in ("answer_hook.py", "answer_hook.py",
+                                                            "change_guard.py", "session_start.py")))
         self.assertIs(wired["enabledPlugins"][PLUGIN], False)
         self.assertIs(wired["remoteControlAtStartup"], True)       # the profile lists more than one machine
         self.assertIn(["plugin", "install", PLUGIN], a.calls())
@@ -782,14 +783,17 @@ class ToolSettings(unittest.TestCase):
         self.assertEqual((would[0]["state"], settings(self.box)), ("would", before))
         self.assertEqual(call(self.box, "claude-code", "install_hooks")[0]["state"], "changed")
         after = settings(self.box)
-        self.assertEqual((after["model"], after["hooks"]["Stop"]), ("kept", [{"hooks": [mine]}]))
-        self.assertEqual(after["hooks"]["PreToolUse"][0], {"matcher": "Bash", "hooks": [mine]})
-        self.assertEqual(sorted(self.ours(after)), sorted('"%s/drivers/claude-code/hooks/%s"' % (k.ROOT, n)
-                                                          for n in ("change_guard.py", "session_start.py")))
-        # What was wired is the page's own settings to copy, with the path filled in and nothing else changed.
         with open(os.path.join(k.ROOT, "drivers", "claude-code", "hooks", "settings.json")) as fh:
             shipped = json.loads(fh.read().replace("/path/to/zuuba", k.ROOT))
-        self.assertEqual(after["hooks"]["PreToolUse"][-1], shipped["hooks"]["PreToolUse"][0])
+        self.assertEqual(after["model"], "kept")
+        self.assertEqual(after["hooks"]["Stop"], [{"hooks": [mine]}] + shipped["hooks"]["Stop"])
+        self.assertEqual(after["hooks"]["PreToolUse"][0], {"matcher": "Bash", "hooks": [mine]})
+        self.assertEqual(sorted(self.ours(after)), sorted('"%s/drivers/claude-code/hooks/%s"' % (k.ROOT, n)
+                                                          for n in ("answer_hook.py", "answer_hook.py",
+                                                                    "change_guard.py", "session_start.py")))
+        # What was wired is the page's own settings to copy, with the path filled in and nothing else changed.
+        self.assertEqual(after["hooks"]["PreToolUse"][-len(shipped["hooks"]["PreToolUse"]):],
+                         shipped["hooks"]["PreToolUse"])
         self.assertEqual(after["hooks"]["SessionStart"], shipped["hooks"]["SessionStart"])
         self.assertEqual(call(self.box, "claude-code", "install_hooks")[0]["state"], "ok")
         self.assertEqual(settings(self.box), after)

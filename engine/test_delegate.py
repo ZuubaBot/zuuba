@@ -1,0 +1,600 @@
+"""Tests for autonomous question delegation, thin tool hooks, and cross-machine owner replies."""
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import unittest
+import urllib.parse
+from pathlib import Path
+
+import delegate
+from test_drivers_multi import with_all_tools
+from test_failover import access
+from test_up import call, stand_ins
+import testkit as k
+from testkit import T0, World, plus, write_stub
+
+
+def _make_eval_stub(path, decision_obj, log_path=None, fail_quota=False, tool_kind="claude"):
+    """Write a stub CLI that handles both normal queries and read-only evaluate() calls."""
+    decision_json = json.dumps(decision_obj)
+    log_code = (
+        "with open(%r, 'a', encoding='utf-8') as _lf:\n"
+        "    _lf.write(json.dumps({'argv': sys.argv[1:], 'in_eval': os.environ.get('ZUUBA_IN_EVAL')}) + '\\n')\n"
+        % log_path
+    ) if log_path else ""
+    if fail_quota:
+        body = (
+            "#!/usr/bin/env python3\nimport json, os, sys\n" + log_code +
+            "if '-p' in sys.argv or 'exec' in sys.argv:\n"
+            "    sys.stderr.write('Error 429: usage limit reached\\n')\n"
+            "    sys.exit(1)\n"
+            "print('[]')\n"
+        )
+    elif tool_kind == "claude":
+        body = (
+            "#!/usr/bin/env python3\nimport json, os, sys\n" + log_code +
+            "if '-p' in sys.argv:\n"
+            "    print(json.dumps({'is_error': False, 'result': %r}))\n"
+            "    sys.exit(0)\n"
+            "if sys.argv[1:2] == ['ps']:\n"
+            "    print('[]'); sys.exit(0)\n"
+            "if '--version' in sys.argv:\n"
+            "    print('2.1.0'); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['auth', 'status']:\n"
+            "    sys.exit(0)\n"
+            "print('[]')\n" % decision_json
+        )
+    elif tool_kind == "codex":
+        body = (
+            "#!/usr/bin/env python3\nimport json, os, sys\n" + log_code +
+            "if 'exec' in sys.argv:\n"
+            "    print(json.dumps({'type': 'thread.started', 'thread_id': 'codex-eval-1'}))\n"
+            "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'm1', 'type': 'agent_message', 'text': %r}}))\n"
+            "    sys.exit(0)\n"
+            "if '--version' in sys.argv:\n"
+            "    print('codex-cli 0.120.0'); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['login', 'status']:\n"
+            "    print('Logged in'); sys.exit(0)\n"
+            "print('[]')\n" % decision_json
+        )
+    else:  # antigravity / agy
+        body = (
+            "#!/usr/bin/env python3\nimport json, os, sys\n" + log_code +
+            "if '-p' in sys.argv:\n"
+            "    print(json.dumps({'response': %r}))\n"
+            "    sys.exit(0)\n"
+            "if '--version' in sys.argv:\n"
+            "    print('agy 1.5.26'); sys.exit(0)\n"
+            "print('[]')\n" % decision_json
+        )
+    write_stub(path, body)
+
+
+class _TelegramHarness:
+    """Isolated local HTTP Telegram Bot API stand-in."""
+    def __init__(self, testcase):
+        self.updates, self.messages = [], []
+        harness = self
+
+        class Bot(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                form = json.loads(data) if data.startswith(b"{") else {
+                    key: val[0] for key, val in urllib.parse.parse_qs(data.decode()).items()}
+                if self.path.endswith("/getUpdates"):
+                    offset = int(form.get("offset", 0))
+                    result = [u for u in harness.updates if u["update_id"] >= offset][:1]
+                else:
+                    harness.messages.append(form)
+                    result = {"message_id": len(harness.messages)}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": True, "result": result}).encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Bot)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        testcase.addCleanup(server.server_close)
+        testcase.addCleanup(server.shutdown)
+        self.url = "http://127.0.0.1:%d" % server.server_port
+
+    def attach(self, box):
+        access(box, {"dmPolicy": "allowlist", "allowFrom": ["42"]})
+        Path(box.dir, "telegram", ".env").write_text("TELEGRAM_BOT_TOKEN=123:fake\n")
+        box.env.pop("ZUUBA_NO_NOTIFY", None)
+        box.env["ZUUBA_TELEGRAM_API"] = self.url
+
+    def send_from_owner(self, update_id, text, sender=42, kind="private"):
+        self.updates.append({
+            "update_id": update_id,
+            "message": {
+                "message_id": update_id + 100,
+                "chat": {"type": kind, "id": 42},
+                "from": {"id": sender},
+                "text": text,
+            },
+        })
+
+
+class DelegateStateAndGuards(unittest.TestCase):
+    def test_question_prefilter_and_chat_command_parser(self):
+        self.assertTrue(delegate.looks_like_question("Should I use a helper module or inline it?"))
+        self.assertTrue(delegate.looks_like_question("Which option do you prefer:\na) Postgres\nb) Redis"))
+        self.assertTrue(delegate.looks_like_question("Please confirm if you want me to proceed."))
+        self.assertFalse(delegate.looks_like_question("All 42 unit tests passed and the build is green."))
+        self.assertFalse(delegate.looks_like_question("Done! See https://example.com/pr?tab=files for details."))
+        self.assertFalse(delegate.looks_like_question("Updated code:\n```python\nx = a if b else c  # really?\n```\nDone."))
+
+        self.assertEqual(delegate.parse_chat_command("delegate"), ("delegate", "status", None))
+        self.assertEqual(delegate.parse_chat_command("/delegate on"), ("delegate", "on", None))
+        self.assertEqual(delegate.parse_chat_command("delegate off"), ("delegate", "off", None))
+        self.assertEqual(delegate.parse_chat_command("delegate auto 12"), ("delegate", "auto", 12))
+        self.assertIsNone(delegate.parse_chat_command("delegate on 12"))
+        self.assertEqual(delegate.parse_chat_command("answer q2a7 Pick option B"), ("answer", "q2a7", "Pick option B"))
+        self.assertEqual(delegate.parse_chat_command("answer keep option B"), ("answer", "", "keep option B"))
+        self.assertEqual(delegate.parse_chat_command("/reply q9z1 Yes, go ahead"), ("answer", "q9z1", "Yes, go ahead"))
+        self.assertIsNone(delegate.parse_chat_command("status"))
+
+    def test_mode_syncs_across_machines_and_respects_idle_threshold(self):
+        w = World(self)
+        a = stand_ins(w.machine("maca"))
+        b = stand_ins(w.machine("macb"))
+
+        # Default is auto (5 min); inactive at 120s idle, active at 400s idle.
+        a.env["ZUUBA_TEST_IDLE_S"] = "120"
+        st = a.run("delegate", "status").json
+        self.assertEqual((st["mode"], st["idle_minutes"], st["active_here"]), ("auto", 5, False))
+
+        a.env["ZUUBA_TEST_IDLE_S"] = "400"
+        st2 = a.run("delegate", "status").json
+        self.assertEqual((st2["mode"], st2["active_here"]), ("auto", True))
+
+        # Switching to `on` from maca propagates to macb via refs/zuuba/shared.
+        r_on = a.run("delegate", "on").json
+        self.assertEqual((r_on["mode"], r_on["active_here"]), ("on", True))
+        b.env["ZUUBA_TEST_IDLE_S"] = "0"
+        st_b = b.run("delegate", "status").json
+        self.assertEqual((st_b["mode"], st_b["active_here"]), ("on", True))
+        self.assertEqual(Path(b.home, "delegate.json").stat().st_mode & 0o777, 0o600)
+
+        # `delegate auto 10` updates threshold across machines.
+        r_auto = b.run("delegate", "auto", "10").json
+        self.assertEqual((r_auto["mode"], r_auto["idle_minutes"], r_auto["active_here"]), ("auto", 10, False))
+        a.env["ZUUBA_TEST_IDLE_S"] = "400"
+        self.assertFalse(a.run("delegate", "status").json["active_here"])
+        a.env["ZUUBA_TEST_IDLE_S"] = "650"
+        self.assertTrue(a.run("delegate", "status").json["active_here"])
+
+        # `delegate off` disables even when very idle.
+        a.run("delegate", "off")
+        self.assertFalse(a.run("delegate", "status").json["active_here"])
+
+
+class DriverEvaluateAndFailover(unittest.TestCase):
+    def test_all_three_drivers_run_read_only_evaluate_with_recursion_guard(self):
+        box = with_all_tools(stand_ins(k.Box(k.tmp(self, "zuuba-eval-"), k.ROOT, "maca")))
+        decision = {"action": "answer", "answer": "Use pytest", "why": "repo standard"}
+        for drv, bin_name in (("claude-code", "claude"), ("codex", "codex"), ("antigravity", "agy")):
+            log = os.path.join(box.dir, drv + ".eval.log")
+            _make_eval_stub(os.path.join(box.bin, bin_name), decision, log_path=log, tool_kind=bin_name)
+            res = call(box, drv, "evaluate", "Which test runner?", box.repo, None, None, 15)
+            self.assertTrue(res["ok"], (drv, res))
+            self.assertEqual(json.loads(res["text"]), decision)
+            entry = json.loads(Path(log).read_text().splitlines()[-1])
+            self.assertEqual(entry["in_eval"], "1")
+            if drv == "claude-code":
+                self.assertIn("--no-session-persistence", entry["argv"])
+                self.assertIn("--tools", entry["argv"])
+            elif drv == "codex":
+                self.assertIn("read-only", entry["argv"])
+                self.assertIn("--json", entry["argv"])
+            else:
+                self.assertIn("--disable-slash-commands", entry["argv"])
+
+    def test_answer_fails_over_to_fallback_driver_on_quota_error(self):
+        w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"], "ai_tool.cooldown_minutes": 30})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        _make_eval_stub(os.path.join(a.bin, "claude"), {}, fail_quota=True, tool_kind="claude")
+        _make_eval_stub(
+            os.path.join(a.bin, "codex"),
+            {"action": "answer", "answer": "Use the existing helper", "why": "avoids duplication"},
+            tool_kind="codex",
+        )
+        a.run("delegate", "on")
+        res = a.run("answer", "--provider", "antigravity", "--event", "dialog",
+                    "--session-id", "sess-1", "--title", "Refactor auth",
+                    "--text", "Should I reuse the existing helper or add a new one?", "--wait-seconds", "0").json
+        self.assertEqual((res["ok"], res["action"], res["driver"]), (True, "answer", "codex"), res)
+        self.assertIn("Use the existing helper", res["text"])
+        self.assertIn("claude-code", a.run("provider", "status").json["cooldowns"])
+
+
+class ThinToolHooks(unittest.TestCase):
+    def setUp(self):
+        self.w = World(self)
+        self.a = with_all_tools(stand_ins(self.w.machine("maca")))
+        _make_eval_stub(
+            os.path.join(self.a.bin, "claude"),
+            {"action": "answer", "answer": "Keep the existing schema", "why": "backwards compatible"},
+            tool_kind="claude",
+        )
+        self.a.run("delegate", "on")
+        self.env = dict(self.a.env, ZUUBA_HOOK_WAIT_SECONDS="0")
+
+    def _run_hook(self, rel_path, event, extra_env=None):
+        script = os.path.join(k.ROOT, rel_path)
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [sys.executable, script],
+            input=json.dumps(event),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
+    def test_antigravity_hook_dialog_stop_and_guards(self):
+        hook = "drivers/antigravity/hooks/answer_hook.py"
+        # PreToolUse on ask_question (with JSON-stringified questions, matching real Antigravity payloads)
+        p1 = self._run_hook(hook, {
+            "hookEventName": "PreToolUse",
+            "conversationId": "agy-conv-1",
+            "cwd": self.a.repo,
+            "toolCall": {
+                "name": "ask_question",
+                "args": {"questions": json.dumps([{"question": "Keep existing schema or break it?", "options": ["Keep", "Break"]}])},
+            },
+        })
+        self.assertEqual(p1.returncode, 0, p1.stderr)
+        d1 = json.loads(p1.stdout)
+        self.assertEqual(d1["decision"], "deny")
+        self.assertIn("Keep the existing schema", d1["reason"])
+        self.assertIn("without asking the user again", d1["reason"])
+
+        # Stop reads latest PLANNER_RESPONSE from transcriptPath
+        tpath = os.path.join(self.a.dir, "agy_transcript.jsonl")
+        Path(tpath).write_text(
+            json.dumps({"type": "USER_INPUT", "content": "Check schema"}) + "\n"
+            + json.dumps({"type": "PLANNER_RESPONSE", "content": "Should I keep the existing schema or rename the column?"}) + "\n"
+        )
+        p2 = self._run_hook(hook, {
+            "hookEventName": "Stop",
+            "conversationId": "agy-conv-2",
+            "cwd": self.a.repo,
+            "transcriptPath": tpath,
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+        })
+        self.assertEqual(p2.returncode, 0, p2.stderr)
+        d2 = json.loads(p2.stdout)
+        self.assertEqual(d2["decision"], "continue")
+        self.assertIn("Keep the existing schema", d2["reason"])
+
+        # continuationActive=True passes through without evaluating
+        p3 = self._run_hook(hook, {
+            "hookEventName": "Stop",
+            "conversationId": "agy-conv-3",
+            "cwd": self.a.repo,
+            "transcriptPath": tpath,
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": True,
+        })
+        self.assertEqual((p3.returncode, json.loads(p3.stdout)), (0, {}))
+
+        # ZUUBA_IN_EVAL=1 short-circuits immediately
+        p4 = self._run_hook(hook, {
+            "hookEventName": "PreToolUse",
+            "conversationId": "agy-conv-4",
+            "cwd": self.a.repo,
+            "toolCall": {"name": "ask_question", "args": {"questions": [{"question": "Test?"}]}},
+        }, extra_env={"ZUUBA_IN_EVAL": "1"})
+        self.assertEqual((p4.returncode, p4.stdout), (0, ""))
+
+    def test_claude_code_hook_dialog_stop_and_guards(self):
+        hook = "drivers/claude-code/hooks/answer_hook.py"
+        p1 = self._run_hook(hook, {
+            "hook_event_name": "PreToolUse",
+            "session_id": "cc-1",
+            "cwd": self.a.repo,
+            "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": [{"question": "Keep existing schema?", "options": [{"label": "Keep"}]}]},
+        })
+        self.assertEqual(p1.returncode, 0, p1.stderr)
+        d1 = json.loads(p1.stdout)["hookSpecificOutput"]
+        self.assertEqual((d1["hookEventName"], d1["permissionDecision"]), ("PreToolUse", "deny"))
+        self.assertIn("Keep the existing schema", d1["permissionDecisionReason"])
+
+        p2 = self._run_hook(hook, {
+            "hook_event_name": "Stop",
+            "session_id": "cc-2",
+            "cwd": self.a.repo,
+            "stop_hook_active": False,
+            "last_assistant_message": "Would you like me to keep the existing schema?",
+        })
+        self.assertEqual(p2.returncode, 0, p2.stderr)
+        d2 = json.loads(p2.stdout)
+        self.assertEqual(d2["decision"], "block")
+        self.assertIn("Keep the existing schema", d2["reason"])
+
+        p3 = self._run_hook(hook, {
+            "hook_event_name": "Stop",
+            "session_id": "cc-3",
+            "cwd": self.a.repo,
+            "stop_hook_active": True,
+            "last_assistant_message": "Would you like me to keep the existing schema?",
+        })
+        self.assertEqual((p3.returncode, p3.stdout), (0, ""))
+
+        p4 = self._run_hook(hook, {
+            "hook_event_name": "PreToolUse",
+            "session_id": "cc-4",
+            "cwd": self.a.repo,
+            "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": [{"question": "Keep?"}]},
+        }, extra_env={"ZUUBA_IN_EVAL": "1"})
+        self.assertEqual((p4.returncode, p4.stdout), (0, ""))
+
+    def test_codex_hook_dialog_stop_and_guards(self):
+        hook = "drivers/codex/hooks/answer_hook.py"
+        p1 = self._run_hook(hook, {
+            "hook_event_name": "PreToolUse",
+            "session_id": "cx-1",
+            "cwd": self.a.repo,
+            "tool_name": "request_user_input",
+            "tool_input": {"questions": [{"question": "Keep existing schema?"}]},
+        })
+        self.assertEqual(p1.returncode, 2)
+        self.assertIn("Keep the existing schema", p1.stderr)
+        self.assertIn("without asking the user again", p1.stderr)
+
+        tpath = os.path.join(self.a.dir, "codex_transcript.jsonl")
+        Path(tpath).write_text(
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message",
+                                                           "text": "Should I keep the existing schema?"}}) + "\n"
+        )
+        p2 = self._run_hook(hook, {
+            "hook_event_name": "Stop",
+            "session_id": "cx-2",
+            "cwd": self.a.repo,
+            "stop_hook_active": False,
+            "transcript_path": tpath,
+        })
+        self.assertEqual(p2.returncode, 0, p2.stderr)
+        d2 = json.loads(p2.stdout)
+        self.assertEqual(d2["decision"], "block")
+        self.assertIn("Keep the existing schema", d2["reason"])
+
+        p3 = self._run_hook(hook, {
+            "hook_event_name": "Stop",
+            "session_id": "cx-3",
+            "cwd": self.a.repo,
+            "stop_hook_active": True,
+            "transcript_path": tpath,
+        })
+        self.assertEqual((p3.returncode, p3.stdout), (0, ""))
+
+        p4 = self._run_hook(hook, {
+            "hook_event_name": "PreToolUse",
+            "session_id": "cx-4",
+            "cwd": self.a.repo,
+            "tool_name": "request_user_input",
+            "tool_input": {"questions": [{"question": "Keep?"}]},
+        }, extra_env={"ZUUBA_IN_EVAL": "1"})
+        self.assertEqual((p4.returncode, p4.stdout), (0, ""))
+
+
+class LoopGuardAndEscalationLiveWait(unittest.TestCase):
+    def test_duplicate_skip_and_loop_cap_escalates_on_fourth_answer(self):
+        w = World(self)
+        a = stand_ins(w.machine("maca"))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        _make_eval_stub(
+            os.path.join(a.bin, "claude"),
+            {"action": "answer", "answer": "Use standard default", "why": "safe default"},
+            tool_kind="claude",
+        )
+        a.run("delegate", "on")
+
+        # 1st answer succeeds
+        r1 = a.run("answer", "--provider", "claude-code", "--event", "dialog",
+                   "--session-id", "loop-sess", "--title", "Loop test",
+                   "--text", "Question one?", "--wait-seconds", "0").json
+        self.assertEqual(r1["action"], "answer")
+        # Exact duplicate skips
+        rdup = a.run("answer", "--provider", "claude-code", "--event", "dialog",
+                     "--session-id", "loop-sess", "--title", "Loop test",
+                     "--text", "Question one?", "--wait-seconds", "0").json
+        self.assertEqual((rdup["action"], rdup["reason"]), ("pass", "already evaluated"))
+        # 2nd and 3rd answers succeed
+        for q in ("Question two?", "Question three?"):
+            rx = a.run("answer", "--provider", "claude-code", "--event", "dialog",
+                       "--session-id", "loop-sess", "--title", "Loop test",
+                       "--text", q, "--wait-seconds", "0").json
+            self.assertEqual(rx["action"], "answer")
+        # 4th answer hits MAX_CONSECUTIVE_ANSWERS=3 and escalates to owner
+        r4 = a.run("answer", "--provider", "claude-code", "--event", "dialog",
+                   "--session-id", "loop-sess", "--title", "Loop test",
+                   "--text", "Question four?", "--wait-seconds", "0").json
+        self.assertEqual((r4["action"], r4.get("escalated")), ("pass", True), r4)
+        self.assertTrue(any("Needs your call" in m.get("text", "") and r4["escalation_id"] in m.get("text", "")
+                            for m in tg.messages))
+
+    def test_live_wait_delivers_local_reply_without_duplicate_notice(self):
+        w = World(self)
+        a = stand_ins(w.machine("maca"))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        _make_eval_stub(
+            os.path.join(a.bin, "claude"),
+            {"action": "escalate", "summary": "Approve billing tier change?",
+             "options": ["Approve", "Hold"], "recommendation": "Hold until reviewed"},
+            tool_kind="claude",
+        )
+        a.run("delegate", "on")
+
+        holder = {}
+
+        def run_wait():
+            holder["res"] = a.run(
+                "answer", "--provider", "antigravity", "--event", "dialog",
+                "--session-id", "live-1", "--title", "Billing refactor",
+                "--text", "Should I enable the new billing tier?", "--wait-seconds", "10",
+            ).json
+
+        t = threading.Thread(target=run_wait)
+        t.start()
+        # Wait for escalation to be registered
+        eid = None
+        for _ in range(40):
+            escs = a.run("delegate", "status").json["open_escalations"]
+            if escs:
+                eid = escs[0]["id"]
+                break
+            time.sleep(0.15)
+        self.assertIsNotNone(eid, "escalation was not registered in time")
+        self.assertEqual(Path(a.home, "escalations.json").stat().st_mode & 0o777, 0o600)
+
+        # Bare `zuuba delegate answer Hold for now` (no ID needed when 1 is open)
+        reply = a.run("delegate", "answer", "Hold", "for", "now").json
+        self.assertTrue(reply["ok"], reply)
+        self.assertIn("Delivered your answer", reply["reply"])
+        t.join(timeout=8)
+        self.assertFalse(t.is_alive())
+        res = holder["res"]
+        self.assertEqual((res["action"], res["from_owner"], res["answer"]), ("answer", True, "Hold for now"))
+        # Only the escalation prompt went to Telegram from the hook (no duplicate delivery message).
+        delivered_msgs = [m for m in tg.messages if "Delivered your answer" in m.get("text", "")]
+        self.assertEqual(len(delivered_msgs), 0)
+
+    def test_late_reply_reports_honestly_when_desktop_wait_window_closed(self):
+        w = World(self)
+        a = stand_ins(w.machine("maca"))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        _make_eval_stub(
+            os.path.join(a.bin, "claude"),
+            {"action": "escalate", "summary": "Confirm migration?", "options": ["Yes", "No"], "recommendation": "Yes"},
+            tool_kind="claude",
+        )
+        a.run("delegate", "on")
+        r = a.run("answer", "--provider", "antigravity", "--event", "dialog",
+                  "--session-id", "closed-desk", "--title", "Schema work",
+                  "--text", "Confirm migration?", "--wait-seconds", "0").json
+        self.assertTrue(r.get("escalated"))
+        late = a.run("delegate", "answer", r["escalation_id"], "Yes, proceed").json
+        self.assertFalse(late["ok"])
+        self.assertIn("paste your answer directly in the app", late["reply"])
+
+
+class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
+    def test_cross_machine_escalation_and_owner_reply_end_to_end(self):
+        w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"], "ai_tool.cooldown_minutes": 15})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        b = with_all_tools(stand_ins(w.machine("macb")))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        tg.attach(b)
+
+        # maca takes the lease and falls back to backup Telegram inbox (codex)
+        self.assertEqual(a.at(T0).json["action"], "take")
+        sid = a.sessions()[0]["sessionId"]
+        a.transcript(sid, [{"type": "assistant", "error": "rate_limit", "isApiErrorMessage": True,
+                            "message": {"content": [{"type": "text", "text": "Usage limit reached."}]}}])
+
+        # Untrusted sender cannot toggle delegation
+        tg.send_from_owner(1, "delegate on", sender=43)
+        self.assertEqual(a.at(plus(1)).json.get("inbox"), "filtered")
+
+        # Paired owner enables delegation from Telegram (handled directly, zero AI calls!)
+        tg.send_from_owner(2, "delegate on")
+        self.assertEqual(a.at(plus(2)).json.get("inbox"), "desktop reply pending")
+        r_del = a.at(plus(3)).json
+        self.assertEqual(r_del.get("inbox"), "replied", r_del)
+        self.assertTrue(any("Delegation is now" in m.get("text", "") and "ON" in m.get("text", "")
+                            for m in tg.messages), tg.messages)
+        codex_log = Path(a.env["STUB_DIR"], "codex.log")
+        self.assertNotIn('"exec"', codex_log.read_text() if codex_log.exists() else "")
+
+        # macb watches once -> syncs delegate mode = on and publishes check-in
+        b.at(plus(3))
+        self.assertEqual(b.at(plus(3), "delegate", "status").json["mode"], "on")
+
+        # macb hits an escalation on a billing question with a live wait hook
+        _make_eval_stub(
+            os.path.join(b.bin, "claude"),
+            {"action": "escalate", "summary": "Secret billing prompt: approve $500 refund?",
+             "options": ["Approve", "Deny"], "recommendation": "Check ledger first"},
+            tool_kind="claude",
+        )
+
+        holder = {}
+
+        def macb_wait():
+            holder["res"] = b.at(
+                plus(3), "answer", "--provider", "antigravity", "--event", "dialog",
+                "--session-id", "macb-live-9", "--title", "Billing fix",
+                "--text", "Secret billing prompt: approve $500 refund?", "--wait-seconds", "30",
+            ).json
+
+        t = threading.Thread(target=macb_wait)
+        t.start()
+
+        # Wait until macb publishes open_escalations on its check-in ref
+        eid = None
+        for _ in range(40):
+            escs = a.at(plus(3), "delegate", "status").json["open_escalations"]
+            if escs:
+                eid = escs[0]["id"]
+                break
+            time.sleep(0.2)
+        self.assertIsNotNone(eid, "macb escalation did not appear on maca")
+        self.assertEqual(escs[0]["machine"], "macb")
+
+        # Privacy check: question text and session ID must NEVER appear on lease or check-in refs
+        self.assertNotIn("Secret billing prompt", json.dumps(w.lease()))
+        checkin_raw = subprocess.run(
+            ["git", "-C", w.origin, "log", "-1", "--format=%B", "refs/zuuba/checkin/macb"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        self.assertIn(eid, checkin_raw)
+        self.assertNotIn("Secret billing prompt", checkin_raw)
+        self.assertNotIn("macb-live-9", checkin_raw)
+
+        # Owner replies from Telegram (consumed by maca, queued on refs/zuuba/inbox/macb)
+        tg.send_from_owner(3, "answer %s Approve after checking ledger" % eid)
+        self.assertEqual(a.at(plus(4)).json.get("inbox"), "desktop reply pending")
+        r_ans = a.at(plus(5)).json
+        self.assertEqual(r_ans.get("inbox"), "replied", r_ans)
+        self.assertTrue(any("Queued your answer for" in m.get("text", "") and "Billing fix" in m.get("text", "")
+                            and "on macb" in m.get("text", "") for m in tg.messages), tg.messages)
+
+        # macb's waiting hook picks up the remote reply (either directly or via watch) and finishes!
+        b.at(plus(6))
+        t.join(timeout=12)
+        self.assertFalse(t.is_alive(), "macb live wait hook did not consume remote reply")
+        res = holder["res"]
+        self.assertEqual((res["action"], res["from_owner"], res["answer"]),
+                         ("answer", True, "Approve after checking ledger"), res)
+        self.assertTrue(any("Delivered your answer to" in m.get("text", "") and "Billing fix" in m.get("text", "")
+                            and "on macb" in m.get("text", "") for m in tg.messages), tg.messages)
+
+        # Inbox ref is pruned and open_escalations is cleared
+        inbox_raw = subprocess.run(
+            ["git", "-C", w.origin, "log", "-1", "--format=%B", "refs/zuuba/inbox/macb"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        self.assertEqual(json.loads(inbox_raw)["replies"], [])
+        self.assertEqual(a.at(plus(6), "delegate", "status").json["open_escalations"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

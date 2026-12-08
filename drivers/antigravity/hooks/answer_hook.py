@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""answer_hook: Antigravity PreToolUse (ask_question) and Stop hook for Zuuba delegation.
+
+A thin wrapper over `zuuba answer`. It holds no rules of its own:
+- On `PreToolUse` for `ask_question`, forwards the structured questions to
+  `zuuba answer --provider antigravity --event dialog`. When Zuuba returns an
+  answer, denies the tool call with the answer in `reason` so the session
+  continues without interrupting the user.
+- On `Stop` (normal completion, not already a continuation), extracts the
+  latest assistant response from `transcriptPath` and asks `zuuba answer
+  --provider antigravity --event stop`. When Zuuba returns an answer, returns
+  `{"decision": "continue", "reason": "..."}`.
+
+Fails open on any error, non-Zuuba checkout, inactive delegation, or recursion
+(`ZUUBA_IN_EVAL=1`).
+"""
+
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+ZUUBA = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin", "zuuba")
+
+
+def _parse_questions(args_obj):
+    if not isinstance(args_obj, dict):
+        return []
+    raw = args_obj.get("questions")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    return [q for q in raw if isinstance(q, dict)]
+
+
+def _last_planner_text(transcript_path):
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return ""
+    try:
+        with open(transcript_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 262_144))
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    start = 0
+    for idx in range(len(rows) - 1, -1, -1):
+        if rows[idx].get("type") == "USER_INPUT":
+            start = idx + 1
+            break
+    for row in reversed(rows[start:]):
+        if row.get("type") == "PLANNER_RESPONSE":
+            content = row.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    return ""
+
+
+def _session_title(session_id, transcript_path):
+    if not session_id or not isinstance(transcript_path, str):
+        return ""
+    try:
+        target = Path(transcript_path).expanduser()
+        if len(target.parents) < 5:
+            return ""
+        db_path = target.parents[4] / "conversation_summaries.db"
+        if not db_path.is_file():
+            return ""
+        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
+            row = db.execute(
+                "SELECT title FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if row and isinstance(row[0], str) and row[0].strip():
+                return row[0].strip()[:120]
+    except (OSError, sqlite3.Error, ValueError):
+        pass
+    return ""
+
+
+def _call_zuuba(event_kind, session_id, title, cwd, payload):
+    cmd = [
+        sys.executable, ZUUBA, "answer",
+        "--provider", "antigravity",
+        "--event", event_kind,
+        "--cwd", cwd,
+    ]
+    if session_id:
+        cmd += ["--session-id", session_id]
+    if title:
+        cmd += ["--title", title]
+    wait_override = os.environ.get("ZUUBA_HOOK_WAIT_SECONDS")
+    if wait_override:
+        try:
+            cmd += ["--wait-seconds", str(max(0, int(wait_override)))]
+        except ValueError:
+            pass
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=225,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        return json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _cwd_from_event(event):
+    candidates = [event.get("cwd")] + list(event.get("workspacePaths") or [])
+    for path in candidates:
+        if isinstance(path, str) and path and os.path.isdir(path):
+            return path
+    return ""
+
+
+def main():
+    if os.environ.get("ZUUBA_IN_EVAL"):
+        return
+    try:
+        event = json.load(sys.stdin)
+    except (ValueError, OSError):
+        return
+    if not isinstance(event, dict):
+        return
+
+    event_name = event.get("hookEventName") or ""
+    is_stop = event_name == "Stop"
+    cwd = _cwd_from_event(event)
+    if not cwd:
+        if is_stop:
+            print("{}")
+        return
+
+    session_id = str(event.get("conversationId") or "")
+    transcript_path = event.get("transcriptPath") or ""
+
+    if event_name == "PreToolUse":
+        tool_call = event.get("toolCall") or {}
+        if not isinstance(tool_call, dict) or tool_call.get("name") != "ask_question":
+            return
+        args_obj = tool_call.get("args") or {}
+        questions = _parse_questions(args_obj)
+        payload = {"questions": questions} if questions else {"text": json.dumps(args_obj, ensure_ascii=False)}
+        title = _session_title(session_id, transcript_path)
+        result = _call_zuuba("dialog", session_id, title, cwd, payload)
+        if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
+            reason = result["text"] + " Proceed using this answer without asking the user again."
+            print(json.dumps({"decision": "deny", "reason": reason}))
+        return
+
+    if is_stop:
+        if event.get("continuationActive"):
+            print("{}")
+            return
+        term = event.get("terminationReason")
+        if term not in (None, "", "NO_TOOL_CALL"):
+            print("{}")
+            return
+        text = _last_planner_text(transcript_path)
+        if not text:
+            print("{}")
+            return
+        title = _session_title(session_id, transcript_path)
+        result = _call_zuuba("stop", session_id, title, cwd, {"text": text})
+        if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
+            print(json.dumps({"decision": "continue", "reason": result["text"]}))
+            return
+        print("{}")
+
+
+if __name__ == "__main__":
+    main()

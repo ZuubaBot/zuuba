@@ -37,5 +37,26 @@
         "timeout": 4
       }
     ]
+  },
+  "zuuba-question-delegate": {
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/path/to/zuuba/drivers/antigravity/hooks/answer_hook.py\"",
+            "timeout": 240
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"/path/to/zuuba/drivers/antigravity/hooks/answer_hook.py\"",
+        "timeout": 240
+      }
+    ]
   }
 }

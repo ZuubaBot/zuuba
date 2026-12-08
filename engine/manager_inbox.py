@@ -11,6 +11,7 @@ import os
 import tempfile
 import uuid
 
+import delegate
 import desktop_commands
 import providers
 import refs
@@ -129,6 +130,19 @@ def service(ctx):
         return "filtered"
     busy = {"id": message["id"], "reply": message["reply_to"], "install": lease.get("holder_install"),
             "term": lease.get("term"), "machine": ctx.name}
+    dcmd = delegate.parse_chat_command(message.get("text"))
+    if dcmd is not None:
+        busy["desktop"] = True
+        if not save(dict(next_state, busy=busy)):
+            return "lease moved"
+        try:
+            response = delegate.handle_chat_command(ctx, dcmd, owner=owner)
+        except (OSError, RuntimeError):
+            response = "The host could not confirm this delegation command. Check status before retrying."
+        with tempfile.NamedTemporaryFile(mode="w", dir=ctx.home, delete=False) as output:
+            json.dump({"id": busy["id"], "term": busy["term"], "owner": owner, "text": response}, output)
+        os.replace(output.name, ctx.path("desktop-reply.json"))
+        return "desktop reply pending"
     command = desktop_commands.parse(message.get("text"))
     if command is not None:
         # Claim before any provider call. A crash with an unknown outcome must
