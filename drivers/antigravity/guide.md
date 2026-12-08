@@ -9,6 +9,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 - **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine marks it ended.
 - **Show the user how to inspect a session:** `agy --resume <name>`.
 - **Show open sessions:** `zuuba sessions` includes this project's directly opened conversations and the App's Running list, including work continuing in the background under a parent conversation. The driver matches live provider activity to workspace metadata in the conversation index.
+- **Desktop progress and control:** A progress request reads the latest user-visible update or question in the selected conversation's current turn. The installed Zuuba plugin can queue an owner's instruction or stop for the next model invocation once that conversation has checked in through its control hook. A queued request expires after five minutes and is discarded when the turn ends, its user prompt changes or its workspaces change. Background processes already running may continue after the model stops. Idle conversations must be resumed in Antigravity. [Antigravity hooks](https://antigravity.google/docs/hooks/#preinvocation)
 - **Pending answers:** `zuuba pending` reads open `ask_question` calls or the final response from `transcript.jsonl`.
 
 ## In-session tools (helpers, timers and questions)

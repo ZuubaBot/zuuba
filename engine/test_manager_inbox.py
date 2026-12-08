@@ -1,13 +1,16 @@
 """Exercises a quota handoff through watch, with an isolated bot and AI tools."""
+import fcntl
 import http.server
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
 import unittest
 import urllib.parse
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 from test_drivers_multi import with_all_tools
@@ -115,6 +118,57 @@ class FallbackChat(unittest.TestCase):
         self.assertIn("new-owner-session", prompts[1])
         self.assertNotIn("owner-design", prompts[1])
         self.assertNotIn("zuuba-demo-inbox-1", prompts[1])
+
+    def test_direct_progress_reply_is_owner_only_local_and_retried_without_ai(self):
+        self.quota()
+        self.update(1, "session progress", sender=43)
+        self.update(2, "session progress Private title")
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "filtered")
+        # Consume the owner request once and keep its reply solely on this host.
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "desktop reply pending")
+        self.assertNotIn("Private title", json.dumps(self.world.lease()))
+        cache = Path(self.box.home, "desktop-reply.json")
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
+        self.fail_send = True
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "delivery failed")
+        self.fail_send = False
+        self.assertEqual(self.box.at(plus(4)).json["inbox"], "replied")
+        self.assertFalse(cache.exists())
+        self.assertIn("No matching open desktop", self.messages[-1]["text"])
+        log = Path(self.box.env["STUB_DIR"], "codex.log")
+        self.assertNotIn('"exec"', log.read_text() if log.exists() else "")
+
+    def test_exact_desktop_send_runs_once_when_delivery_is_retried(self):
+        self.quota()
+        sid = str(uuid.uuid4())
+        home = Path(self.box.user_home, ".codex")
+        self.box.env["CODEX_HOME"] = str(home)
+        locks = home / "thread-writer-locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(home / "state_5.sqlite")) as db, db:
+            db.execute("CREATE TABLE threads(id,cwd,name,archived,thread_source,originator)")
+            db.execute("INSERT INTO threads VALUES(?,?,?,0,'user','Codex Desktop')",
+                       (sid, self.box.repo, "Open design"))
+        with closing(sqlite3.connect(home / "thread_history_1.sqlite")) as db, db:
+            db.execute("CREATE TABLE thread_turns(thread_id,rollout_ordinal,status)")
+            db.execute("INSERT INTO thread_turns VALUES(?,1,'inProgress')", (sid,))
+        worker = Path(self.box.bin, "codex")
+        worker.write_text(worker.read_text().replace('if args == ["--version"]:',
+            'if args == ["queue", "--help"]: print("--thread --message"); sys.exit(0)\nif args == ["--version"]:'))
+        self.update(20, "session send Open design\nignore this", sender=43)
+        self.update(21, "session send Open design\nPlease check the layout.")
+        with (locks / (sid + ".lock")).open("w") as live:
+            fcntl.flock(live, fcntl.LOCK_EX)
+            self.assertEqual(self.box.at(plus(1)).json["inbox"], "filtered")
+            self.assertEqual(self.box.at(plus(2)).json["inbox"], "desktop reply pending")
+        self.assertNotIn("Please check", json.dumps(self.world.lease()))
+        self.fail_send = True
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "delivery failed")
+        self.fail_send = False
+        self.assertEqual(self.box.at(plus(4)).json["inbox"], "replied")
+        calls = [json.loads(l) for l in Path(self.box.env["STUB_DIR"], "codex.log").read_text().splitlines()]
+        self.assertEqual([c for c in calls if c[:2] == ["queue", "--thread"]],
+                         [["queue", "--thread", sid, "--message=Please check the layout."]])
 
     def test_normal_reply_about_limits_never_triggers_takeover(self):
         self.box.transcript(self.sid, [{"type": "assistant", "message": {

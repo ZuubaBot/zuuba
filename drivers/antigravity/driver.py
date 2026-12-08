@@ -28,6 +28,7 @@ import shutil
 import signal
 import sqlite3
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -315,11 +316,160 @@ def external_sessions(trees):
                         if any(os.path.commonpath((path, root)) == root for root in roots):
                             working = background or status == "CASCADE_RUN_STATUS_RUNNING"
                             rows.append({"name": title or sid[:8], "session_id": sid,
-                                         "state": "working" if working else "idle", "cwd": path, "kind": "interactive"})
+                                         "state": "working" if working else "idle", "cwd": path, "kind": "interactive",
+                                         "desktop_store": str(index.parent)})
                             break
         except (sqlite3.Error, TypeError, ValueError) as error:
             raise RuntimeError("could not read Antigravity's project session metadata") from error
     return rows
+
+
+def _desktop_log(session_id, store):
+    """The same App or CLI store that supplied the project-scoped inventory row."""
+    if not isinstance(session_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", session_id) or not store:
+        return None
+    if store not in {os.path.realpath(folder) for folder in _data_dirs()}:
+        return None
+    path = Path(store) / "brain" / session_id / ".system_generated" / "logs" / "transcript.jsonl"
+    return path if path.resolve() == path else None
+
+
+def desktop_progress(session):
+    path = _desktop_log(session.get("session_id"), session.get("desktop_store"))
+    if path:
+        for row in reversed(_read_jsonl(path)):
+            if row.get("type") == "USER_INPUT":
+                break
+            if row.get("type") == "PLANNER_RESPONSE":
+                for call in row.get("tool_calls") or []:
+                    if isinstance(call, dict) and call.get("name") == "ask_question":
+                        args = call.get("args")
+                        for q in (args.get("questions") or []) if isinstance(args, dict) else []:
+                            text = q.get("question") if isinstance(q, dict) else None
+                            if isinstance(text, str) and text.strip():
+                                return {"summary": ("Asked: " + text.strip())[:600], "updated_at": row.get("created_at")}
+                content = row.get("content")
+                if isinstance(content, str) and content.strip():
+                    return {"summary": content.strip()[:600], "updated_at": row.get("created_at")}
+    return {"summary": None}
+
+
+# The provider hook is the sole consumer. Its heartbeat binds a queued request to
+# one live App/CLI store, conversation, workspace set and current execution.
+_MAIL_TTL = 300
+
+
+def _mailbox(create=False):
+    folder = Path(_config_dir()) / "zuuba-desktop-control"
+    if create:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not folder.exists():
+        return None
+    st = folder.lstat()
+    if folder.is_symlink() or not folder.is_dir() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise RuntimeError("The desktop control mailbox is not private to the current user")
+    path = folder / "mail.sqlite"
+    if path.is_symlink():
+        raise RuntimeError("Invalid desktop control mailbox")
+    if not path.exists() and not create:
+        return None
+    db = sqlite3.connect(path.as_uri() + ("?mode=rwc" if create else "?mode=rw"), uri=True, timeout=1)
+    if create:
+        db.execute("CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, workspaces TEXT, prompt_hash TEXT, "
+                   "invocation INTEGER, seen REAL, action TEXT, message TEXT, expires REAL)")
+    return db
+
+
+def _mail_id(path):
+    return hashlib.sha256(os.fsencode(path)).hexdigest()
+
+
+def desktop_hook(event):
+    """Deliver a one-shot user instruction at a provider-owned PreInvocation boundary."""
+    kind = event.get("hookEventName")
+    if kind not in ("PreInvocation", "Stop"):
+        return {}
+    sid = event.get("conversationId")
+    hint = event.get("transcriptPath")
+    if not isinstance(hint, str):
+        return {}
+    # Compare only against the canonical, provider-defined transcript location.
+    target = Path(hint).expanduser()
+    if len(target.parents) < 5:
+        return {}
+    log = _desktop_log(sid, str(target.parents[4]))
+    if not log or target != log:
+        return {}
+    key = _mail_id(log)
+    now = time.time()
+    with closing(_mailbox(create=True)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM turns WHERE seen < ?", (now - _MAIL_TTL,))
+        if kind == "Stop":
+            db.execute("DELETE FROM turns WHERE id = ?", (key,))
+            return {}
+        paths = event.get("workspacePaths")
+        invocation = event.get("invocationNum")
+        if (not isinstance(invocation, int) or invocation < 0 or not isinstance(paths, list)
+                or not paths or not all(isinstance(p, str) and os.path.isabs(p) for p in paths)):
+            db.execute("DELETE FROM turns WHERE id = ?", (key,))
+            return {}
+        roots = json.dumps(sorted({_mail_id(os.path.realpath(p)) for p in paths}))
+        prompt = event.get("lastUserInput") or ""
+        if not isinstance(prompt, str):
+            return {}
+        digest = hashlib.sha256(prompt.encode()).hexdigest()
+        old = db.execute("SELECT workspaces,prompt_hash,invocation,action,message,expires FROM turns WHERE id=?",
+                         (key,)).fetchone()
+        if old and invocation > 0 and (roots, digest, invocation) == old[:3]:
+            # A duplicate hook callback leaves a newly queued instruction for the next invocation.
+            return {}
+        db.execute("INSERT OR REPLACE INTO turns (id, workspaces, prompt_hash, invocation, seen) VALUES(?,?,?,?,?)",
+                   (key, roots, digest, invocation, now))
+        if old and old[0] == roots and old[1] == digest and invocation > old[2] and old[5] and now < old[5]:
+            if old[3] == "send":
+                return {"injectSteps": [{"userMessage": old[4]}]}
+            if old[3] == "stop":
+                return {"terminationBehavior": "terminate", "injectSteps": [
+                    {"errorMessage": {"userMessage": "Zuuba received your request to stop this turn."}}]}
+    return {}
+
+
+def _desktop_request(session, action=None, message=None):
+    path = _desktop_log(session.get("session_id"), session.get("desktop_store"))
+    if not path or session.get("state") != "working" or not session.get("cwd"):
+        return {"ok": False, "detail": "Antigravity has no active desktop turn for this session."}
+    now = time.time()
+    key = _mail_id(path)
+    try:
+        mailbox = _mailbox()
+        if mailbox is not None:
+            with closing(mailbox) as db, db:
+                if action:
+                    db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT workspaces, seen, expires FROM turns WHERE id=?", (key,)).fetchone()
+                if row and now - _MAIL_TTL <= row[1] <= now and _mail_id(os.path.realpath(session["cwd"])) in json.loads(row[0]):
+                    if action is None:
+                        return {"ok": True}
+                    if row[2] and row[2] > now:
+                        return {"ok": False, "detail": "An earlier instruction is still queued for this session."}
+                    db.execute("UPDATE turns SET action=?,message=?,expires=? WHERE id=?",
+                               (action, message, now + _MAIL_TTL, key))
+                    return {"ok": True, "detail": "Queued for this turn’s next model invocation; expires in 5 minutes."}
+    except (OSError, sqlite3.Error, RuntimeError, ValueError):
+        return {"ok": False, "detail": "The Antigravity desktop control mailbox is unavailable."}
+    return {"ok": False, "detail": "This Antigravity turn has no recent control hook check-in."}
+
+
+def desktop_actions(session):
+    return ["send", "stop"] if _desktop_request(session)["ok"] else []
+
+
+def desktop_control(session, action, message):
+    if action not in ("send", "stop") or (action == "send" and
+            (not isinstance(message, str) or not message.strip() or len(message) > 4000)):
+        return {"ok": False, "detail": "Expected send with a message of 1–4000 characters, or stop."}
+    return _desktop_request(session, action, message if action == "send" else None)
 
 
 def sessions():
@@ -868,3 +1018,10 @@ def spend(since):
             model = str(row.get("model") or fallback_model)
             _add_usage(per_sid, per_model, sid, model, fresh_in, cache_write, cache_read, out_tokens)
     return per_sid, per_model
+
+if __name__ == "__main__" and sys.argv[1:] == ["desktop-hook"]:
+    try:
+        response = desktop_hook(json.load(sys.stdin))
+    except (AttributeError, ValueError, TypeError, OSError, RuntimeError, sqlite3.Error):
+        response = {}
+    print(json.dumps(response))

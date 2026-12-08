@@ -8,8 +8,10 @@ executing the user's order twice. The channel retains unread messages.
 import datetime as dt
 import json
 import os
+import tempfile
 import uuid
 
+import desktop_commands
 import providers
 import refs
 import session_inventory
@@ -114,6 +116,21 @@ def service(ctx):
         return "filtered"
     busy = {"id": message["id"], "reply": message["reply_to"], "install": lease.get("holder_install"),
             "term": lease.get("term"), "machine": ctx.name}
+    command = desktop_commands.parse(message.get("text"))
+    if command is not None:
+        # Claim before any provider call. A crash with an unknown outcome must
+        # never replay the instruction. Only delivery metadata goes on the lease.
+        busy["desktop"] = True
+        if not save(dict(next_state, busy=busy)):
+            return "lease moved"
+        try:
+            response = desktop_commands.reply(ctx, command)
+        except (OSError, RuntimeError):
+            response = "The host could not confirm this desktop request. Check the session before retrying."
+        with tempfile.NamedTemporaryFile(mode="w", dir=ctx.home, delete=False) as output:
+            json.dump({"id": busy["id"], "term": busy["term"], "owner": owner, "text": response}, output)
+        os.replace(output.name, ctx.path("desktop-reply.json"))
+        return "desktop reply pending"
     options = candidates(ctx)
     reason = None
     if not isinstance(message.get("text"), str):
@@ -179,6 +196,15 @@ def finish(ctx, state, busy, lease, save):
         save(completed)
         return "replied"
     text = busy.get("notice")
+    if busy.get("desktop"):
+        cached = read_json(ctx.path("desktop-reply.json"))
+        if (busy["machine"] == ctx.name and busy["install"] == lease.get("holder_install")
+                and busy["term"] == lease.get("term") == cached.get("term")
+                and busy["id"] == cached.get("id") and state["owner"] == cached.get("owner")):
+            text = cached["text"]
+        else:
+            busy = dict(busy, sent_parts=0)
+            text = "Zuuba could not confirm this desktop request after the handoff. Check the session before retrying."
     if text is None:
         name = busy["driver"]
         drv = ctx.driver(name)
@@ -211,6 +237,11 @@ def finish(ctx, state, busy, lease, save):
             save(dict(state, busy=dict(busy, sent_parts=parts + len(sent["sent"]))))
         return "delivery failed"
     write_json(receipt_file, receipt)
+    if busy.get("desktop"):
+        try:
+            os.unlink(ctx.path("desktop-reply.json"))
+        except FileNotFoundError:
+            pass
     write_json(ctx.path("manager-inbox-active.json"), {})
     save(completed)
     return "replied"
