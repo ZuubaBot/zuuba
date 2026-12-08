@@ -17,6 +17,7 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 | Function | What it must do |
 |---|---|
 | `sessions()` | List every session on this machine as dicts with `name`, `session_id`, `short_id`, `state`, `waiting_for`, `cwd`, `started_at`, `pid`, `kind`. `state` is one of `working`, `waiting` (on a person), `idle` (turn finished), `ended`. Raise `RuntimeError` if the tool cannot be asked. |
+| `external_sessions(trees)` (optional) | Read-only discovery of open desktop sessions in the given project checkout and worktrees. Return session rows with a display name, session id, state, kind and working directory. Raise `RuntimeError` if visibility is unavailable. These rows are only for reporting. |
 | `start(name, prompt, cwd, model, effort=None, channel=None, advisor=None)` | Start a session in the background under that name. With `channel`, bridge that chat channel into this session and no other. With `advisor`, let the session consult that stronger model; a tool that cannot pair models ignores it. Return `{"ok", "error", "output", "short_id"}`. |
 | `resume(session_id, name, message, cwd, model=None, effort=None, advisor=None)` | Continue a session whose process has stopped, with `message` as its next prompt, on the model, effort and advisor it was started with when they are given. Return `{"ok", "error"}`. |
 | `stop(target)` | Stop a session by name, short id or session id. Return whether the tool said it stopped. |

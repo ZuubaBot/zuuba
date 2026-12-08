@@ -8,6 +8,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 - **Continue a finished worker:** `zuuba resume <name> --message "<text>"` runs `agy --resume` on the recorded conversation id.
 - **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine marks it ended.
 - **Show the user how to inspect a session:** `agy --resume <name>`.
+- **Show open sessions:** `zuuba sessions` includes this project's directly opened conversations and the App's Running list, including work continuing in the background under a parent conversation. The driver matches live provider activity to workspace metadata in the conversation index.
 - **Pending answers:** `zuuba pending` reads open `ask_question` calls or the final response from `transcript.jsonl`.
 
 ## In-session tools (helpers, timers and questions)

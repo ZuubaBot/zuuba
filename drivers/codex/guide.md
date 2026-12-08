@@ -8,6 +8,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 - **Continue a finished worker:** `zuuba resume <name> --message "<text>"` calls `codex exec resume` on the recorded session id with the model and effort it started on.
 - **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine records it as ended.
 - **Show the user how to inspect a session:** `codex resume <name>`.
+- **Desktop chats:** the backup manager can list a desktop chat while its latest turn is in progress in a project checkout or worktree. Codex keeps this information locally. The report shows its display name and state.
 - **Pending answers:** `zuuba pending` reads each finished worker's final assistant message from its rollout transcript.
 
 ## Playbooks, instructions and guards
