@@ -274,3 +274,19 @@ class FallbackChat(unittest.TestCase):
         reaper.join(timeout=2)
         self.assertIsNotNone(child.poll())
         self.assertEqual(json.loads(ticket.read_text()), {})
+
+    def test_quota_resets_at_extends_backup_retry_and_cooldown(self):
+        import datetime as dt
+        reset_dt = dt.datetime.fromisoformat(T0) + dt.timedelta(hours=12)
+        reset_epoch = int(reset_dt.timestamp())
+        self.box.transcript(self.sid, [{
+            "type": "assistant", "error": "rate_limit", "isApiErrorMessage": True,
+            "quotaLimits": {"status": "rejected", "resetsAt": reset_epoch, "rateLimitType": "seven_day"},
+            "message": {"content": [{"type": "text", "text": "You've hit your weekly limit"}]},
+        }])
+        run = self.box.at(plus(1))
+        self.assertEqual(run.json.get("inbox"), "waiting", run)
+        expected = (reset_dt + dt.timedelta(seconds=60)).isoformat()
+        self.assertEqual(self.world.lease()["manager_inbox"]["retry_at"], expected)
+        # Past default 15-minute cooldown, backup stays active instead of thrashing primary.
+        self.assertEqual(self.box.at(plus(20)).json.get("inbox"), "waiting")

@@ -233,13 +233,20 @@ def cmd_pending(ctx, args):
         out(ctx.answer({"ok": True, "acked": len(args.ack)}))
         return
     trees = capacity.linked_worktrees(ctx.checkout) or [ctx.checkout]
-    rows, newly_seen = [], {}
+    rows, newly_seen, unavailable = [], {}, []
+    handled_sids, internal_sids = set(), set()
     for s in ctx.all_sessions():
         if not in_project(ctx, s, trees):
             continue
         name, sid = s["name"], s["session_id"] or ""
-        if name.startswith(ctx.manager + "-inbox-"):
-            continue
+        if name == ctx.manager or name.startswith((ctx.manager + "-inbox-", ctx.relay_prefix)):
+            if sid:
+                internal_sids.add(sid)
+            if name.startswith(ctx.manager + "-inbox-"):
+                continue
+        closed_bg = s.get("kind") == "bg" and s.get("state") in ("idle", "ended") and not s.get("pid")
+        if sid and not closed_bg:
+            handled_sids.add(sid)
         drv = ctx.driver(s.get("driver"))
         base = {"name": name, "kind": s["kind"], "worker": bool(ctx.worker_re.match(name)),
                 "waiting_for": s["waiting_for"], "cwd": s["cwd"]}
@@ -258,13 +265,55 @@ def cmd_pending(ctx, args):
         if quota_hit:
             ask["quota_exhausted"] = True
         rows.append(dict(base, session_id=sid, key=key, driver=s.get("driver"), ask=ask))
+        if sid:
+            handled_sids.add(sid)
         newly_seen[sid] = key
+    for provider, drv in ctx.ai_drivers():
+        if not hasattr(drv, "external_sessions"):
+            continue
+        try:
+            ext_rows = drv.external_sessions(trees)
+        except (OSError, RuntimeError):
+            unavailable.append({"provider": provider, "source": "desktop"})
+            continue
+        for s in ext_rows:
+            # Desktop titles cannot establish ownership, even if they look like worker names.
+            if not in_project(ctx, dict(s, name=""), trees):
+                continue
+            sid = s.get("session_id") or ""
+            if sid and (sid in handled_sids or sid in internal_sids):
+                continue
+            name = s.get("name") or sid[:8] or "Untitled"
+            base = {"name": name, "kind": s.get("kind") or "interactive", "worker": False,
+                    "waiting_for": s.get("waiting_for"), "cwd": s.get("cwd"), "driver": provider, "source": "desktop"}
+            if s.get("state") == "waiting":
+                ask = drv.asking(sid)
+                if not ask and hasattr(drv, "desktop_progress"):
+                    try:
+                        prog = drv.desktop_progress(s)
+                        if prog.get("summary"):
+                            ask = {"kind": "last_message", "text": prog["summary"]}
+                    except (OSError, RuntimeError):
+                        pass
+                rows.append(dict(base, session_id=sid, ask=ask))
+                continue
+            if s.get("state") != "idle":
+                continue
+            key, text = drv.final_message(sid)
+            if not text or seen.get(sid) == key:
+                continue
+            ask = {"kind": "finished", "text": text[-3000:]}
+            rows.append(dict(base, session_id=sid, key=key, ask=ask))
+            newly_seen[sid] = key
     if newly_seen and not args.peek:
         seen.update(newly_seen)
         write_json(seen_path, seen)
     if args.new:
         rows = only_new(ctx, rows)
-    out(ctx.answer({"ok": True, "waiting": rows}))
+    payload = {"ok": True, "waiting": rows}
+    if unavailable:
+        payload["unavailable"] = unavailable
+    out(ctx.answer(payload))
 
 
 def only_new(ctx, rows):

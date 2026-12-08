@@ -31,6 +31,7 @@ import uuid
 
 import refs
 import manager_inbox
+import session_monitor
 import workers
 from base import env_int, fail, now_utc, out, read_json, sh, write_json
 from capacity import live
@@ -120,7 +121,14 @@ def watch_lock(ctx, wait_s=0.0):
             time.sleep(0.5)
 
 
+ACTIVE_INBOX_STATUSES = (
+    "waiting", "filtered", "dispatched", "working", "replied",
+    "notice pending", "desktop reply pending", "delivery failed",
+)
+
+
 def cmd_watch(ctx, args):
+    started_at = time.monotonic()
     # One watch at a time per machine (the background job and a person can
     # overlap), or two could each see "no manager" and start one.
     lock = watch_lock(ctx)
@@ -136,24 +144,31 @@ def cmd_watch(ctx, args):
         out(ctx.answer(result))
     finally:
         lock.close()
-    if getattr(args, "listen", False) and not args.dry_run and result.get("inbox"):
+    if getattr(args, "listen", False) and not args.dry_run and result.get("inbox") in ACTIVE_INBOX_STATUSES:
         # Yield the normal watch lock between deliveries so restart and pause
-        # remain available. Finish before the next scheduled renewal.
+        # remain available. Finish cleanly before the next scheduled renewal.
         seconds = min(ctx.stale_s, ctx.profile["machines"]["watch_minutes"] * 60)
-        deadline = time.monotonic() + max(0, seconds - 30)
+        deadline = started_at + max(0, seconds - 40)
+        last_monitor = time.monotonic()
         while time.monotonic() < deadline:
             time.sleep(3)
+            if time.monotonic() >= deadline:
+                return
             lock = watch_lock(ctx)
             if lock is None:
                 return
             try:
                 status = service_inbox(ctx)
-                if status in ("inactive", "stale lease", "restore primary", "pairing changed", "unavailable"):
-                    if status in ("inactive", "stale lease"):
+                if status in ("inactive", "stale lease", "restore primary", "pairing changed", "unavailable",
+                              "lease moved"):
+                    if status in ("inactive", "stale lease", "lease moved"):
                         manager_inbox.stop_turns(ctx)
                     if status == "restore primary":
                         watch_once(ctx)
                     return
+                if status in ACTIVE_INBOX_STATUSES and time.monotonic() - last_monitor >= 60:
+                    last_monitor = time.monotonic()
+                    monitor_sessions(ctx, None)
             finally:
                 lock.close()
 
@@ -164,6 +179,17 @@ def service_inbox(ctx):
     except (OSError, RuntimeError) as error:
         log_watch(ctx, {"at": now_utc().isoformat(), "inbox_error": str(error)[:200]})
         return "unavailable"
+
+
+def monitor_sessions(ctx, expected_owner):
+    try:
+        paired = ctx.chat.inbox_owner(ctx.chat_dir)
+        if not paired or (expected_owner and paired != expected_owner):
+            return None
+        return session_monitor.check(ctx, paired)
+    except (OSError, RuntimeError) as error:
+        log_watch(ctx, {"at": now_utc().isoformat(), "monitor_error": str(error)[:200]})
+        return None
 
 
 def watch_once(ctx, dry_run=False):
@@ -308,6 +334,10 @@ def watch_once(ctx, dry_run=False):
         if not (lease or {}).get("manager_inbox"):
             notify(ctx, "The primary manager reached its usage limit. Zuuba is switching this chat to a backup. "
                         "If your last message went unanswered, please send it again.", lease)
+        if status in ACTIVE_INBOX_STATUSES:
+            mon = monitor_sessions(ctx, inbox.get("owner") if isinstance(inbox, dict) else owner)
+            if mon:
+                result["monitor"] = mon
     if not dry_run and not holder_me and not manager_inbox.stop_turns(ctx):
         result["inbox_fence_pending"] = True
     # A profile on the main branch that was refused: the holder tells the user

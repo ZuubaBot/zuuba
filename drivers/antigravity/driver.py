@@ -272,15 +272,15 @@ def _live_store(index):
     """Confirm the provider still owns the index or a conversation's presence.
     Both the summary's running state and unlocked presence files survive exit."""
     presence = index.parent / "presence"
-    cmd = ["lsof", "-nP", "+c", "0", "-Fpcn"]
+    cmd = ["lsof", "-w", "-a", "-nP", "+c", "0", "-Fpcn", "-c", "language_server", "-c", "agy", "-c", "Antigravity"]
     if presence.is_dir():
         cmd.extend(["+d", str(presence)])
     cmd.append(str(index))
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError("could not check Antigravity's open conversations") from error
-    # lsof exits 1 without diagnostics for an empty selection.
+    # lsof exits 1 without diagnostics when a filtered name or path has no match.
     if result.returncode not in (0, 1) or (result.returncode and result.stderr.strip()):
         raise RuntimeError("could not check Antigravity's open conversations")
     online = provider = False
@@ -295,6 +295,60 @@ def _live_store(index):
             elif path.parent == presence and path.suffix == ".lock":
                 opened.add(path.stem)
     return online, opened
+
+
+def _unquote_arg(value):
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        try:
+            decoded = json.loads(text)
+            if isinstance(decoded, str):
+                text = decoded.strip()
+        except ValueError:
+            pass
+    return text or None
+
+
+def _parse_questions(args):
+    if not isinstance(args, dict):
+        return []
+    raw = args.get("questions")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    return [q for q in raw if isinstance(q, dict)]
+
+
+def _open_ro(path, timeout=3.0):
+    """Open an existing SQLite DB read-only, falling back to immutable=1 only on
+    open/readonly errors when a cleanly checkpointed WAL DB has no sidecar files."""
+    if not path.is_file():
+        raise sqlite3.OperationalError("database file does not exist")
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=timeout)
+    try:
+        db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
+        db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        return db
+    except sqlite3.OperationalError as exc:
+        db.close()
+        msg = str(exc).lower()
+        open_err = "unable to open" in msg or "readonly" in msg
+        has_sidecar = any(path.with_name(path.name + suf).exists() for suf in ("-wal", "-shm", "-journal"))
+        if not open_err or has_sidecar:
+            raise
+        db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=timeout)
+        try:
+            db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
+            return db
+        except sqlite3.Error:
+            db.close()
+            raise
 
 
 def external_sessions(trees):
@@ -315,7 +369,7 @@ def external_sessions(trees):
                  "WHERE NOT killed AND parent_conversation_id = '' AND ((? AND (not_fully_idle OR "
                  "status = 'CASCADE_RUN_STATUS_RUNNING')) OR conversation_id IN (" + placeholders + "))")
         try:
-            with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            with closing(_open_ro(index, timeout=3.0)) as db:
                 for sid, title, uris, status, background in db.execute(query, (online, *opened)):
                     for uri in json.loads(uris):
                         url = urlsplit(uri)
@@ -324,9 +378,20 @@ def external_sessions(trees):
                         path = os.path.realpath(unquote(url.path))
                         if any(os.path.commonpath((path, root)) == root for root in roots):
                             working = background or status == "CASCADE_RUN_STATUS_RUNNING"
-                            rows.append({"name": title or sid[:8], "session_id": sid,
-                                         "state": "working" if working else "idle", "cwd": path, "kind": "interactive",
-                                         "desktop_store": str(index.parent)})
+                            state = "working" if working else "idle"
+                            waiting_for = None
+                            tpath = _desktop_log(sid, str(index.parent))
+                            if tpath and tpath.is_file():
+                                asked, _key, _text = _parse_transcript_messages(str(tpath))
+                                if asked:
+                                    state = "waiting"
+                                    waiting_for = "question"
+                            entry = {"name": title or sid[:8], "session_id": sid,
+                                     "state": state, "cwd": path, "kind": "interactive",
+                                     "desktop_store": str(index.parent)}
+                            if waiting_for:
+                                entry["waiting_for"] = waiting_for
+                            rows.append(entry)
                             break
         except (sqlite3.Error, TypeError, ValueError) as error:
             raise RuntimeError("could not read Antigravity's project session metadata") from error
@@ -345,22 +410,115 @@ def _desktop_log(session_id, store):
 
 def desktop_progress(session):
     path = _desktop_log(session.get("session_id"), session.get("desktop_store"))
-    if path:
-        for row in reversed(_read_jsonl(path)):
-            if row.get("type") == "USER_INPUT":
+    if path and path.is_file():
+        rows = _read_jsonl(str(path))
+        start_idx = 0
+        for i in range(len(rows) - 1, -1, -1):
+            if rows[i].get("type") == "USER_INPUT":
+                start_idx = i + 1
                 break
-            if row.get("type") == "PLANNER_RESPONSE":
-                for call in row.get("tool_calls") or []:
-                    if isinstance(call, dict) and call.get("name") == "ask_question":
+        turn_rows = rows[start_idx:]
+        asked, pending_results = None, 0
+        latest_update, latest_update_at = None, None
+        for row in turn_rows:
+            rtype = row.get("type")
+            if rtype == "PLANNER_RESPONSE":
+                asked = None
+                pending_results = 0
+                tool_calls = [c for c in (row.get("tool_calls") or []) if isinstance(c, dict)]
+                step = row.get("step_index")
+                fallback_id = str(step) if step is not None else str(row.get("created_at") or "")
+                for call in tool_calls:
+                    cname = call.get("name")
+                    if cname == "ask_question":
+                        qs = _parse_questions(call.get("args"))
+                        qtext = next((q.get("question").strip() for q in qs
+                                      if isinstance(q.get("question"), str) and q.get("question").strip()), None)
+                        if qtext:
+                            asked = {
+                                "summary": ("Asked: " + qtext)[:600],
+                                "updated_at": row.get("created_at"),
+                                "call_id": call.get("id") or fallback_id,
+                            }
+                            pending_results = len(tool_calls)
+                    elif cname == "update_focus":
                         args = call.get("args")
-                        for q in (args.get("questions") or []) if isinstance(args, dict) else []:
-                            text = q.get("question") if isinstance(q, dict) else None
-                            if isinstance(text, str) and text.strip():
-                                return {"summary": ("Asked: " + text.strip())[:600], "updated_at": row.get("created_at")}
+                        focus = _unquote_arg(args.get("focus")) if isinstance(args, dict) else None
+                        if focus:
+                            latest_update, latest_update_at = focus[:600], row.get("created_at")
                 content = row.get("content")
                 if isinstance(content, str) and content.strip():
-                    return {"summary": content.strip()[:600], "updated_at": row.get("created_at")}
+                    latest_update, latest_update_at = content.strip()[:600], row.get("created_at")
+            elif rtype == "GENERIC" and asked is not None:
+                pending_results -= 1
+                body = row.get("content") if isinstance(row.get("content"), str) else ""
+                if pending_results <= 0 or "\nA1:" in body or body.startswith("A1:"):
+                    asked = None
+                    pending_results = 0
+        if asked:
+            return {"summary": asked["summary"], "updated_at": asked["updated_at"]}
+        if latest_update:
+            return {"summary": latest_update, "updated_at": latest_update_at}
     return {"summary": None}
+
+
+def desktop_turn_status(session):
+    """Best-effort current or terminal turn status and summary for a desktop session."""
+    sid = session.get("session_id")
+    store = session.get("desktop_store")
+    if store:
+        path = _desktop_log(sid, store)
+    elif isinstance(sid, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", sid):
+        found = _transcript_path(sid)
+        path = Path(found) if found else None
+    else:
+        path = None
+    status = "unknown"
+    if store and store in {os.path.realpath(folder) for folder in _data_dirs()}:
+        index = Path(store) / "conversation_summaries.db"
+        if index.is_file():
+            try:
+                with closing(_open_ro(index, timeout=3.0)) as db:
+                    row = db.execute(
+                        "SELECT status, not_fully_idle, killed FROM conversation_summaries WHERE conversation_id = ?",
+                        (sid,),
+                    ).fetchone()
+                    if row:
+                        cstatus, bg, killed = row
+                        if killed:
+                            status = "interrupted"
+                        elif bg or cstatus == "CASCADE_RUN_STATUS_RUNNING":
+                            status = "working"
+                        else:
+                            status = "completed"
+            except sqlite3.Error:
+                pass
+    if not path or not path.is_file():
+        return {"status": status, "summary": None, "updated_at": None, "key": None}
+    asked, key, text = _parse_transcript_messages(str(path))
+    updated_at = None
+    for row in reversed(_read_jsonl(str(path))):
+        if row.get("created_at"):
+            updated_at = row.get("created_at")
+            break
+    if asked and status != "interrupted":
+        qs = asked.get("questions") or []
+        qtext = next((q.get("question").strip() for q in qs
+                      if isinstance(q, dict) and isinstance(q.get("question"), str) and q.get("question").strip()), None)
+        return {
+            "status": "waiting",
+            "summary": ("Asked: " + qtext)[:600] if qtext else None,
+            "updated_at": asked.get("created_at") or updated_at,
+            "key": asked.get("id") or key,
+        }
+    if status == "unknown" and text:
+        status = "completed"
+    return {
+        "status": status,
+        "summary": text[:600] if text else None,
+        "updated_at": updated_at,
+        "key": key,
+    }
 
 
 # The provider hook is the sole consumer. Its heartbeat binds a queued request to
@@ -1119,18 +1277,42 @@ def link_machines(check=False):
 # --- transcripts and spend ------------------------------------------------------
 
 def _parse_transcript_messages(path):
-    asked, key, text = None, None, None
+    asked, pending_results, key, text = None, 0, None, None
     for row in _read_jsonl(path):
         rtype = row.get("type")
         if rtype == "PLANNER_RESPONSE":
-            for tc in row.get("tool_calls") or []:
-                if isinstance(tc, dict) and tc.get("name") == "ask_question":
-                    asked = {"id": tc.get("id"), "questions": (tc.get("args") or {}).get("questions")}
+            asked = None
+            pending_results = 0
+            tool_calls = [tc for tc in (row.get("tool_calls") or []) if isinstance(tc, dict)]
+            for tc in tool_calls:
+                if tc.get("name") == "ask_question":
+                    qs = _parse_questions(tc.get("args"))
+                    if qs:
+                        step = row.get("step_index")
+                        step_id = str(step) if step is not None else str(row.get("created_at") or "")
+                        asked = {
+                            "id": tc.get("id") or ("step:" + step_id),
+                            "questions": qs,
+                            "created_at": row.get("created_at"),
+                        }
+                        pending_results = len(tool_calls)
             content = row.get("content")
             if isinstance(content, str) and content.strip():
-                key = str(row.get("step_index") or row.get("created_at") or "")
+                step = row.get("step_index")
+                key = str(step) if step is not None else str(row.get("created_at") or "")
                 text = content.strip()
+        elif rtype == "USER_INPUT":
+            asked = None
+            pending_results = 0
+        elif rtype == "GENERIC" and asked is not None:
+            pending_results -= 1
+            body = row.get("content") if isinstance(row.get("content"), str) else ""
+            if pending_results <= 0 or "\nA1:" in body or body.startswith("A1:"):
+                asked = None
+                pending_results = 0
         elif rtype in ("result", "assistant", "message"):
+            asked = None
+            pending_results = 0
             content = row.get("result") or row.get("text") or row.get("content")
             if isinstance(content, str) and content.strip():
                 key = str(row.get("id") or row.get("timestamp") or "")

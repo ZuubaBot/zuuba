@@ -94,13 +94,19 @@ def cooldown_minutes(ctx):
     return int(ctx.profile["ai_tool"].get("cooldown_minutes") or DEFAULT_COOLDOWN_MIN)
 
 
-def record_cooldown(ctx, driver_name, reason, minutes=None):
+def record_cooldown(ctx, driver_name, reason, minutes=None, until=None):
+    now = now_utc()
     mins = int(minutes) if minutes else cooldown_minutes(ctx)
-    until = (now_utc() + dt.timedelta(minutes=mins)).isoformat()
+    target = now + dt.timedelta(minutes=mins)
+    if until is not None:
+        parsed = until if isinstance(until, dt.datetime) else _parse_iso(until)
+        if parsed and parsed.tzinfo is not None and parsed > target:
+            target = min(parsed, now + dt.timedelta(days=14))
+    until_iso = target.isoformat()
     why = str(reason or "quota or rate limit reached").strip()[:200]
 
     def mutate(st):
-        st.setdefault("cooldowns", {})[driver_name] = {"until": until, "reason": why}
+        st.setdefault("cooldowns", {})[driver_name] = {"until": until_iso, "reason": why}
 
     return _save_state(ctx, mutate)
 

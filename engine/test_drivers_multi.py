@@ -115,6 +115,11 @@ class CodexDriver(unittest.TestCase):
         with open(os.path.join(self.box.env["STUB_DIR"], "codex.log")) as fh:
             launch = next(args for args in map(json.loads, fh) if args[:1] == ["exec"])
         self.assertIn("--approve-for-me", launch)
+        self.assertIn("sandbox_workspace_write.network_access=true", launch)
+        self.assertIn('default_permissions="zuuba"', launch)
+        self.assertIn("permissions.zuuba.network.enabled=true", launch)
+        self.assertNotIn("-s", launch)
+        self.assertNotIn("--sandbox", launch)
         # Wait for stub to exit
         time.sleep(0.2)
         sess = call(self.box, "codex", "sessions")
@@ -141,9 +146,36 @@ class CodexDriver(unittest.TestCase):
         # Resume and stop
         res = call(self.box, "codex", "resume", "codex-thread-0001", "demo-w-1-review", "Fix nit", self.box.dir, "gpt-6.2-astra", "xhigh")
         self.assertTrue(res["ok"], res)
+        with open(os.path.join(self.box.env["STUB_DIR"], "codex.log")) as fh:
+            resumed_cmd = next(args for args in map(json.loads, fh) if args[:2] == ["exec", "resume"])
+        self.assertIn('default_permissions="zuuba"', resumed_cmd)
+        self.assertIn("permissions.zuuba.network.enabled=true", resumed_cmd)
         self.assertTrue(call(self.box, "codex", "stop", "demo-w-1-review"))
         sess_after = call(self.box, "codex", "sessions")
         self.assertEqual(sess_after[0]["state"], "ended")
+
+    def test_sandbox_args_include_worktree_common_dir_and_valid_unicode_toml(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("codex_sb", os.path.join(k.ROOT, "drivers", "codex", "driver.py"))
+        drv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(drv)
+        uni_dir = os.path.join(self.box.dir, "proj-\U0001f680-caf\u00e9")
+        os.makedirs(uni_dir, exist_ok=True)
+        args = drv._sandbox_args(uni_dir)
+        fs_arg = next(a for a in args if a.startswith("permissions.zuuba.filesystem="))
+        self.assertIn("proj-\U0001f680-caf\u00e9", fs_arg)
+        self.assertNotIn("\\ud83d", fs_arg.lower())
+        repo = os.path.join(self.box.dir, "sb-repo")
+        os.makedirs(repo, exist_ok=True)
+        subprocess.run(["git", "-C", repo, "init", "-q"], check=True)
+        subprocess.run(["git", "-C", repo, "config", "user.email", "t@example.com"], check=True)
+        subprocess.run(["git", "-C", repo, "config", "user.name", "Test"], check=True)
+        subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+        wt = os.path.join(self.box.dir, "wt-1")
+        subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", "wt-test", wt], check=True)
+        wt_args = drv._sandbox_args(wt)
+        wt_fs = next(a for a in wt_args if a.startswith("permissions.zuuba.filesystem="))
+        self.assertIn(os.path.realpath(os.path.join(repo, ".git")), wt_fs)
 
     def test_rollout_transcript_spend_deduplicates_and_subtracts_cached_input(self):
         rollout_dir = user(self.box, ".codex", "sessions", "2026", "12", "07")

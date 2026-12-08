@@ -48,6 +48,22 @@ class ExternalSessions(unittest.TestCase):
                 self.assertEqual({(r["name"], r["state"]) for r in rows},
                                  {("open", "idle"), ("in-background", "working"), ("still-running", "working")})
                 self.assertEqual({r["cwd"] for r in rows}, {str(tree), str(tree / "subfolder")})
+                cmd = run.call_args.args[0]
+                self.assertIn("-w", cmd)
+                self.assertIn("-a", cmd)
+                self.assertIn("language_server", cmd)
+                # An open unanswered ask_question marks the session as waiting.
+                tpath = base / "brain" / "still-running" / ".system_generated" / "logs" / "transcript.jsonl"
+                tpath.parent.mkdir(parents=True)
+                tpath.write_text(json.dumps({
+                    "step_index": 1, "type": "PLANNER_RESPONSE",
+                    "tool_calls": [{"name": "ask_question", "args": {
+                        "questions": json.dumps([{"question": "Deploy now?"}])}}],
+                }) + "\n")
+                rows_wait = driver.external_sessions([str(tree)])
+                by_name = {r["name"]: r for r in rows_wait}
+                self.assertEqual(by_name["still-running"]["state"], "waiting")
+                self.assertEqual(by_name["still-running"]["waiting_for"], "question")
                 # Killing the app can leave the exact same Running flags and files on disk.
                 run.return_value = subprocess.CompletedProcess([], 1, "", "")
                 self.assertEqual(driver.external_sessions([str(tree)]), [])
