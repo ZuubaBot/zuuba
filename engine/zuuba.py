@@ -15,6 +15,7 @@ instead of in a model's judgement:
   health               where the project stands on the health ladder: each rung met,
                        not met or cannot tell, with the evidence, and the next one
   load                 this machine's capacity: workers, the check queue, memory
+  sessions             open project sessions on this machine, including desktop sessions
   spawn NAME --brief F [--job KIND] [--size small|standard|hard] [--driver NAME]
                        start a worker session in the background on the model
                        the profile gives that job (refuses a duplicate name, a
@@ -140,6 +141,7 @@ import merge  # noqa: E402
 import providers  # noqa: E402
 import refs  # noqa: E402
 import review  # noqa: E402
+import session_inventory  # noqa: E402
 import setup  # noqa: E402
 import shared  # noqa: E402
 import spend  # noqa: E402
@@ -194,7 +196,7 @@ def cmd_say(ctx, args):
 
 HANDLERS = {
     "context": cmd_context, "profile": cmd_profile, "clock": timing.cmd_clock, "health": health.cmd_health,
-    "load": cmd_load,
+    "load": cmd_load, "sessions": session_inventory.cmd_sessions,
     "release": timing.cmd_release, "spawn": workers.cmd_spawn,
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
@@ -229,6 +231,7 @@ def parser():
     sub.add_parser("clock")
     sub.add_parser("health")
     sub.add_parser("load")
+    sub.add_parser("sessions")
     sp = sub.add_parser("spawn")
     sp.add_argument("name")
     sp.add_argument("--brief", required=True)

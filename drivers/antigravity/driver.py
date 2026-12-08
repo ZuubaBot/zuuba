@@ -26,11 +26,15 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 NAME = "antigravity"
 
@@ -253,6 +257,70 @@ def _log_for_session(session_id):
 
 
 # --- sessions -------------------------------------------------------------------
+
+def _live_store(index):
+    """Confirm the provider still owns the index or a conversation's presence.
+    Both the summary's running state and unlocked presence files survive exit."""
+    presence = index.parent / "presence"
+    cmd = ["lsof", "-nP", "+c", "0", "-Fpcn"]
+    if presence.is_dir():
+        cmd.extend(["+d", str(presence)])
+    cmd.append(str(index))
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError("could not check Antigravity's open conversations") from error
+    # lsof exits 1 without diagnostics for an empty selection.
+    if result.returncode not in (0, 1) or (result.returncode and result.stderr.strip()):
+        raise RuntimeError("could not check Antigravity's open conversations")
+    online = provider = False
+    opened = set()
+    for line in result.stdout.splitlines():
+        if line.startswith("c"):
+            provider = line[1:] in ("language_server", "agy", "Antigravity")
+        elif provider and line.startswith("n"):
+            path = Path(line[1:])
+            if path == index:
+                online = True
+            elif path.parent == presence and path.suffix == ".lock":
+                opened.add(path.stem)
+    return online, opened
+
+
+def external_sessions(trees):
+    """Top-level App and CLI chats open or in Running, including background work."""
+    roots = [os.path.realpath(t) for t in trees]
+    rows = []
+    for folder in _data_dirs():
+        index = Path(folder).resolve() / "conversation_summaries.db"
+        if not index.is_file():
+            continue
+        online, opened = _live_store(index)
+        if not online and not opened:
+            continue
+        # The App groups background work (including subagents) under its parent
+        # in Running even after the user switches away from that conversation.
+        placeholders = ",".join("?" for _ in opened) or "NULL"
+        query = ("SELECT conversation_id, title, workspace_uris, status, not_fully_idle FROM conversation_summaries "
+                 "WHERE NOT killed AND parent_conversation_id = '' AND ((? AND (not_fully_idle OR "
+                 "status = 'CASCADE_RUN_STATUS_RUNNING')) OR conversation_id IN (" + placeholders + "))")
+        try:
+            with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                for sid, title, uris, status, background in db.execute(query, (online, *opened)):
+                    for uri in json.loads(uris):
+                        url = urlsplit(uri)
+                        if url.scheme != "file" or url.netloc not in ("", "localhost") or not url.path.startswith("/"):
+                            continue
+                        path = os.path.realpath(unquote(url.path))
+                        if any(os.path.commonpath((path, root)) == root for root in roots):
+                            working = background or status == "CASCADE_RUN_STATUS_RUNNING"
+                            rows.append({"name": title or sid[:8], "session_id": sid,
+                                         "state": "working" if working else "idle", "cwd": path, "kind": "interactive"})
+                            break
+        except (sqlite3.Error, TypeError, ValueError) as error:
+            raise RuntimeError("could not read Antigravity's project session metadata") from error
+    return rows
+
 
 def sessions():
     """Every Antigravity session Zuuba started on this machine."""

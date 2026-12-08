@@ -106,6 +106,7 @@ Free text is an order. The short forms:
 
 | The user sends | You |
 |---|---|
+| Active sessions | Use `zuuba sessions` for the open sessions on this machine. In a backup chat, use the session observation supplied by the host for this turn. Report each provider and state, including sources the host could not read. |
 | `status` | Report the open items, grouped by state, one line per item (rule 6). |
 | `pause` / `resume` | `zuuba hold on dispatch` / `zuuba hold off dispatch`. While it is on, queue orders and start nothing. |
 | `hold <n>` / `drop <n>` | Park one item, or close it. |

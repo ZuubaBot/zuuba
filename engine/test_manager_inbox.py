@@ -13,7 +13,7 @@ from pathlib import Path
 from test_drivers_multi import with_all_tools
 from test_failover import access
 from test_up import stand_ins
-from testkit import T0, World, plus, write_stub
+from testkit import T0, World, plus, session, write_stub
 
 
 class FallbackChat(unittest.TestCase):
@@ -87,6 +87,34 @@ class FallbackChat(unittest.TestCase):
         self.assertNotIn("owner order", json.dumps(self.world.lease()))
         self.assertEqual(self.box.at(plus(17)).json["action"], "renew")
         self.assertEqual(self.box.names(), ["zuuba-demo"])
+
+    def test_fallback_sees_live_project_sessions_outside_its_own_provider(self):
+        self.quota()
+
+        def local(name, status="idle"):
+            return session(name, cwd=self.box.repo, kind="interactive", status=status)
+
+        self.box.set_sessions(self.box.sessions() + [
+            local("owner-design"), local("demo-w-check", "working"), local("finished", "stopped"),
+            session("unrelated", cwd=self.box.dir + "/elsewhere")])
+        self.update(1, "Which sessions are open?")
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "dispatched")
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "replied")
+        self.box.set_sessions([local("new-owner-session")])
+        self.update(2, "Check again")
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "dispatched")
+        calls = [json.loads(line) for line in Path(self.box.env["STUB_DIR"], "codex.log").read_text().splitlines()]
+        prompts = [args[-1] for args in calls if "exec" in args]
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("maca", prompts[0])
+        self.assertIn("owner-design", prompts[0])
+        self.assertIn("demo-w-check", prompts[0])
+        self.assertNotIn('"name": "finished"', prompts[0])
+        self.assertNotIn("owner-design", json.dumps(self.world.lease()))
+        self.assertNotIn("unrelated", prompts[0])
+        self.assertIn("new-owner-session", prompts[1])
+        self.assertNotIn("owner-design", prompts[1])
+        self.assertNotIn("zuuba-demo-inbox-1", prompts[1])
 
     def test_normal_reply_about_limits_never_triggers_takeover(self):
         self.box.transcript(self.sid, [{"type": "assistant", "message": {

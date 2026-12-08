@@ -16,6 +16,7 @@ Settings (environment):
 """
 
 import datetime as dt
+import fcntl
 import glob
 import hashlib
 import json
@@ -23,9 +24,12 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import time
 import uuid
+from contextlib import closing
+from pathlib import Path
 
 NAME = "codex"
 
@@ -236,6 +240,52 @@ def _log_for_session(session_id):
 
 
 # --- sessions -------------------------------------------------------------------
+
+def _writer_active(path):
+    # Codex keeps the filename after exit. Only a writer holding its exclusive
+    # lock is evidence that the thread is still loaded.
+    try:
+        with path.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
+def external_sessions(trees):
+    """Working desktop chats in this project's trees, from local metadata only."""
+    home = Path(_config_dir()).resolve()
+    roots = [os.path.realpath(tree) for tree in trees]
+    locks = home / "thread-writer-locks"
+    try:
+        writers = [path.stem for path in locks.iterdir() if path.suffix == ".lock" and _writer_active(path)]
+    except FileNotFoundError:
+        return []
+    if not writers:
+        return []
+
+    rows = []
+    try:
+        with closing(sqlite3.connect((home / "state_5.sqlite").as_uri() + "?mode=ro", uri=True,
+                                     timeout=0.2)) as db:
+            db.execute("ATTACH DATABASE ? AS history", ((home / "thread_history_1.sqlite").as_uri() + "?mode=ro",))
+            for sid in sorted(writers):
+                info = db.execute(
+                    "SELECT cwd, name FROM threads WHERE id=? AND archived=0 AND thread_source='user' "
+                    "AND originator='Codex Desktop' AND (SELECT status FROM history.thread_turns "
+                    "WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1)='inProgress'", (sid, sid)).fetchone()
+                if info and info[0]:
+                    cwd = os.path.realpath(info[0])
+                    if any(os.path.commonpath([cwd, root]) == root for root in roots):
+                        rows.append(dict(name=info[1] or "Codex chat " + sid[:8], session_id=sid,
+                                         state="working", cwd=cwd, kind="interactive"))
+    except sqlite3.Error as exc:
+        raise RuntimeError("Codex desktop session metadata is unavailable") from exc
+    return rows
+
 
 def sessions():
     """Every Codex session Zuuba started on this machine, in the engine's terms."""
