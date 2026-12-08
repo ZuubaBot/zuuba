@@ -49,6 +49,7 @@ class ExternalSessions(unittest.TestCase):
                                  {("open", "idle"), ("in-background", "working"), ("still-running", "working")})
                 self.assertEqual({r["cwd"] for r in rows}, {str(tree), str(tree / "subfolder")})
                 cmd = run.call_args.args[0]
+                self.assertIn("-w", cmd)
                 self.assertIn("-a", cmd)
                 self.assertIn("language_server", cmd)
                 # An open unanswered ask_question marks the session as waiting.

@@ -682,13 +682,18 @@ def manager_quota_until(session_id):
             continue
         if not (row.get("isApiErrorMessage") or row.get("error")):
             return None
-        for source in (row.get("quotaLimits"), (row.get("apiErrorParams") or {}).get("rate_limit_info")):
+        params = row.get("apiErrorParams")
+        rl_info = params.get("rate_limit_info") if isinstance(params, dict) else None
+        for source in (row.get("quotaLimits"), rl_info):
             if not isinstance(source, dict):
                 continue
             resets = source.get("resetsAt")
-            if isinstance(resets, (int, float)) and resets > 0:
+            if isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets > 0:
                 sec = resets / 1000.0 if resets > 10_000_000_000 else float(resets)
-                return dt.datetime.fromtimestamp(sec, dt.timezone.utc).isoformat()
+                try:
+                    return dt.datetime.fromtimestamp(sec, dt.timezone.utc).isoformat()
+                except (OverflowError, OSError, ValueError):
+                    return None
         return None
     return None
 

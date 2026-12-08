@@ -244,7 +244,7 @@ def cmd_pending(ctx, args):
                 internal_sids.add(sid)
             if name.startswith(ctx.manager + "-inbox-"):
                 continue
-        closed_bg = s.get("kind") == "bg" and s.get("state") == "idle" and not s.get("pid")
+        closed_bg = s.get("kind") == "bg" and s.get("state") in ("idle", "ended") and not s.get("pid")
         if sid and not closed_bg:
             handled_sids.add(sid)
         drv = ctx.driver(s.get("driver"))
@@ -302,12 +302,7 @@ def cmd_pending(ctx, args):
             key, text = drv.final_message(sid)
             if not text or seen.get(sid) == key:
                 continue
-            quota_hit = bool(drv.is_quota_error(text))
-            if quota_hit and not args.peek:
-                providers.record_cooldown(ctx, provider, text[:200])
             ask = {"kind": "finished", "text": text[-3000:]}
-            if quota_hit:
-                ask["quota_exhausted"] = True
             rows.append(dict(base, session_id=sid, key=key, ask=ask))
             newly_seen[sid] = key
     if newly_seen and not args.peek:

@@ -79,6 +79,40 @@ class DesktopProgress(unittest.TestCase):
         self.assertEqual(prog["summary"], "Running unit tests")
         self.assertEqual(prog["updated_at"], "2026-12-08T17:00:00Z")
 
+    def test_focus_update_after_initial_prose_advances_progress_chronologically(self):
+        rows = [
+            {"step_index": 0, "type": "PLANNER_RESPONSE", "created_at": "2026-12-08T17:00:00Z", "content": "Starting."},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-08T17:15:00Z",
+             "tool_calls": [{"name": "update_focus", "args": {"focus": "\"Running migration checks\""}}]},
+        ]
+        self.transcript.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        prog = driver.desktop_progress(self.session)
+        self.assertEqual(prog["summary"], "Running migration checks")
+        self.assertEqual(prog["updated_at"], "2026-12-08T17:15:00Z")
+
+    def test_turn_status_preserves_killed_reads_checkpointed_wal_and_rejects_traversal(self):
+        import sqlite3
+        from contextlib import closing
+        index = self.base / "conversation_summaries.db"
+        with closing(sqlite3.connect(index)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE conversation_summaries (conversation_id, status, not_fully_idle, killed)")
+            db.execute("INSERT INTO conversation_summaries VALUES (?, 'CASCADE_RUN_STATUS_IDLE', 0, 1)", (self.sid,))
+            db.commit()
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suf in ("-wal", "-shm"):
+            sidecar = self.base / ("conversation_summaries.db" + suf)
+            if sidecar.exists():
+                sidecar.unlink()
+        self.transcript.write_text(json.dumps({
+            "step_index": 0, "type": "PLANNER_RESPONSE", "created_at": "2026-12-08T17:00:00Z",
+            "tool_calls": [{"name": "ask_question", "args": {"questions": json.dumps([{"question": "Ship?"}])}}],
+        }) + "\n")
+        st = driver.desktop_turn_status(self.session)
+        self.assertEqual(st["status"], "interrupted")
+        bad = driver.desktop_turn_status(dict(self.session, session_id="../../escape"))
+        self.assertIsNone(bad["summary"])
+
     def test_only_enrolled_session_consumes_once(self):
         self.assertEqual(driver.desktop_actions(self.session), [])
         self.assertEqual(self.hook(), {})

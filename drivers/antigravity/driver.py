@@ -272,7 +272,7 @@ def _live_store(index):
     """Confirm the provider still owns the index or a conversation's presence.
     Both the summary's running state and unlocked presence files survive exit."""
     presence = index.parent / "presence"
-    cmd = ["lsof", "-a", "-nP", "+c", "0", "-Fpcn", "-c", "language_server", "-c", "agy", "-c", "Antigravity"]
+    cmd = ["lsof", "-w", "-a", "-nP", "+c", "0", "-Fpcn", "-c", "language_server", "-c", "agy", "-c", "Antigravity"]
     if presence.is_dir():
         cmd.extend(["+d", str(presence)])
     cmd.append(str(index))
@@ -326,22 +326,29 @@ def _parse_questions(args):
 
 
 def _open_ro(path, timeout=3.0):
-    """Open an existing SQLite DB read-only, falling back to immutable=1 when a
-    cleanly checkpointed WAL DB has no -wal/-shm sidecar on disk."""
+    """Open an existing SQLite DB read-only, falling back to immutable=1 only on
+    open/readonly errors when a cleanly checkpointed WAL DB has no sidecar files."""
     if not path.is_file():
         raise sqlite3.OperationalError("database file does not exist")
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=timeout)
-    db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
     try:
+        db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
         db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
         return db
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
         db.close()
-        if path.with_name(path.name + "-wal").exists():
+        msg = str(exc).lower()
+        open_err = "unable to open" in msg or "readonly" in msg
+        has_sidecar = any(path.with_name(path.name + suf).exists() for suf in ("-wal", "-shm", "-journal"))
+        if not open_err or has_sidecar:
             raise
         db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=timeout)
-        db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
+            return db
+        except sqlite3.Error:
+            db.close()
+            raise
 
 
 def external_sessions(trees):
@@ -412,14 +419,15 @@ def desktop_progress(session):
                 break
         turn_rows = rows[start_idx:]
         asked, pending_results = None, 0
-        latest_text, latest_text_at = None, None
-        latest_focus, latest_focus_at = None, None
+        latest_update, latest_update_at = None, None
         for row in turn_rows:
             rtype = row.get("type")
             if rtype == "PLANNER_RESPONSE":
                 asked = None
                 pending_results = 0
                 tool_calls = [c for c in (row.get("tool_calls") or []) if isinstance(c, dict)]
+                step = row.get("step_index")
+                fallback_id = str(step) if step is not None else str(row.get("created_at") or "")
                 for call in tool_calls:
                     cname = call.get("name")
                     if cname == "ask_question":
@@ -430,17 +438,17 @@ def desktop_progress(session):
                             asked = {
                                 "summary": ("Asked: " + qtext)[:600],
                                 "updated_at": row.get("created_at"),
-                                "call_id": call.get("id") or str(row.get("step_index") or row.get("created_at") or ""),
+                                "call_id": call.get("id") or fallback_id,
                             }
                             pending_results = len(tool_calls)
                     elif cname == "update_focus":
                         args = call.get("args")
                         focus = _unquote_arg(args.get("focus")) if isinstance(args, dict) else None
                         if focus:
-                            latest_focus, latest_focus_at = focus[:600], row.get("created_at")
+                            latest_update, latest_update_at = focus[:600], row.get("created_at")
                 content = row.get("content")
                 if isinstance(content, str) and content.strip():
-                    latest_text, latest_text_at = content.strip()[:600], row.get("created_at")
+                    latest_update, latest_update_at = content.strip()[:600], row.get("created_at")
             elif rtype == "GENERIC" and asked is not None:
                 pending_results -= 1
                 body = row.get("content") if isinstance(row.get("content"), str) else ""
@@ -449,10 +457,8 @@ def desktop_progress(session):
                     pending_results = 0
         if asked:
             return {"summary": asked["summary"], "updated_at": asked["updated_at"]}
-        if latest_text:
-            return {"summary": latest_text, "updated_at": latest_text_at}
-        if latest_focus:
-            return {"summary": latest_focus, "updated_at": latest_focus_at}
+        if latest_update:
+            return {"summary": latest_update, "updated_at": latest_update_at}
     return {"summary": None}
 
 
@@ -460,10 +466,13 @@ def desktop_turn_status(session):
     """Best-effort current or terminal turn status and summary for a desktop session."""
     sid = session.get("session_id")
     store = session.get("desktop_store")
-    path = _desktop_log(sid, store) if store else None
-    if not path:
+    if store:
+        path = _desktop_log(sid, store)
+    elif isinstance(sid, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", sid):
         found = _transcript_path(sid)
         path = Path(found) if found else None
+    else:
+        path = None
     status = "unknown"
     if store and store in {os.path.realpath(folder) for folder in _data_dirs()}:
         index = Path(store) / "conversation_summaries.db"
@@ -492,7 +501,7 @@ def desktop_turn_status(session):
         if row.get("created_at"):
             updated_at = row.get("created_at")
             break
-    if asked:
+    if asked and status != "interrupted":
         qs = asked.get("questions") or []
         qtext = next((q.get("question").strip() for q in qs
                       if isinstance(q, dict) and isinstance(q.get("question"), str) and q.get("question").strip()), None)
@@ -1279,15 +1288,18 @@ def _parse_transcript_messages(path):
                 if tc.get("name") == "ask_question":
                     qs = _parse_questions(tc.get("args"))
                     if qs:
+                        step = row.get("step_index")
+                        step_id = str(step) if step is not None else str(row.get("created_at") or "")
                         asked = {
-                            "id": tc.get("id") or ("step:%s" % (row.get("step_index") or row.get("created_at") or "")),
+                            "id": tc.get("id") or ("step:" + step_id),
                             "questions": qs,
                             "created_at": row.get("created_at"),
                         }
                         pending_results = len(tool_calls)
             content = row.get("content")
             if isinstance(content, str) and content.strip():
-                key = str(row.get("step_index") or row.get("created_at") or "")
+                step = row.get("step_index")
+                key = str(step) if step is not None else str(row.get("created_at") or "")
                 text = content.strip()
         elif rtype == "USER_INPUT":
             asked = None

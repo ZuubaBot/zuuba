@@ -55,6 +55,20 @@ class DesktopProgress(unittest.TestCase):
         self.assertEqual(ask["kind"], "question_dialog")
         self.assertEqual(ask["questions"][0]["title"], "Which version?")
 
+    def test_asking_reads_checkpointed_wal_without_shm(self):
+        self.item(0, "agentMessage", text="", questions=[{"title": "WAL question?"}])
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.db.close()
+        for suf in ("-wal", "-shm"):
+            sidecar = self.home / ("thread_history_1.sqlite" + suf)
+            if sidecar.exists():
+                sidecar.unlink()
+        ask = codex.asking(self.sid)
+        self.assertEqual(ask["kind"], "question_dialog")
+        self.assertEqual(ask["questions"][0]["title"], "WAL question?")
+        self.assertTrue(ask["call_id"].endswith(":0"))
+
     def test_turn_status_reports_completed_and_failed_outcomes(self):
         self.item(1, "agentMessage", phase="final_answer", text="Deployed cleanly.")
         self.db.execute("UPDATE thread_turns SET status='completed' WHERE turn_id='current'")

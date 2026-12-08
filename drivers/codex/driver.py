@@ -256,10 +256,13 @@ def _writer_active(path):
 
 
 def _ms_to_iso(ms):
-    if not isinstance(ms, (int, float)) or ms <= 0:
+    if not isinstance(ms, (int, float)) or isinstance(ms, bool) or ms <= 0:
         return None
     sec = ms / 1000.0 if ms > 10_000_000_000 else float(ms)
-    return dt.datetime.fromtimestamp(sec, dt.timezone.utc).isoformat()
+    try:
+        return dt.datetime.fromtimestamp(sec, dt.timezone.utc).isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _latest_turn_item(db, sid, require_in_progress=True):
@@ -320,22 +323,30 @@ def _latest_turn_item(db, sid, require_in_progress=True):
 
 def _open_ro(path, timeout=3.0):
     """Open an existing SQLite DB read-only. If a cleanly checkpointed WAL DB
-    has no -shm sidecar on disk, SQLite refuses ?mode=ro because it cannot
-    create -shm; fall back to immutable=1 only when no -wal file exists."""
+    has no sidecar files on disk, SQLite refuses ?mode=ro because it cannot
+    create -shm; fall back to immutable=1 only on open/readonly errors when
+    no -wal/-shm/-journal sidecar exists."""
     if not path.is_file():
         raise sqlite3.OperationalError("database file does not exist")
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=timeout)
-    db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
     try:
+        db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
         db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
         return db
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
         db.close()
-        if path.with_name(path.name + "-wal").exists():
+        msg = str(exc).lower()
+        open_err = "unable to open" in msg or "readonly" in msg
+        has_sidecar = any(path.with_name(path.name + suf).exists() for suf in ("-wal", "-shm", "-journal"))
+        if not open_err or has_sidecar:
             raise
         db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=timeout)
-        db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
+            return db
+        except sqlite3.Error:
+            db.close()
+            raise
 
 
 def external_sessions(trees):
@@ -559,13 +570,16 @@ def _sandbox_args(cwd):
         add_write(zuuba_home)
     else:
         default_home = os.path.expanduser("~/.zuuba")
-        if os.path.isdir(default_home):
+        proj_home = os.path.join(default_home, os.path.basename(os.path.realpath(cwd))) if cwd else None
+        if proj_home and os.path.isdir(proj_home):
+            add_write(proj_home)
+        elif os.path.isdir(default_home):
             add_write(default_home)
     add_write(_state_dir())
 
     entries = ['":root"="read"']
     for path in writable:
-        entries.append('%s="write"' % json.dumps(path))
+        entries.append('%s="write"' % json.dumps(path, ensure_ascii=False))
     entries.extend(['":slash_tmp"="write"', '":tmpdir"="write"'])
     fs_table = "{" + ",".join(entries) + "}"
     return [
@@ -1083,8 +1097,7 @@ def asking(session_id):
     history = Path(_config_dir()).resolve() / "thread_history_1.sqlite"
     if session_id and history.is_file():
         try:
-            with closing(sqlite3.connect(history.as_uri() + "?mode=ro", uri=True, timeout=3.0)) as db:
-                db.execute("PRAGMA busy_timeout = 3000")
+            with closing(_open_ro(history)) as db:
                 latest = _latest_turn_item(db, session_id, require_in_progress=True)
             if latest and latest.get("question_text"):
                 questions = None
@@ -1095,10 +1108,11 @@ def asking(session_id):
                             questions = parsed
                     except ValueError:
                         pass
+                ordinal = latest.get("rollout_ordinal")
                 return {
                     "kind": "question_dialog",
                     "questions": questions or [{"question": latest["question_text"]}],
-                    "call_id": "%s:%s" % (latest.get("turn_id") or "", latest.get("rollout_ordinal") or ""),
+                    "call_id": "%s:%s" % (latest.get("turn_id") or "", "" if ordinal is None else ordinal),
                 }
         except sqlite3.Error:
             pass
