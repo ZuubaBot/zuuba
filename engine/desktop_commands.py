@@ -29,9 +29,16 @@ def reply(ctx, command, *, progress_only=False):
         return "Use one line for the action and exact session title. For send, put the instruction on the next line."
 
     observations, unavailable = session_inventory.observations(ctx)
+    peers, peers_unavailable = session_inventory.peer_snapshots(ctx)
     rows = [(provider, driver, row) for provider, driver, source, row in observations if source == "desktop"]
     if title:
         rows = [(p, d, r) for p, d, r in rows if r["name"] == title]
+    remote_rows = [
+        (peer, s)
+        for peer in peers
+        for s in (peer.get("sessions") or [])
+        if s.get("source") == "desktop" and (not title or s.get("name") == title)
+    ]
     if action == "progress":
         lines = []
         for provider, driver, row in rows:
@@ -48,16 +55,45 @@ def reply(ctx, command, *, progress_only=False):
                              + (f"\nUpdated {when}" if when else "") + f"\nControls: {controls}")
             except (OSError, RuntimeError):
                 lines.append(f"{provider} · {row['name']} ({row['state']})\nProgress unavailable.")
+        for peer, s in remote_rows:
+            age_min = max(0, int(peer.get("age_s") or 0) // 60)
+            age_text = "just now" if age_min == 0 else f"{age_min} min ago"
+            machine = peer["machine"]
+            lines.append(
+                f"{machine} · {s['provider']} · {s['name']} ({s['state']})\n"
+                f"Observed {age_text} via check-in (live progress and controls are local to {machine})."
+            )
         if unavailable:
             lines.append("Could not fully check: " + ", ".join(sorted({item["provider"] for item in unavailable})))
-        if not rows:
-            lines.insert(0, "No matching open desktop session found on " + ctx.name + ".")
+        for peer in peers:
+            peer_unavail = peer.get("unavailable") or []
+            if peer_unavail:
+                if peer.get("note"):
+                    lines.append(f"Could not check {peer['machine']}: {peer['note']}")
+                else:
+                    provs = ", ".join(sorted({item.get("provider", "unknown") for item in peer_unavail}))
+                    lines.append(f"Could not fully check {peer['machine']}: {provs}")
+        if peers_unavailable:
+            lines.append("Could not check other machines.")
+        if not rows and not remote_rows:
+            if peers:
+                checked = ", ".join(p["machine"] for p in peers)
+                lines.insert(0, f"No matching open desktop session found on {ctx.name} (also checked: {checked}).")
+            else:
+                lines.insert(0, "No matching open desktop session found on " + ctx.name + ".")
         return "\n\n".join(lines)
     if unavailable:
         return "The host could not verify the complete session list. No command was sent."
     if len(rows) != 1:
-        return ("That title matches multiple open sessions. Give one a unique title first." if rows
-                else "No open desktop session has that exact title on " + ctx.name + ".")
+        if rows:
+            return "That title matches multiple open sessions. Give one a unique title first."
+        remote_hosts = sorted({peer["machine"] for peer, _s in remote_rows})
+        if len(remote_hosts) == 1:
+            host = remote_hosts[0]
+            return f'"{title}" is open on {host}, not {ctx.name}. Send "move to {host}" to control sessions on {host}.'
+        if len(remote_hosts) > 1:
+            return f'"{title}" is open on {", ".join(remote_hosts)}, not {ctx.name}. Move Zuuba to the machine you want to control.'
+        return "No open desktop session has that exact title on " + ctx.name + "."
     provider, driver, row = rows[0]
     if not hasattr(driver, "desktop_actions") or action not in driver.desktop_actions(row):
         return f"{provider} does not currently offer {action} for this desktop session."

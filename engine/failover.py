@@ -31,6 +31,7 @@ import uuid
 
 import refs
 import manager_inbox
+import session_inventory
 import session_monitor
 import workers
 from base import env_int, fail, now_utc, out, read_json, sh, write_json
@@ -348,8 +349,15 @@ def watch_once(ctx, dry_run=False):
         cfg["profile_problem_told"] = ctx.profile_problem
     # Every machine whose watcher runs checks in, so a handoff can only name a
     # machine that will start the manager (a standby too: it is the usual target).
-    result["checked_in"] = refs.check_in(root, ref_safe(me), {"host": me, "at": now.isoformat(), "role": role,
-                                                              "install_id": mine})
+    # Include compact read-only session metadata so the active manager sees open
+    # project sessions across checked-in machines without sharing transcripts.
+    checkin_data = {"host": me, "at": now.isoformat(), "role": role, "install_id": mine}
+    if not dry_run:
+        try:
+            checkin_data.update(session_inventory.checkin_payload(ctx))
+        except (OSError, RuntimeError):
+            checkin_data["sessions_unavailable"] = [{"provider": "all", "source": "inventory"}]
+    result["checked_in"] = refs.check_in(root, ref_safe(me), checkin_data)
     # What this machine last confirmed, for the offline fence above.
     cfg.update(last_lease_ok=now.isoformat(), last_holder_me=holder_me)
     if not dry_run:

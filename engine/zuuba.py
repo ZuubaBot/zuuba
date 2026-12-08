@@ -15,7 +15,8 @@ instead of in a model's judgement:
   health               where the project stands on the health ladder: each rung met,
                        not met or cannot tell, with the evidence, and the next one
   load                 this machine's capacity: workers, the check queue, memory
-  sessions             open project sessions on this machine, including desktop sessions
+  sessions [--local]   open project sessions on this machine (including desktop
+                       sessions) and recent check-ins from other machines
   spawn NAME --brief F [--job KIND] [--size small|standard|hard] [--driver NAME]
                        start a worker session in the background on the model
                        the profile gives that job (refuses a duplicate name, a
@@ -237,7 +238,8 @@ def parser():
     sub.add_parser("clock")
     sub.add_parser("health")
     sub.add_parser("load")
-    sub.add_parser("sessions")
+    ss = sub.add_parser("sessions")
+    ss.add_argument("--local", action="store_true", help="only this machine, skipping peer check-ins")
     sub.add_parser("desktop", help="read progress for open desktop sessions").add_argument("request", nargs="?")
     sp = sub.add_parser("spawn")
     sp.add_argument("name")

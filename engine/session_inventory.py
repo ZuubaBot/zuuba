@@ -1,8 +1,28 @@
-"""Read-only inventory for the local manager, including the owner's open sessions."""
+"""Read-only inventory for the manager, including open sessions across checked-in machines."""
+
+import datetime as dt
 
 import capacity
+import refs
 import workers
 from base import now_utc, out
+
+MAX_PEER_SESSIONS = 30
+MAX_PEER_UNAVAILABLE = 10
+
+
+def _clean_title(text, limit=120):
+    return str(text or "").replace("\r", " ").replace("\n", " ").strip()[:limit] or "Untitled"
+
+
+def _age_s(at, now):
+    try:
+        when = dt.datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            return float("inf")
+        return (now - when).total_seconds()
+    except (ValueError, TypeError):
+        return float("inf")
 
 
 def observations(ctx):
@@ -50,7 +70,110 @@ def observations(ctx):
     return sessions, unavailable
 
 
-def snapshot(ctx, include_progress=False):
+def checkin_payload(ctx):
+    """Compact, read-only session metadata safe for a machine's own check-in ref.
+
+    Never includes transcript text, progress summaries, prompts, local paths, or session IDs.
+    """
+    rows, unavailable = observations(ctx)
+    items = []
+    for provider, _driver, source, r in rows[:MAX_PEER_SESSIONS]:
+        raw_name = r.get("name") or r.get("short_id") or "Untitled"
+        items.append({
+            "name": _clean_title(raw_name, 120),
+            "provider": str(provider),
+            "state": str(r.get("state") or "idle"),
+            "kind": str(r.get("kind") or "interactive"),
+            "source": str(source),
+        })
+    payload = {
+        "sessions": items,
+        "sessions_unavailable": [
+            {"provider": str(u.get("provider") or "unknown"), "source": str(u.get("source") or "unknown")}
+            for u in unavailable[:MAX_PEER_UNAVAILABLE]
+        ],
+    }
+    if len(rows) > MAX_PEER_SESSIONS:
+        payload["sessions_truncated"] = len(rows) - MAX_PEER_SESSIONS
+    return payload
+
+
+def _sanitize_peer_sessions(raw):
+    items = []
+    for item in raw[:MAX_PEER_SESSIONS]:
+        if not isinstance(item, dict):
+            continue
+        name = _clean_title(item.get("name"), 120)
+        provider = str(item.get("provider") or "unknown")[:40]
+        state = str(item.get("state") or "unknown")[:30]
+        kind = str(item.get("kind") or "interactive")[:30]
+        source = str(item.get("source") or "sessions")[:30]
+        items.append({"name": name, "provider": provider, "state": state, "kind": kind, "source": source})
+    return items
+
+
+def _sanitize_unavailable(raw):
+    items = []
+    for item in raw[:MAX_PEER_UNAVAILABLE]:
+        if not isinstance(item, dict):
+            continue
+        items.append({
+            "provider": str(item.get("provider") or "unknown")[:40],
+            "source": str(item.get("source") or "unknown")[:40],
+        })
+    return items
+
+
+def peer_snapshots(ctx):
+    """Read recent check-in session metadata from other machines.
+
+    Returns (peers, unavailable): `peers` is sorted newest-first; `unavailable` is True
+    when origin could not be queried.
+    """
+    checkout = getattr(ctx, "checkout", None)
+    if not checkout:
+        return [], False
+    try:
+        rows = refs.fetch_checkins(checkout)
+    except RuntimeError:
+        return [], True
+    now = now_utc()
+    stale_s = getattr(ctx, "stale_s", 900)
+    me = getattr(ctx, "name", None)
+    state_fn = getattr(ctx, "state", None)
+    mine = (state_fn() or {}).get("install_id") if callable(state_fn) else None
+    newest = {}
+    for r in rows:
+        age = _age_s(r.get("at"), now)
+        host = r.get("host")
+        if age >= stale_s or not host or host == me or (mine and r.get("install_id") == mine):
+            continue
+        key = r.get("install_id") or "host:" + str(host)
+        if key in newest and age >= newest[key][0]:
+            continue
+        raw_sessions = r.get("sessions")
+        raw_unavail = r.get("sessions_unavailable")
+        entry = {
+            "machine": str(host),
+            "role": r.get("role"),
+            "observed_at": r.get("at"),
+            "age_s": round(max(0.0, age)),
+        }
+        if isinstance(raw_sessions, list):
+            entry["sessions"] = _sanitize_peer_sessions(raw_sessions)
+            entry["unavailable"] = _sanitize_unavailable(raw_unavail) if isinstance(raw_unavail, list) else []
+            truncated = r.get("sessions_truncated")
+            if isinstance(truncated, int) and truncated > 0:
+                entry["truncated"] = truncated
+        else:
+            entry["sessions"] = []
+            entry["unavailable"] = [{"provider": "peer", "source": "check-in"}]
+            entry["note"] = "machine has not published session metadata yet (update Zuuba there)"
+        newest[key] = (age, entry)
+    return [entry for _age, entry in sorted(newest.values(), key=lambda pair: pair[0])], False
+
+
+def snapshot(ctx, include_progress=False, include_peers=False):
     rows, unavailable = observations(ctx)
     sessions = []
     for provider, driver, source, r in rows:
@@ -66,9 +189,16 @@ def snapshot(ctx, include_progress=False):
             except (OSError, RuntimeError):
                 pass
         sessions.append(item)
-    return {"machine": ctx.name, "observed_at": now_utc().isoformat(), "sessions": sessions,
-            "unavailable": unavailable}
+    result = {"machine": ctx.name, "observed_at": now_utc().isoformat(), "sessions": sessions,
+              "unavailable": unavailable}
+    if include_peers:
+        peers, peers_unavailable = peer_snapshots(ctx)
+        result["other_machines"] = peers
+        if peers_unavailable:
+            result["other_machines_unavailable"] = True
+    return result
 
 
-def cmd_sessions(ctx, _args):
-    out(ctx.answer(dict(ok=True, **snapshot(ctx))))
+def cmd_sessions(ctx, args):
+    include_peers = not getattr(args, "local", False)
+    out(ctx.answer(dict(ok=True, **snapshot(ctx, include_peers=include_peers))))

@@ -290,3 +290,62 @@ class FallbackChat(unittest.TestCase):
         self.assertEqual(self.world.lease()["manager_inbox"]["retry_at"], expected)
         # Past default 15-minute cooldown, backup stays active instead of thrashing primary.
         self.assertEqual(self.box.at(plus(20)).json.get("inbox"), "waiting")
+
+    def test_backup_manager_and_desktop_commands_see_checked_in_peer_sessions(self):
+        self.quota()
+        peer = with_all_tools(stand_ins(self.world.machine("macb")))
+        peer.set_sessions([session("demo-w-peer", cwd=peer.repo, kind="background", status="working")])
+        sid = str(uuid.uuid4())
+        peer_codex = Path(peer.user_home, ".codex")
+        peer.env["CODEX_HOME"] = str(peer_codex)
+        locks = peer_codex / "thread-writer-locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(peer_codex / "state_5.sqlite")) as db, db:
+            db.execute("CREATE TABLE threads(id,cwd,name,archived,thread_source,originator)")
+            db.execute("INSERT INTO threads VALUES(?,?,?,0,'user','Codex Desktop')",
+                       (sid, peer.repo, "Peer desktop task"))
+        with closing(sqlite3.connect(peer_codex / "thread_history_1.sqlite")) as db, db:
+            db.execute("CREATE TABLE thread_turns(thread_id,rollout_ordinal,status)")
+            db.execute("INSERT INTO thread_turns VALUES(?,1,'inProgress')", (sid,))
+
+        with (locks / (sid + ".lock")).open("w") as live:
+            fcntl.flock(live, fcntl.LOCK_EX)
+            watch_b = peer.at(plus(1))
+            self.assertEqual(watch_b.json["action"], "stand-by", watch_b)
+            self.assertTrue(watch_b.json["checked_in"])
+
+        # CLI `zuuba sessions` on maca includes macb's sessions; --local skips peers.
+        sess = self.box.at(plus(2), "sessions").json
+        self.assertEqual([m["machine"] for m in sess["other_machines"]], ["macb"])
+        peer_names = {s["name"] for s in sess["other_machines"][0]["sessions"]}
+        self.assertEqual(peer_names, {"demo-w-peer", "Peer desktop task"})
+        self.assertNotIn("other_machines", self.box.at(plus(2), "sessions", "--local").json)
+
+        # Backup manager turn receives macb under other_machines; lease stays free of titles.
+        self.update(60, "What sessions are running on macb?")
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "dispatched")
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "replied")
+        calls = [json.loads(line) for line in Path(self.box.env["STUB_DIR"], "codex.log").read_text().splitlines()]
+        prompt = [args[-1] for args in calls if "exec" in args][-1]
+        self.assertIn("macb", prompt)
+        self.assertIn("Peer desktop task", prompt)
+        self.assertIn("demo-w-peer", prompt)
+        self.assertNotIn("Peer desktop task", json.dumps(self.world.lease()))
+
+        # Direct progress command reports macb's desktop session without invoking AI.
+        self.update(61, "session progress")
+        self.assertEqual(self.box.at(plus(4)).json["inbox"], "desktop reply pending")
+        self.assertEqual(self.box.at(plus(5)).json["inbox"], "replied")
+        self.assertIn("macb · codex · Peer desktop task (working)", self.messages[-1]["text"])
+        self.assertIn("Observed 3 min ago via check-in", self.messages[-1]["text"])
+
+        # Direct stop targeting macb's desktop session tells owner how to hand off.
+        self.update(62, "session stop Peer desktop task")
+        self.assertEqual(self.box.at(plus(6)).json["inbox"], "desktop reply pending")
+        self.assertEqual(self.box.at(plus(7)).json["inbox"], "replied")
+        self.assertIn('"Peer desktop task" is open on macb, not maca.', self.messages[-1]["text"])
+        self.assertIn('move to macb', self.messages[-1]["text"])
+
+        # Once macb's check-in ages past takeover_minutes (15 min), it drops out.
+        stale_sess = self.box.at(plus(18), "sessions").json
+        self.assertEqual(stale_sess["other_machines"], [])

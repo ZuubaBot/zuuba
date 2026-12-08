@@ -63,3 +63,41 @@ class OwnerCommand(unittest.TestCase):
         self.assertIsNone(desktop_commands.parse(None))
         self.assertIn("one line", self.request("session stop My design\nthen resume"))
         self.driver.desktop_control.assert_not_called()
+
+    def test_progress_and_control_handle_remote_peer_desktop_sessions(self):
+        peers = [{
+            "machine": "peer-a",
+            "age_s": 125,
+            "sessions": [
+                {"name": "Remote bug", "provider": "antigravity", "state": "working",
+                 "kind": "interactive", "source": "desktop"},
+                {"name": "peer-w-1", "provider": "claude-code", "state": "working",
+                 "kind": "background", "source": "sessions"},
+            ],
+            "unavailable": [],
+        }]
+        with patch.object(desktop_commands.session_inventory, "peer_snapshots", return_value=(peers, False)):
+            all_prog = self.request("How are my sessions doing?")
+            self.assertIn("My design", all_prog)
+            self.assertIn("peer-a · antigravity · Remote bug (working)", all_prog)
+            self.assertIn("Observed 2 min ago via check-in", all_prog)
+            self.assertNotIn("peer-w-1", all_prog)
+
+            named_prog = self.request("session progress Remote bug")
+            self.assertIn("peer-a · antigravity · Remote bug (working)", named_prog)
+            self.assertNotIn("My design", named_prog)
+
+            stop_remote = self.request("session stop Remote bug")
+            self.assertIn('"Remote bug" is open on peer-a, not host.', stop_remote)
+            self.assertIn('move to peer-a', stop_remote)
+            self.driver.desktop_control.assert_not_called()
+
+            send_remote = self.request("session send Remote bug\nContinue")
+            self.assertIn('"Remote bug" is open on peer-a, not host.', send_remote)
+            self.driver.desktop_control.assert_not_called()
+
+        with patch.object(desktop_commands.session_inventory, "peer_snapshots", return_value=([], True)):
+            self.observations.return_value = ([], [])
+            offline_prog = self.request("session progress")
+            self.assertIn("No matching open desktop", offline_prog)
+            self.assertIn("Could not check other machines.", offline_prog)
