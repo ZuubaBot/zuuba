@@ -38,9 +38,9 @@ DESKTOP_APP = "/Applications/Antigravity.app"
 
 INSTRUCTION_FILES = ("GEMINI.md", "AGENTS.md")
 
-# Tier aliases accepted across Antigravity CLI, ConversationService, and subagents.
-MODELS = ("pro", "flash", "flash_lite")
-EFFORTS = ("low", "medium", "high")
+# Job model names. Neon resolves to an exact provider variant at launch.
+MODELS = ("pro", "flash", "flash_lite", "neon", "gemini-4-neon")
+EFFORTS = ("low", "medium", "high", "xhigh")
 
 # Token-optimized defaults following decision 0040:
 # - One model builds (`pro`); hard work raises effort (`high`).
@@ -305,11 +305,22 @@ def sessions():
     return found
 
 
+def worker_model(model, effort, effort_requested=False):
+    """Select the exact provider variant for a worker with a one-off override."""
+    if model in ("neon", "gemini-4-neon"):
+        return "gemini-4-neon-" + (effort or "medium")
+    if effort_requested and not _has_cli() and _has_ls():
+        raise ValueError("Pin a model with an exact effort variant or use the Antigravity CLI to set effort")
+    return model
+
+
 def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     """Start a background Antigravity session via `agy` CLI or ConversationService."""
     if channel:
         return {"ok": False, "error": "Antigravity has no built-in bridge for the %s channel" % channel,
                 "output": "", "short_id": None}
+    if model in ("neon", "gemini-4-neon"):
+        model = worker_model(model, effort)
     os.makedirs(_state_dir(), exist_ok=True)
     if _has_cli():
         provisional = uuid.uuid4().hex
@@ -317,6 +328,8 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
         safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
         log_path = os.path.join(_state_dir(), "%s-%s.jsonl" % (safe, short))
         cmd = [binary(), "-p", prompt, "--output-format", "stream-json", "--model", model]
+        if effort and not model.startswith("gemini-4-neon-"):
+            cmd += ["--effort", effort]
         if cwd:
             cmd += ["--add-dir", os.path.realpath(cwd)]
         try:
@@ -417,9 +430,13 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
     os.makedirs(_state_dir(), exist_ok=True)
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
     log_path = os.path.join(_state_dir(), "%s-%s-resume-%d.jsonl" % (safe, session_id[:8], int(time.time())))
-    cmd = [binary(), "--resume", session_id, "-p", message, "--output-format", "stream-json"]
+    cmd = [binary(), "--conversation", session_id, "-p", message, "--output-format", "stream-json"]
+    if model in ("neon", "gemini-4-neon"):
+        model = worker_model(model, effort)
     if model:
         cmd += ["--model", model]
+    if effort and not (model or "").startswith("gemini-4-neon-"):
+        cmd += ["--effort", effort]
     if cwd:
         cmd += ["--add-dir", os.path.realpath(cwd)]
     try:
@@ -431,7 +448,7 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
                                 start_new_session=True)
     except OSError as e:
         log_fh.close()
-        return {"ok": False, "error": "agy --resume failed: %s" % e}
+        return {"ok": False, "error": "agy --conversation failed: %s" % e}
     log_fh.close()
 
     time.sleep(0.1)
@@ -440,7 +457,7 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
             err_text = open(log_path, encoding="utf-8", errors="replace").read().strip()[:400]
         except OSError:
             err_text = "exit %d" % proc.returncode
-        return {"ok": False, "error": "agy --resume failed: " + err_text}
+        return {"ok": False, "error": "agy --conversation failed: " + err_text}
 
     reg = _load_registry()
     entry = reg.get(name) or {"name": name, "session_id": session_id, "short_id": session_id[:8], "cwd": cwd, "kind": "bg"}
@@ -483,7 +500,8 @@ def playbook_prompt(role):
 
 
 def watch_hint(name):
-    return "agy --resume %s" % name
+    sid = (_load_registry().get(name) or {}).get("session_id")
+    return "agy --conversation %s" % sid if sid else "agy"
 
 
 QUOTA_RE = re.compile(

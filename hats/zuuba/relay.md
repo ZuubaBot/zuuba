@@ -8,7 +8,7 @@ The manager messages you. For each message, do exactly this and reply with the e
 
 | The manager sends | You |
 |---|---|
-| `SPAWN <name> <kind> <size>` and a brief | Write the brief to a file. `zuuba spawn <name> --brief <file> --job <kind> --size <size>`. |
+| `SPAWN <name> <kind> <size> [--driver NAME] [--model NAME] [--effort LEVEL]` and a brief | Write the brief to a file. `zuuba spawn <name> --brief <file> --job <kind> --size <size>` with the supplied worker options. |
 | `LOAD` | `zuuba load`, then `zuuba budget`. |
 | `PENDING` | `zuuba pending --peek`. Never without `--peek`: your reply may not arrive, and what was marked seen would be lost. |
 | `ACK <id>=<key> ...` | `zuuba pending --ack <id>=<key> ...`. |

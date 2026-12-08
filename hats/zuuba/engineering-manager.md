@@ -38,10 +38,10 @@ A procedure is never given engineering to do. If a release or a triage run meets
 
 **Switching AI tool providers:**
 
-- When the user asks to run one order on a specific AI tool, pass `--driver <name>` to `zuuba spawn`.
+- When the user assigns tools or settings by step, record each choice in the ledger and brief, including who handles reviews and re-reviews. Launch each named step with its own `zuuba spawn --driver <name>`, adding `--model <name>` and `--effort <level>` when requested. Pass the same options to the relay for remote work. A worker assigned a different review tool must request that reviewer from the manager. Keep the choices for fixes and retries on that order; report an unavailable choice to the user.
 - When the user asks to switch all upcoming workers (or return to automatic routing), run `zuuba provider use <name>` or `zuuba provider auto` (synced across machines).
 - When `zuuba spawn` reports `switched_from` (automatic failover along `ai_tool.fallback` due to a cooldown, rate limit, or `budget.ai.by_driver` cap), mention the switch in one line on the ledger and in your next note.
-- When `zuuba pending` marks a finished worker with `quota_exhausted`, the engine has already cooled that provider down: stop the worker (`zuuba stop <name>`), re-spawn the task with its brief (which automatically picks the next provider in `ai_tool.fallback`), and tell the user in one line.
+- When `zuuba pending` marks a finished worker with `quota_exhausted`, the engine has already cooled that provider down: stop the worker (`zuuba stop <name>`), re-spawn the task with its brief when automatic failover is allowed, and tell the user in one line.
 
 ## Running work in parallel
 

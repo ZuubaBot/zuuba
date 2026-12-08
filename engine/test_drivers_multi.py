@@ -54,8 +54,8 @@ with open(os.path.join(d, "agy.log"), "a") as fh:
 if args == ["--version"]:
     print("agy 2.0.0-stub"); sys.exit(0)
 sid = os.environ.get("STUB_AGY_SID", "agy-conv-0001")
-if "--resume" in args:
-    sid = args[args.index("--resume") + 1]
+if "--conversation" in args:
+    sid = args[args.index("--conversation") + 1]
 print(json.dumps({"type": "session", "conversation_id": sid}), flush=True)
 if os.path.exists(os.path.join(d, "agy-stay-alive")):
     time.sleep(30)
@@ -262,6 +262,11 @@ class AntigravityDriver(unittest.TestCase):
         sess = call(self.box, "antigravity", "sessions", **ls_env)
         self.assertEqual((sess[0]["session_id"], sess[0]["state"]), ("ls-conv-42", "idle"))
         self.assertTrue(any(p.endswith("/CreateConversation") for p, _ in seen))
+        started = call(self.box, "antigravity", "start", "demo-w-10-build", "Build", self.box.dir, "neon", "high", **ls_env)
+        self.assertTrue(started["ok"], started)
+        self.assertEqual(seen[-1][1]["model"], "gemini-4-neon-high")
+        self.assertEqual(call(self.box, "antigravity", "watch_hint", "demo-w-10-build"), "agy --conversation ls-conv-42")
+        self.assertEqual(call(self.box, "antigravity", "worker_model", "flash", "medium", False, **ls_env), "flash")
 
 
 class MultiToolIntegration(unittest.TestCase):
@@ -355,6 +360,40 @@ class MultiToolIntegration(unittest.TestCase):
 
 
 class ProviderSwitchingAndFailover(unittest.TestCase):
+    def test_pinned_build_resume_and_independent_review(self):
+        w = World(self)
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        brief = a.brief()
+        build = a.run("spawn", "demo-w-1-build", "--brief", brief, "--driver", "antigravity",
+                      "--model", "neon", "--effort", "high")
+        self.assertEqual(build.status, 0, build)
+        self.assertTrue(build.json["spawned"], build)
+        self.assertEqual(build.json["effort"], "high")
+        self.assertTrue(a.run("stop", "demo-w-1-build").json["stopped"])
+        resumed = a.run("resume", "demo-w-1-build", "--message", "Fix the review findings")
+        self.assertTrue(resumed.json["resumed"], resumed)
+        with open(os.path.join(a.env["STUB_DIR"], "agy.log")) as fh:
+            runs = [args for args in map(json.loads, fh) if "-p" in args]
+        self.assertEqual(len(runs), 2)
+        for args in runs:
+            self.assertEqual(args[args.index("--model") + 1], "gemini-4-neon-high")
+        self.assertEqual(runs[1][runs[1].index("--conversation") + 1], "agy-conv-0001")
+        review = a.run("spawn", "demo-w-2-review", "--brief", brief, "--job", "review", "--driver", "codex")
+        self.assertEqual((review.json["driver"], review.json["model"]), ("codex", "gpt-6.2-astra"), review)
+        next_job = a.run("spawn", "demo-w-3-next", "--brief", brief)
+        self.assertEqual(next_job.json["driver"], "claude-code", next_job)
+
+    def test_refuses_unknown_effort_and_model_before_starting(self):
+        w = World(self)
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        for flags in (["--model", "unlisted"], ["--model", "neon", "--effort", "max"]):
+            run = a.run("spawn", "demo-w-1-build", "--brief", a.brief(), "--driver", "antigravity", *flags)
+            self.assertEqual(run.status, 2, run)
+        path = os.path.join(a.env["STUB_DIR"], "agy.log")
+        if os.path.exists(path):
+            with open(path) as fh:
+                self.assertFalse(any("-p" in json.loads(line) for line in fh))
+
     def test_manual_override_syncs_across_machines_and_one_off_driver_flag_works(self):
         w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"]})
         a = with_all_tools(stand_ins(w.machine("maca")))

@@ -5,9 +5,9 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 ## Starting, watching and stopping sessions
 
 - **Workers** run as detached `agy -p --output-format stream-json` sessions tracked by the driver (or via the local `ConversationService` when `ANTIGRAVITY_LS_ADDRESS` is active), using the job's model tier from `zuuba context`.
-- **Continue a finished worker:** `zuuba resume <name> --message "<text>"` runs `agy --resume` on the recorded conversation id.
+- **Continue a finished worker:** `zuuba resume <name> --message "<text>"` runs `agy --conversation` on the recorded conversation id.
 - **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine marks it ended.
-- **Show the user how to inspect a session:** `agy --resume <name>`.
+- **Show the user how to inspect a session:** `agy --conversation <conversation-id>`.
 - **Pending answers:** `zuuba pending` reads open `ask_question` calls or the final response from `transcript.jsonl`.
 
 ## In-session tools (helpers, timers and questions)
@@ -25,8 +25,8 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ## Models and effort
 
-- Supported model tiers: `pro`, `flash`, `flash_lite`.
-- Supported efforts: `low`, `medium`, `high`.
+- For Gemini 4 Neon, use `--model neon --effort high` on the worker (choose the level the user requested). The driver sends the exact [Neon model variant](https://antigravity.google/docs/cli/headless/) to Antigravity. Other tiers are `pro`, `flash`, and `flash_lite`.
+- Neon offers `low`, `medium`, `high`, and `xhigh`.
 - Keep `log_reading` on `flash_lite` and deterministic procedures on `flash` to minimize token spend; reserve `pro` for planning, building, and review.
 
 ## Limits

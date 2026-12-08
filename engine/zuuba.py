@@ -15,7 +15,7 @@ instead of in a model's judgement:
   health               where the project stands on the health ladder: each rung met,
                        not met or cannot tell, with the evidence, and the next one
   load                 this machine's capacity: workers, the check queue, memory
-  spawn NAME --brief F [--job KIND] [--size small|standard|hard] [--driver NAME]
+  spawn NAME --brief F [--job KIND] [--size small|standard|hard] [--driver NAME] [--model NAME] [--effort LEVEL]
                        start a worker session in the background on the model
                        the profile gives that job (refuses a duplicate name, a
                        machine at capacity, a spent budget; fails over along
@@ -238,6 +238,8 @@ def parser():
     sp.add_argument("--size", default="standard", choices=["small", "standard", "hard"],
                     help="for a building job: how big and risky the task is")
     sp.add_argument("--driver", help="override the AI tool driver for this worker")
+    sp.add_argument("--model", help="model to use for this worker")
+    sp.add_argument("--effort", help="reasoning effort to use for this worker")
     sp.add_argument("--cwd")
     sp.add_argument("--force", action="store_true", help="dispatch even at capacity (never past the budget)")
     rp = sub.add_parser("resume")
