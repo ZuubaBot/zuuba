@@ -92,25 +92,32 @@ def zuuba(args, cwd):
         return 1, None
 
 
-def main():
+# What the hook answers when it lets a command through. Antigravity's hooks
+# page marks `decision` required; `allow` "delegates to the next hook or
+# default policy", so the user's own permission rules still apply (unlike
+# `auto_approve`). Read on 2026-12-07.
+PASS = {"decision": "allow"}
+
+
+def decide(stdin):
     try:
-        event = json.load(sys.stdin)
+        event = json.load(stdin)
         tool_call = event.get("toolCall") or {}
         args_obj = tool_call.get("args") or {}
         command = args_obj.get("CommandLine") or args_obj.get("command") or ""
         cwd = event.get("cwd") or (event.get("workspacePaths") or [None])[0] or os.getcwd()
     except (ValueError, KeyError, TypeError, AttributeError):
-        return
+        return PASS
     if not isinstance(command, str) or "gh" not in command or not os.path.isdir(cwd):
-        return
+        return PASS
     found = find(command, cwd)
     if not found:
-        return
+        return PASS
     what, args, cwd = found
     if what == "merge":
         change = change_named(args)
         if change is False:
-            return
+            return PASS
         status, result = zuuba(["review", "check"] + ([change] if change else []), cwd)
         if status == 3 and result and result.get("why_not"):
             reason = (
@@ -118,8 +125,12 @@ def main():
                 "verdict with `zuuba review record %s`. Only the user can waive a review; that is recorded with "
                 "`zuuba review record %s --waive \"<their reason>\"`."
                 % (" ".join(result["why_not"]), result.get("pr", "<pr>"), result.get("pr", "<pr>")))
-            print(json.dumps({"decision": "deny", "reason": reason}))
-            return
+            return {"decision": "deny", "reason": reason}
+    return PASS
+
+
+def main():
+    print(json.dumps(decide(sys.stdin)))
 
 
 if __name__ == "__main__":

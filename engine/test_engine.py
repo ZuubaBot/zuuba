@@ -421,6 +421,24 @@ class Spend(unittest.TestCase):
         self.assertTrue(r.json["dispatch_allowed"])
         self.assertFalse(r.json["warn"])
 
+    def test_a_cache_read_weighs_what_its_model_charges(self):
+        # Anthropic's pricing page, 2026-12-07: a cache read is 0.05x input on
+        # Opus and Sonnet 5.5, 0.025x on Fable 5.2, and 0.1x on every other model.
+        models = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "fable": "claude-fable-5-2",
+                  "haiku": "claude-haiku-5-5", "older": "claude-opus-4-1"}
+        sb = sandbox(self, [session("demo-w-%d-%s" % (i, name), sessionId=name) for i, name in enumerate(models, 1)],
+                     **{"budget.ai.day": 100, "budget.ai.worker_cap": 100})
+        for name, model in models.items():
+            sb.transcript(name, [{
+                "type": "assistant", "sessionId": name, "timestamp": now_iso(), "requestId": "r-" + name,
+                "message": {"id": name, "model": model, "usage": {
+                    "input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 10_000_000,
+                    "output_tokens": 0}}}])
+        r = sb.run("budget", ZUUBA_TEST_DAY_START=now_iso(5))
+        self.assertEqual(r.status, 0, r)
+        got = {s["name"].split("-", 3)[3]: s["iet_m"] for s in r.json["sessions"]}
+        self.assertEqual(got, {"opus": 0.5, "sonnet": 0.5, "fable": 0.25, "haiku": 1.0, "older": 1.0})
+
     def test_past_the_daily_budget_spawn_refuses_even_when_forced(self):
         sb = sandbox(self, [session("demo-w-1-big", sessionId="big")], **{"budget.ai.day": 50, "budget.ai.worker_cap": 50})
         sb.transcript("big", [spend("big", "a", 45)])
