@@ -1,4 +1,4 @@
-# 0044: Token weights follow each provider's current prices, cache reads by model
+# 0048: Token weights follow each provider's current prices, cache reads by model
 
 Decided 2026-12-07. Amends the spend weights of `0042-multi-tool-drivers.md`.
 
