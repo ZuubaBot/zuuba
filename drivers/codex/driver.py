@@ -49,7 +49,8 @@ INSTRUCTION_FILES = ("AGENTS.md",)
 # (`~/.codex/models_cache.json`) and the models page on 2026-12-07. GPT-6 Luna
 # takes every effort but `ultra`.
 MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna")
-EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+# `max` is left out by the founder's decision of 2026-12-08: Zuuba never offers it.
+EFFORTS = ("low", "medium", "high", "xhigh", "ultra")
 
 # Token-optimized defaults following decision 0040:
 # - One model builds (`gpt-6.2-sol`); hard work raises effort (`xhigh`).
@@ -88,7 +89,8 @@ OUR_HOOK = re.compile(r"/drivers/codex/hooks/[a-z_]+\.py")
 # which). A cache read differs by model: looked up by the model's id (first
 # matching prefix in CACHE_READ_BY_MODEL), else WEIGHTS["cache_read"].
 WEIGHTS = {"input": 1.0, "cache_write": 1.25, "cache_read": 0.05, "output": 5.0}
-CACHE_READ_BY_MODEL = (("gpt-6-astra", 0.1), ("gpt-6-luna", 0.1))
+# Every GPT-6 model (`gpt-6-…`) is 0.1x; every GPT-6.1 and 6.2 model 0.05x.
+CACHE_READ_BY_MODEL = (("gpt-6-", 0.1),)
 EMPTY = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "calls": 0, "iet": 0.0}
 
 

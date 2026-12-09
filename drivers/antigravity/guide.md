@@ -30,7 +30,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 ## Models and effort
 
 - Supported model tiers: `pro`, `flash`, `flash_lite`. These short names do not appear in Antigravity's documentation, which passes full model ids to `--model` (`agy models` lists them); they are to be checked against `agy models` before Antigravity runs real work.
-- Supported efforts: `low`, `medium`, `high`, and `xhigh` and `max` on the models that take them (Gemini 4 Neon and Hydrogen add `xhigh`; Orchestrator takes none). The driver passes the job's effort as `agy --effort`; left out, Antigravity takes `medium`.
+- Supported efforts: `low`, `medium`, `high`, and `xhigh` on the models that take it (Gemini 4 Neon and Hydrogen; Orchestrator takes none). Zuuba never offers `max`. The driver passes the job's effort as `agy --effort`; left out, Antigravity takes `medium`.
 - Keep `log_reading` on `flash_lite` and deterministic procedures on `flash` to minimize token spend; reserve `pro` for planning, building, and review.
 
 ## Limits

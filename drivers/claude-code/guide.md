@@ -53,7 +53,7 @@ Two hooks in `drivers/claude-code/hooks/` carry Zuuba's guards into a session: a
 
 ## Models
 
-- The profile's model and effort names are Claude Code's own: `fable`, `opus`, `sonnet`, `haiku`; `low`, `medium`, `high`, `xhigh`, `max`. The engine passes them on; you type them only into a helper's start, copied from `zuuba context`.
+- The profile's model and effort names are Claude Code's own: `fable`, `opus`, `sonnet`, `haiku`; `low`, `medium`, `high`, `xhigh`. Zuuba never offers `max`. The engine passes them on; you type them only into a helper's start, copied from `zuuba context`.
 - **Always give an effort.** Left out, Claude Code takes its own default for that model, medium for the current ones, which is below what most jobs were proven on.
 - **A resumed worker** carries on with the model and effort it was started on: the engine passes both again.
 - **An advisor** on a job means the worker runs on its own model and may consult the stronger one. A worker's helpers inherit it. It is an experimental feature of Claude Code: a session that cannot attach its advisor starts without it, and a request whose advisor the service refuses is retried without it, so do not count on it for work that needs the stronger model. Size that work `hard` instead.

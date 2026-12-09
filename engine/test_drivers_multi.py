@@ -193,6 +193,12 @@ class CodexDriver(unittest.TestCase):
         with open(os.path.join(rollout_dir, "rollout-rollout-sid-1.jsonl"), "w") as fh:
             for row in lines:
                 fh.write(json.dumps(row) + "\n")
+        # The same usage on a GPT-6 model, whose cache read costs 0.1x, not 0.05x.
+        luna = [dict(lines[0], payload={"id": "rollout-sid-2"}),
+                dict(lines[1], payload={"model": "gpt-6-luna", "effort": "medium"}), lines[2]]
+        with open(os.path.join(rollout_dir, "rollout-rollout-sid-2.jsonl"), "w") as fh:
+            for row in luna:
+                fh.write(json.dumps(row) + "\n")
         since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)).isoformat()
         code = (
             "import datetime as dt, importlib.util, json, sys;"
@@ -206,6 +212,8 @@ class CodexDriver(unittest.TestCase):
         # fresh=4000*1 + cached=6000*0.05 + output=1000*5 = 9300
         self.assertEqual(per_sid["rollout-sid-1"]["iet"], 9300.0)
         self.assertEqual(per_model["gpt-6.2-sol"]["input"], 4000)
+        # fresh=4000*1 + cached=6000*0.1 + output=1000*5 = 9600
+        self.assertEqual(per_sid["rollout-sid-2"]["iet"], 9600.0)
 
 
 class AntigravityDriver(unittest.TestCase):
@@ -261,6 +269,14 @@ class AntigravityDriver(unittest.TestCase):
             }) + "\n")
         ask = call(self.box, "antigravity", "asking", "brain-sid-1")
         self.assertEqual(ask["kind"], "question_dialog")
+        # The same usage on a Gemini 3.x model, whose cache read costs 0.1x, not 0.05x.
+        flash_dir = user(self.box, ".gemini", "antigravity", "brain", "brain-sid-2", ".system_generated", "logs")
+        os.makedirs(flash_dir, exist_ok=True)
+        with open(os.path.join(flash_dir, "transcript.jsonl"), "w") as fh:
+            fh.write(json.dumps({
+                "step_index": 1, "type": "PLANNER_RESPONSE", "created_at": now_iso,
+                "model": "gemini-3.8-flash-medium", "input_tokens": 20000, "cache_read_tokens": 10000, "output_tokens": 1000,
+            }) + "\n")
         since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)).isoformat()
         code = (
             "import datetime as dt, importlib.util, json, sys;"
@@ -274,6 +290,8 @@ class AntigravityDriver(unittest.TestCase):
         # fresh=10000*1 + cache_read=10000*0.05 + output=1000*5 = 15500
         self.assertEqual(per_sid["brain-sid-1"]["iet"], 15500.0)
         self.assertIn("gemini-4-neon-high", per_model)
+        # fresh=10000*1 + cache_read=10000*0.1 + output=1000*5 = 16000
+        self.assertEqual(per_sid["brain-sid-2"]["iet"], 16000.0)
 
     def test_conversation_service_fallback_when_cli_absent(self):
         os.unlink(os.path.join(self.box.bin, "agy"))
@@ -402,9 +420,10 @@ class MultiToolIntegration(unittest.TestCase):
 
     def test_a_cache_read_weighs_what_its_model_charges(self):
         # Pricing pages, 2026-12-07. OpenAI: 0.05x input on GPT-6.2 and 6.1,
-        # 0.1x on GPT-6 Astra and Luna. Gemini: 0.05x on Gemini 4, 0.1x on 3.x.
+        # 0.1x on every GPT-6 model. Gemini: 0.05x on Gemini 4, 0.1x on 3.x.
         import importlib.util
-        expect = {"codex": {"gpt-6.2-sol": 50.0, "gpt-6.1-terra": 50.0, "gpt-6-luna": 100.0, "gpt-6-astra": 100.0},
+        expect = {"codex": {"gpt-6.2-sol": 50.0, "gpt-6.2-astra": 50.0, "gpt-6.1-sol": 50.0, "gpt-6.1-terra": 50.0,
+                            "gpt-6-luna": 100.0, "gpt-6-astra": 100.0, "gpt-6-sol": 100.0},
                   "antigravity": {"gemini-4-neon-high": 50.0, "gemini-3.8-flash-medium": 100.0}}
         for tool, by_model in expect.items():
             spec = importlib.util.spec_from_file_location("d_" + tool, os.path.join(k.ROOT, "drivers", tool, "driver.py"))

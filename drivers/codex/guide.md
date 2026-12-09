@@ -20,7 +20,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 ## Models and effort
 
 - Supported models: `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`.
-- Supported efforts: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. `gpt-6-luna` takes every one but `ultra`.
+- Supported efforts: `low`, `medium`, `high`, `xhigh`, `ultra`. Codex also has `max`; Zuuba never offers it. `gpt-6-luna` takes every one but `ultra`.
 - Always pass an effort: left out, each model takes a default of its own (`low` on some, `high` on `gpt-6-luna`).
 
 ## Limits

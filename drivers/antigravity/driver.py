@@ -49,9 +49,10 @@ INSTRUCTION_FILES = ("GEMINI.md", "AGENTS.md")
 # Tier aliases accepted across Antigravity CLI, ConversationService, and subagents.
 MODELS = ("pro", "flash", "flash_lite")
 # `agy --effort` takes these, depending on the model: most stop at `high`;
-# Gemini 4 Neon and Hydrogen add `xhigh`. Orchestrator takes none. Read from the
-# CLI reference on 2026-12-07.
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Gemini 4 Neon and Hydrogen add `xhigh`. Orchestrator takes none. Read from
+# the CLI reference and models page on 2026-12-07. `max` is left out by the
+# founder's decision of 2026-12-08: Zuuba never offers it.
+EFFORTS = ("low", "medium", "high", "xhigh")
 
 # Token-optimized defaults following decision 0040:
 # - One model builds (`pro`); hard work raises effort (`high`).
@@ -93,8 +94,9 @@ PLUGIN_MANIFEST = {
 }
 
 # Gemini token weights relative to a fresh input token, read from the Gemini
-# Developer API pricing page on 2026-12-07. Gemini 4 caches implicitly, with no
-# write charge. A cache read differs by model: looked up by the model's id
+# Developer API pricing page on 2026-12-07, for the Gemini 4 models Antigravity
+# defaults to (Gemini 3.1 Pro, enterprise-only, may price output higher). Gemini
+# 4 caches implicitly, with no write charge. A cache read differs by model: looked up by the model's id
 # (first matching prefix in CACHE_READ_BY_MODEL; the Gemini 3.x models are
 # 0.1x), else WEIGHTS["cache_read"].
 WEIGHTS = {"input": 1.0, "cache_write": 1.0, "cache_read": 0.05, "output": 5.0}

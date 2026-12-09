@@ -74,7 +74,8 @@ DEFAULT_JOBS = {
 # The names this tool takes for a model and for an effort, for a user who
 # changes a job's at setup. Read from its documentation on 2026-12-07.
 MODELS = ("fable", "opus", "sonnet", "haiku")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# `max` is left out by the founder's decision of 2026-12-08: Zuuba never offers it.
+EFFORTS = ("low", "medium", "high", "xhigh")
 
 # How this tool starts each of Zuuba's own playbooks.
 PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
@@ -771,7 +772,8 @@ def final_message(session_id):
 # CACHE_READ_BY_MODEL) and falls back to WEIGHTS["cache_read"]. Read from
 # Anthropic's pricing page on 2026-12-07.
 WEIGHTS = {"input": 1.0, "cache_write_5m": 1.25, "cache_write_1h": 2.0, "cache_read": 0.1, "output": 5.0}
-CACHE_READ_BY_MODEL = (("claude-fable-5-2", 0.025), ("claude-opus-5-5", 0.05), ("claude-sonnet-5-5", 0.05))
+CACHE_READ_BY_MODEL = (("claude-fable-5-2", 0.025), ("claude-mythos-5-2", 0.025),
+                       ("claude-opus-5-5", 0.05), ("claude-sonnet-5-5", 0.05))
 EMPTY = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "calls": 0, "iet": 0.0}
 
 
