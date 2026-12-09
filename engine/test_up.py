@@ -804,6 +804,14 @@ class ToolSettings(unittest.TestCase):
         self.assertEqual(call(self.box, "claude-code", "install_hooks", True)[0]["state"], "would")
         self.assertEqual(call(self.box, "claude-code", "install_hooks")[0]["state"], "changed")
         self.assertEqual(sorted(self.ours(settings(self.box))), sorted(self.ours(after)))
+        # A drifted hook timeout on an existing Zuuba hook is detected and refreshed.
+        drifted = json.loads(json.dumps(after))
+        drifted["hooks"]["Stop"][-1]["hooks"][0]["timeout"] = 240
+        settings(self.box, drifted)
+        self.assertEqual(call(self.box, "claude-code", "install_hooks", True)[0]["state"], "would")
+        self.assertEqual(call(self.box, "claude-code", "install_hooks")[0]["state"], "changed")
+        self.assertEqual(settings(self.box)["hooks"]["Stop"][-1]["hooks"][0]["timeout"],
+                         shipped["hooks"]["Stop"][0]["hooks"][0]["timeout"])
 
     def test_a_settings_file_that_is_not_valid_is_never_written_over(self):
         settings_path = user(self.box, ".claude", "settings.json")

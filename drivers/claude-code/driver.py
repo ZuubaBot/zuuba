@@ -417,14 +417,17 @@ def install_hooks(check=False):
     if settings is None:
         return [_row(what, "failed", "%s is not valid JSON; left alone. Mend it, then run this again" % path)]
     have = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
-    wired = {(event, hook.get("command")) for event, groups in have.items() if isinstance(groups, list)
-             for group in groups if isinstance(group, dict) for hook in group.get("hooks") or [] if isinstance(hook, dict)}
-    needed = {(event, hook["command"]) for event, groups in wanted.items() for group in groups for hook in group["hooks"]}
-    stale = {pair for pair in wired if pair[1] and OUR_HOOK.search(pair[1])} - needed
+    wired = {(event, group.get("matcher"), hook.get("command"), json.dumps(hook, sort_keys=True))
+             for event, groups in have.items() if isinstance(groups, list)
+             for group in groups if isinstance(group, dict)
+             for hook in group.get("hooks") or [] if isinstance(hook, dict)}
+    needed = {(event, group.get("matcher"), hook["command"], json.dumps(hook, sort_keys=True))
+              for event, groups in wanted.items() for group in groups for hook in group["hooks"]}
+    stale = {item for item in wired if item[2] and OUR_HOOK.search(item[2])} - needed
     if needed <= wired and not stale:
         return [_row(what, "ok", "wired in %s" % path)]
     if check:
-        return [_row(what, "would", "not wired in %s (would add %d and leave every other hook as it is)"
+        return [_row(what, "would", "not wired in %s (would update %d and leave every other hook as it is)"
                      % (path, len(needed - wired)))]
     merged = {}
     for event, groups in have.items():
