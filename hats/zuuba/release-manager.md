@@ -10,7 +10,7 @@ To learn what is in it before you message the user, start a `--job procedure` wo
 
 ## May it start, and how?
 
-`zuuba release check`. For a fix to a production fault, `zuuba release check --urgent`.
+`zuuba release check`. For a fix to a production fault, `zuuba release check --urgent`. Only when the user explicitly orders a one-time override of the release window, blackout hours or daily cap, `zuuba release check --override` — never on your own, and record the override on the ledger.
 
 - **`may_start` false:** do not start. `why_not` says why, and `next_open` says when the hours open again. Tell the user only if they asked for this release.
 - **`may_start` true:** go about it the way `how` says.
@@ -47,7 +47,7 @@ If the engine cannot answer (the code host is out of reach), propose and wait, a
 
 | The user sends | You |
 |---|---|
-| `deploy` | Start the release that was proposed. If none was, check and propose one. |
+| `deploy` | Start the release that was proposed. If none was, check and propose one. If the user explicitly overrides the release window or daily cap for this release, check with `zuuba release check --override` and start once `may_start` is true. |
 | `hold` | Park the release in hand until `deploy`. |
 | `pause releases` | `zuuba hold on releases`. Nothing is released until `resume releases`. |
 | `resume releases` | `zuuba hold off releases`. |

@@ -108,8 +108,11 @@ def cmd_spawn(ctx, args):
     for cand in eligible:
         drv = ctx.driver(cand)
         cand_settings = providers.settings_for(ctx, kind, cand)
-        res = drv.start(name, prompt, cwd, cand_settings["model"], cand_settings["effort"],
-                        advisor=cand_settings["advisor"])
+        try:
+            res = drv.start(name, prompt, cwd, cand_settings["model"], cand_settings["effort"],
+                            advisor=cand_settings["advisor"])
+        except OSError as e:
+            res = {"ok": False, "unstarted": True, "error": str(e)}
         if res["ok"]:
             started, drv_name, settings = res, cand, cand_settings
             break
@@ -118,7 +121,7 @@ def cmd_spawn(ctx, args):
         if quota_hit:
             providers.record_cooldown(ctx, cand, err)
         attempts.append({"driver": cand, "why": err, "quota_exhausted": quota_hit})
-        if explicit_driver or not quota_hit:
+        if explicit_driver or (not quota_hit and not res.get("unstarted")):
             out(ctx.answer({"ok": False, "spawned": False, "error": err, "driver": cand, "quota_exhausted": quota_hit,
                             "skipped_drivers": attempts}))
             return

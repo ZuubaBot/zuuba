@@ -229,6 +229,9 @@ def receive_one(state_dir, owner_id, offset):
                 and str(sender.get("id")) == owner_id and not sender.get("is_bot")
                 and isinstance(msg.get("message_id"), int)):
             update.update(reply_to=msg["message_id"], text=msg.get("text"))
+            replied = msg.get("reply_to_message")
+            if isinstance(replied, dict) and isinstance(replied.get("message_id"), int):
+                update["reply_to_message_id"] = replied["message_id"]
         return update
     except (ValueError, KeyError, TypeError, OSError, IndexError):
         # A transport exception can contain the bot token in its URL.

@@ -695,13 +695,20 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     if channel:
         return {"ok": False, "error": "Antigravity has no built-in bridge for the %s channel" % channel,
                 "output": "", "short_id": None}
-    os.makedirs(_state_dir(), exist_ok=True)
+    try:
+        os.makedirs(_state_dir(), exist_ok=True)
+    except OSError as e:
+        return {"ok": False, "unstarted": True, "error": "could not create Antigravity session dir: %s" % e,
+                "output": "", "short_id": None}
     if _has_cli():
         provisional = uuid.uuid4().hex
         short = provisional[:8]
         safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
         log_path = os.path.join(_state_dir(), "%s-%s.jsonl" % (safe, short))
-        cmd = [binary(), "-p", prompt, "--output-format", "stream-json", "--model", model]
+        cmd = [binary(), "-p", prompt, "--output-format", "stream-json", "--model", model,
+               "--dangerously-skip-permissions"]
+        if effort:
+            cmd += ["--effort", effort]
         if cwd:
             cmd += ["--add-dir", os.path.realpath(cwd)]
         try:
@@ -795,16 +802,36 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
             "output": "", "short_id": None}
 
 
+def can_resume_session(session_id):
+    """Whether `agy --resume <session_id>` can continue this conversation from the CLI store."""
+    if not _has_cli() or not isinstance(session_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", session_id):
+        return False
+    cli_store = os.path.realpath(os.path.expanduser("~/.gemini/antigravity-cli"))
+    for base in _data_dirs():
+        real = os.path.realpath(base)
+        if real == cli_store or os.path.basename(real).endswith("-cli"):
+            candidate = os.path.join(real, "brain", session_id, ".system_generated", "logs", "transcript.jsonl")
+            if os.path.isfile(candidate):
+                return True
+    return False
+
+
 def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None):
     """Continue a stopped Antigravity CLI session."""
     if not _has_cli():
         return {"ok": False, "error": "Antigravity CLI (`agy`) is required to resume a stopped background session"}
-    os.makedirs(_state_dir(), exist_ok=True)
+    try:
+        os.makedirs(_state_dir(), exist_ok=True)
+    except OSError as e:
+        return {"ok": False, "unstarted": True, "error": "could not create Antigravity session dir: %s" % e}
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
     log_path = os.path.join(_state_dir(), "%s-%s-resume-%d.jsonl" % (safe, session_id[:8], int(time.time())))
-    cmd = [binary(), "--resume", session_id, "-p", message, "--output-format", "stream-json"]
+    cmd = [binary(), "--resume", session_id, "-p", message, "--output-format", "stream-json",
+           "--dangerously-skip-permissions"]
     if model:
         cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
     if cwd:
         cmd += ["--add-dir", os.path.realpath(cwd)]
     try:

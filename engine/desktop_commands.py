@@ -18,7 +18,14 @@ def parse(text):
     if not match:
         return None
     action, title = match.groups()
-    return action.lower(), (title or "").strip(), message.strip()
+    action = action.lower()
+    title = (title or "").strip()
+    message = message.strip()
+    if action == "send" and not message and title.startswith('"'):
+        quoted = re.fullmatch(r'"([^"]+)"\s+(.+)', title, re.S)
+        if quoted:
+            title, message = quoted.group(1).strip(), quoted.group(2).strip()
+    return action, title, message
 
 
 def reply(ctx, command, *, progress_only=False):

@@ -9,6 +9,7 @@ All state stays local to this host and is never written to shared git refs.
 import datetime as dt
 import hashlib
 
+import delegate
 import providers
 import session_inventory
 import timing
@@ -20,6 +21,7 @@ STALL_REPEAT_MINUTES = 60
 STALE_PRUNE_HOURS = 24
 SHORT_WORKER_WINDOW_HOURS = 2
 IDLE_GAP_RESET_MINUTES = 30
+ACTIVE_OWNER_WINDOW_MINUTES = 120
 MAX_SENDS_PER_PASS = 20
 
 
@@ -43,6 +45,16 @@ def _in_quiet_hours(ctx):
         return False
     local = timing.project_now(ctx)
     return timing.inside(local.hour * 60 + local.minute, window)
+
+
+def _owner_recently_active(ctx, now):
+    """True when the paired owner messaged the inbox recently and is actively waiting on updates."""
+    data = read_json(ctx.path("owner-activity.json"))
+    when = _parse_iso(data.get("last_owner_activity_at"))
+    if not when:
+        return False
+    age = (now - when).total_seconds()
+    return 0 <= age <= ACTIVE_OWNER_WINDOW_MINUTES * 60
 
 
 def _format_ask(ask):
@@ -247,14 +259,19 @@ def check(ctx, owner):
     seen_keys = set()
     alerts = []
 
-    def queue_alert(dedupe, text, update_key=None, update_field=None, update_value=None):
-        alerts.append({
+    def queue_alert(dedupe, text, update_key=None, update_field=None, update_value=None,
+                    route=None, update_bucket="sessions"):
+        item = {
             "dedupe": dedupe,
             "text": text,
             "update_key": update_key,
             "update_field": update_field,
             "update_value": update_value,
-        })
+            "update_bucket": update_bucket,
+        }
+        if route:
+            item["route"] = route
+        alerts.append(item)
 
     for provider, driver, source, row in observations:
         key = _session_key(provider, row)
@@ -290,7 +307,9 @@ def check(ctx, owner):
                 rec["last_activity_at"] = now_iso
                 rec["current_ask_key"] = ask_key
                 text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
-                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key)
+                route = {"kind": "desktop", "title": exact_name, "session_id": row.get("session_id") or "",
+                         "provider": provider} if source == "desktop" else None
+                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key, route=route)
             else:
                 rec.pop("current_ask_key", None)
                 summary, updated_at = _read_progress(driver, source, row)
@@ -314,7 +333,9 @@ def check(ctx, owner):
             rec["current_ask_key"] = ask_key
             if ask_key != prev.get("notified_ask"):
                 text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
-                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key)
+                route = {"kind": "desktop", "title": exact_name, "session_id": row.get("session_id") or "",
+                         "provider": provider} if source == "desktop" else None
+                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key, route=route)
         elif state == "working":
             rec.pop("current_ask_key", None)
             summary, updated_at = _read_progress(driver, source, row)
@@ -465,6 +486,89 @@ def check(ctx, owner):
         text = _alert_text("Finished", _clean_text(wname, 120), ftext, 450)
         queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
 
+    # Monitor checked-in peer machines for remote worker starts, waiting sessions, and completions.
+    peer_tracked = data.get("peer_sessions") if isinstance(data.get("peer_sessions"), dict) else {}
+    known_peers = set(data.get("known_peers") or []) if isinstance(data.get("known_peers"), list) else set()
+    peers, peers_unavailable = session_inventory.peer_snapshots(ctx)
+    owner_active = _owner_recently_active(ctx, now)
+    peer_by_name = {p["machine"]: p for p in peers if isinstance(p, dict) and p.get("machine")}
+    seen_peer_keys = set()
+    for peer in peers:
+        machine = peer.get("machine")
+        if not machine:
+            continue
+        peer_known_before = machine in known_peers
+        known_peers.add(machine)
+        for s in peer.get("sessions") or []:
+            if not isinstance(s, dict):
+                continue
+            provider = str(s.get("provider") or "unknown")
+            source = str(s.get("source") or "sessions")
+            exact_name = str(s.get("name") or "Untitled")
+            name = _clean_text(exact_name, 120) or "Untitled"
+            state = str(s.get("state") or "idle")
+            pkey = "peer:%s:%s:%s" % (machine, provider, exact_name)
+            seen_peer_keys.add(pkey)
+            prev = peer_tracked.get(pkey)
+            rec = dict(prev or {})
+            rec.update({
+                "machine": machine,
+                "provider": provider,
+                "source": source,
+                "name": name,
+                "exact_name": exact_name,
+                "state": state,
+                "last_seen_at": now_iso,
+            })
+            prev_state = prev.get("state") if prev else None
+            if state == "waiting":
+                if prev_state != "waiting" and rec.get("notified_state") != "waiting":
+                    text = _alert_text("Question", name, "Waiting for input on %s." % machine, 450)
+                    queue_alert("peer-wait:%s" % pkey, text, pkey, "notified_state", "waiting",
+                                update_bucket="peer_sessions")
+            elif state == "working":
+                rec.pop("notified_done", None)
+                if prev_state != "working" and rec.get("notified_state") == "waiting":
+                    rec.pop("notified_state", None)
+                is_worker = bool(ctx.worker_re.match(exact_name))
+                if is_worker and prev is None and (peer_known_before or owner_active):
+                    text = _alert_text("Started", name, "Working on %s." % machine, 450)
+                    queue_alert("peer-start:%s" % pkey, text, pkey, "notified_state", "working",
+                                update_bucket="peer_sessions")
+            else:
+                if prev_state in ("working", "waiting") and not rec.get("notified_done"):
+                    done_key = "idle:" + now_iso
+                    text = _alert_text("Finished", name, "Finished on %s." % machine, 450)
+                    queue_alert("peer-done:%s:%s" % (pkey, done_key), text, pkey, "notified_done", done_key,
+                                update_bucket="peer_sessions")
+            peer_tracked[pkey] = rec
+    for pkey in list(peer_tracked.keys()):
+        if pkey in seen_peer_keys:
+            continue
+        rec = peer_tracked[pkey]
+        machine = rec.get("machine")
+        peer = peer_by_name.get(machine)
+        if peers_unavailable or not peer:
+            last_seen = _parse_iso(rec.get("last_seen_at"))
+            if last_seen and (now - last_seen).total_seconds() > STALE_PRUNE_HOURS * 3600:
+                peer_tracked.pop(pkey, None)
+            continue
+        peer_unavail = {(u.get("provider"), u.get("source")) for u in (peer.get("unavailable") or []) if isinstance(u, dict)}
+        if peer_unavail and ((rec.get("provider"), rec.get("source")) in peer_unavail or ("peer", "check-in") in peer_unavail):
+            continue
+        if rec.get("state") in ("working", "waiting") and not rec.get("notified_done"):
+            done_key = "gone:" + now_iso
+            text = _alert_text("Finished", rec.get("name") or "Session", "Finished on %s." % machine, 450)
+            queue_alert("peer-done:%s:%s" % (pkey, done_key), text, pkey, "notified_done", done_key,
+                        update_bucket="peer_sessions")
+            rec["state"] = "idle"
+            rec["last_seen_at"] = now_iso
+            peer_tracked[pkey] = rec
+        else:
+            last_seen = _parse_iso(rec.get("last_seen_at"))
+            if last_seen and (now - last_seen).total_seconds() > STALE_PRUNE_HOURS * 3600:
+                peer_tracked.pop(pkey, None)
+
     # Drop stale deferred alerts whose underlying condition already cleared.
     fresh_deferred = []
     for item in deferred:
@@ -472,9 +576,13 @@ def check(ctx, owner):
             continue
         ukey = item.get("update_key")
         ufield = item.get("update_field")
-        rec = tracked.get(ukey) if ukey else None
+        bucket = peer_tracked if item.get("update_bucket") == "peer_sessions" else tracked
+        rec = bucket.get(ukey) if ukey else None
         if ufield == "notified_ask":
             if not rec or rec.get("state") != "waiting" or item.get("update_value") != rec.get("current_ask_key"):
+                continue
+        if ufield == "notified_state" and item.get("update_value") == "waiting":
+            if not rec or rec.get("state") != "waiting":
                 continue
         if ufield == "notified_stall_at":
             if not timing.progress_updates_enabled(ctx) or not rec or rec.get("state") != "working":
@@ -501,7 +609,7 @@ def check(ctx, owner):
 
     sent_count = 0
     remaining = []
-    quiet = _in_quiet_hours(ctx)
+    quiet = _in_quiet_hours(ctx) and not owner_active
     if quiet:
         remaining = merged
     else:
@@ -512,10 +620,13 @@ def check(ctx, owner):
             res = ctx.chat.send(item["text"], owner, ctx.chat_dir)
             if res.get("ok"):
                 sent_count += 1
+                if item.get("route") and res.get("sent"):
+                    delegate.record_chat_route(ctx, res["sent"], item["route"])
                 ukey = item.get("update_key")
                 ufield = item.get("update_field")
-                if ukey and ufield and ukey in tracked:
-                    tracked[ukey][ufield] = item.get("update_value")
+                bucket = peer_tracked if item.get("update_bucket") == "peer_sessions" else tracked
+                if ukey and ufield and ukey in bucket:
+                    bucket[ukey][ufield] = item.get("update_value")
             else:
                 # Stop on the first transport failure so we never hold the watch
                 # lock across dozens of sequential timeouts during a chat outage.
@@ -523,6 +634,8 @@ def check(ctx, owner):
                 break
 
     data["sessions"] = tracked
+    data["peer_sessions"] = peer_tracked
+    data["known_peers"] = sorted(known_peers)
     data["deferred"] = remaining
     data["last_check_at"] = now_iso
     write_json(state_path, data)

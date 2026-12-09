@@ -55,6 +55,12 @@ _QUESTION_PHRASE_RE = re.compile(
     re.I,
 )
 _ANSWER_ID_RE = re.compile(r"^q(?=[a-z0-9]*\d)[a-z0-9]{3,6}$")
+_SHORT_REPLY_RE = re.compile(
+    r"^(?:[1-9][.)]?|[a-e][.)]|yes|no|ok|okay|go|approve|approved|override|override\s+both|"
+    r"proceed|continue|confirm|confirmed|cancel|skip|reject|deny|allow)[.!]?$",
+    re.I,
+)
+MAX_CHAT_ROUTES = 100
 
 
 def _ref_safe(name):
@@ -289,6 +295,82 @@ def _reply_path(ctx, eid):
     return os.path.join(_reply_dir(ctx), "%s.json" % eid)
 
 
+def _routes_path(ctx):
+    return ctx.path("chat-routes.json")
+
+
+def record_chat_route(ctx, message_ids, route):
+    """Remember locally which escalation or desktop session an outbound chat message refers to."""
+    if not message_ids or not isinstance(route, dict):
+        return
+    try:
+        data = read_json(_routes_path(ctx))
+        items = data.get("routes") if isinstance(data.get("routes"), dict) else {}
+        stamped = dict(route, at=now_utc().isoformat())
+        for mid in message_ids:
+            if mid is not None:
+                items[str(mid)] = stamped
+        if len(items) > MAX_CHAT_ROUTES:
+            ordered = sorted(items.items(), key=lambda kv: str((kv[1] or {}).get("at") or ""))
+            items = dict(ordered[-MAX_CHAT_ROUTES:])
+        _write_private_json(_routes_path(ctx), {"routes": items})
+    except (OSError, RuntimeError, AttributeError):
+        pass
+
+
+def lookup_chat_route(ctx, message_id):
+    if message_id is None:
+        return None
+    try:
+        data = read_json(_routes_path(ctx))
+        items = data.get("routes") if isinstance(data.get("routes"), dict) else {}
+        rec = items.get(str(message_id))
+        return rec if isinstance(rec, dict) else None
+    except (OSError, RuntimeError, AttributeError):
+        return None
+
+
+def is_short_escalation_reply(text):
+    if not isinstance(text, str):
+        return False
+    return bool(_SHORT_REPLY_RE.fullmatch(text.strip()))
+
+
+def plan_owner_reply(ctx, text, reply_to_message_id=None):
+    """Read-only routing check for a direct reply-to-question or unambiguous short answer.
+
+    Returns ("escalation", eid, clean_text) or ("desktop_send", title, clean_text) or None.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    clean = text.strip()
+    route = lookup_chat_route(ctx, reply_to_message_id) if reply_to_message_id is not None else None
+    if route:
+        rkind = route.get("kind")
+        if rkind == "escalation" and route.get("id"):
+            eid = str(route["id"]).lower()
+            open_all = _all_open_escalations(ctx)
+            if any(e["id"] == eid for e in open_all):
+                return "escalation", eid, clean
+        elif rkind == "desktop" and route.get("title"):
+            sid = route.get("session_id") or ""
+            title = str(route["title"])
+            local_escs = _load_escalations(ctx)
+            matched = next(
+                (rec["id"] for rec in local_escs.values()
+                 if rec.get("status") == "open" and ((sid and rec.get("session_id") == sid) or rec.get("title") == title)),
+                None,
+            )
+            if matched:
+                return "escalation", matched, clean
+            return "desktop_send", title, clean
+    if is_short_escalation_reply(clean):
+        open_all = _all_open_escalations(ctx)
+        if len(open_all) == 1:
+            return "escalation", open_all[0]["id"], clean
+    return None
+
+
 def _load_escalations(ctx):
     data = read_json(_escalations_path(ctx))
     items = data.get("items") if isinstance(data, dict) else {}
@@ -445,7 +527,8 @@ def _deliver_to_existing_session(ctx, esc, text):
     except (OSError, RuntimeError):
         cli_rows = []
     cli_row = next((s for s in cli_rows if sid and s.get("session_id") == sid), None)
-    if sid and (cli_row or reg_entry):
+    cli_resumable = bool(sid and hasattr(drv, "can_resume_session") and drv.can_resume_session(sid))
+    if sid and (cli_row or reg_entry or cli_resumable):
         if cli_row and cli_row.get("state") == "working":
             return False, "**%s** on %s is already running; check it before retrying." % (title, ctx.name)
         name = (cli_row or {}).get("name") or (reg_entry or {}).get("name") or title
@@ -901,7 +984,10 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
         if rec:
             sections.append("**Recommendation**\n" + rec[:250])
         sections.append("**Reply here**\n`answer %s <your answer>`" % eid)
-        ctx.chat.send(session_message("Question", shown_title, "\n\n".join(sections)), owner, ctx.chat_dir)
+        sent = ctx.chat.send(session_message("Question", shown_title, "\n\n".join(sections)), owner, ctx.chat_dir)
+        if isinstance(sent, dict) and sent.get("sent"):
+            record_chat_route(ctx, sent["sent"], {"kind": "escalation", "id": eid, "title": shown_title,
+                                                  "session_id": session_id or "", "provider": provider})
 
     owner_text, notify_owner = _wait_for_owner_reply(ctx, eid, st["mode"], wait_seconds)
     if owner_text:

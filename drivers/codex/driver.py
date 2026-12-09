@@ -36,7 +36,11 @@ NAME = "codex"
 APP_BINS = (
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+    "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
     "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
+    "/Applications/Codex.app/Contents/Resources/codex",
+    "/opt/homebrew/bin/codex",
+    "/usr/local/bin/codex",
 )
 
 INSTRUCTION_FILES = ("AGENTS.md",)
@@ -130,10 +134,17 @@ def binary():
     on_path = shutil.which("codex")
     if on_path:
         return on_path
-    # Only fall back to macOS app bundles when Codex is already configured in
-    # this HOME, so sealed tests with a fresh temporary HOME never reach the
-    # host machine's desktop app.
-    if os.path.isdir(_config_dir()):
+    local = os.path.expanduser("~/.local/bin/codex")
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    # Only fall back to macOS app bundles / system paths when Codex is already
+    # configured in this HOME (auth or config present, not just an empty folder),
+    # so sealed tests with a fresh temporary HOME never reach the host app.
+    cfg = _config_dir()
+    if os.path.isdir(cfg) and any(
+        os.path.exists(os.path.join(cfg, marker))
+        for marker in ("auth.json", "config.toml", "models_cache.json", "state_5.sqlite")
+    ):
         for candidate in APP_BINS:
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
@@ -595,13 +606,20 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     if channel:
         return {"ok": False, "error": "Codex has no built-in bridge for the %s channel" % channel,
                 "output": "", "short_id": None}
-    os.makedirs(_state_dir(), exist_ok=True)
+    bin_path = binary()
+    try:
+        os.makedirs(_state_dir(), exist_ok=True)
+    except OSError as e:
+        return {"ok": False, "unstarted": True, "error": "could not create Codex session dir: %s" % e,
+                "output": "", "short_id": None}
     provisional = uuid.uuid4().hex
     short = provisional[:8]
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
     log_path = os.path.join(_state_dir(), "%s-%s.jsonl" % (safe, short))
-    cmd = [binary(), "exec", "--json", "-m", model, "--approve-for-me", "-C", cwd]
-    cmd += _sandbox_args(cwd)
+    # Run without the workspace-write Seatbelt sandbox so backup manager turns
+    # and workers can spawn sibling AI tools, start container runtimes, and run
+    # full project checks (matching Claude Code's autonomous worker execution).
+    cmd = [bin_path, "exec", "--json", "-m", model, "--dangerously-bypass-approvals-and-sandbox", "-C", cwd]
     if effort:
         cmd += ["-c", 'model_reasoning_effort="%s"' % effort]
     cmd += ["--", prompt]
@@ -658,11 +676,14 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
 
 def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None):
     """Continue a stopped Codex session with `codex exec resume`."""
-    os.makedirs(_state_dir(), exist_ok=True)
+    bin_path = binary()
+    try:
+        os.makedirs(_state_dir(), exist_ok=True)
+    except OSError as e:
+        return {"ok": False, "unstarted": True, "error": "could not create Codex session dir: %s" % e}
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
     log_path = os.path.join(_state_dir(), "%s-%s-resume-%d.jsonl" % (safe, session_id[:8], int(time.time())))
-    cmd = [binary(), "exec", "resume", session_id, "--json"]
-    cmd += _sandbox_args(cwd)
+    cmd = [bin_path, "exec", "resume", session_id, "--json", "--dangerously-bypass-approvals-and-sandbox"]
     if model:
         cmd += ["-m", model]
     if effort:

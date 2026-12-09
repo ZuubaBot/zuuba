@@ -447,6 +447,43 @@ class SessionMonitorTest(unittest.TestCase):
             workers.cmd_pending(ctx, SimpleNamespace(new=False, peek=True, ack=None))
         self.assertEqual([w["name"] for w in captured[-1]["waiting"]], ["Reopened chat"])
 
+    def test_quiet_hours_delivers_immediately_when_owner_was_recently_active(self):
+        import json
+        # 07:30 UTC = 23:30 PT (inside 23:00-07:00 quiet hours)
+        self.now = dt.datetime(2026, 12, 9, 7, 30, 0, tzinfo=dt.timezone.utc)
+        with open(os.path.join(self.home, "owner-activity.json"), "w", encoding="utf-8") as fh:
+            json.dump({"last_owner_activity_at": "2026-12-09T07:15:00+00:00"}, fh)
+        drv = FakeDriver(ask={"kind": "question_dialog", "call_id": "q-awake", "questions": [{"question": "Release now?"}]})
+        self.drivers["tool"] = drv
+        self.obs = ([("tool", drv, "desktop", {"name": "Night deploy", "session_id": "s-awake", "state": "waiting"})], [])
+        r = self.run_check(0)
+        self.assertEqual((r["sent"], r["deferred"]), (1, 0))
+        self.assertIn("Release now?", self.chat.sent[0]["text"])
+
+    def test_peer_machine_worker_start_wait_and_finish_alerts_and_offline_guard(self):
+        peers = [{"machine": "peer-b", "age_s": 10, "sessions": [], "unavailable": []}]
+        with patch.object(session_monitor.session_inventory, "peer_snapshots", return_value=(peers, False)):
+            self.assertEqual(self.run_check(0)["sent"], 0)
+        # Worker spawns on peer-b -> Started alert.
+        peers = [{"machine": "peer-b", "age_s": 5, "sessions": [
+            {"name": "demo-w-4689-release", "provider": "antigravity", "source": "sessions", "state": "working"},
+        ], "unavailable": []}]
+        with patch.object(session_monitor.session_inventory, "peer_snapshots", return_value=(peers, False)):
+            r1 = self.run_check(5)
+        self.assertEqual(r1["sent"], 1)
+        self.assertTrue(self.chat.sent[-1]["text"].startswith("**Started - demo-w-4689-release**"))
+        self.assertIn("Working on peer-b.", self.chat.sent[-1]["text"])
+        # Peer goes offline -> must NOT emit false Finished alert.
+        with patch.object(session_monitor.session_inventory, "peer_snapshots", return_value=([], False)):
+            self.assertEqual(self.run_check(10)["sent"], 0)
+        # Peer checks back in without the worker -> Finished alert.
+        peers = [{"machine": "peer-b", "age_s": 5, "sessions": [], "unavailable": []}]
+        with patch.object(session_monitor.session_inventory, "peer_snapshots", return_value=(peers, False)):
+            r2 = self.run_check(15)
+        self.assertEqual(r2["sent"], 1)
+        self.assertTrue(self.chat.sent[-1]["text"].startswith("**Finished - demo-w-4689-release**"))
+        self.assertIn("Finished on peer-b.", self.chat.sent[-1]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

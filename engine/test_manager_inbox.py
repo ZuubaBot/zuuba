@@ -65,9 +65,12 @@ class FallbackChat(unittest.TestCase):
         self.box.transcript(self.sid, [{"type": "assistant", "error": "rate_limit", "isApiErrorMessage": True,
                                         "message": {"content": [{"type": "text", "text": "Usage limit reached."}]}}])
 
-    def update(self, n, text, sender=42, kind="private"):
-        self.updates.append({"update_id": n, "message": {"message_id": n + 100, "chat": {"type": kind, "id": 42},
-                             "from": {"id": sender}, "text": text}})
+    def update(self, n, text, sender=42, kind="private", reply_to_message_id=None):
+        msg = {"message_id": n + 100, "chat": {"type": kind, "id": 42},
+               "from": {"id": sender}, "text": text}
+        if reply_to_message_id is not None:
+            msg["reply_to_message"] = {"message_id": reply_to_message_id}
+        self.updates.append({"update_id": n, "message": msg})
 
     def test_same_chat_fallback_resume_duplicate_filter_and_primary_recovery(self):
         self.quota()
@@ -349,3 +352,47 @@ class FallbackChat(unittest.TestCase):
         # Once macb's check-in ages past takeover_minutes (15 min), it drops out.
         stale_sess = self.box.at(plus(18), "sessions").json
         self.assertEqual(stale_sess["other_machines"], [])
+
+    def test_reply_to_escalation_and_short_reply_route_without_answer_prefix(self):
+        self.quota()
+        self.box.run("delegate", "on")
+        esc_path = Path(self.box.home, "escalations.json")
+        esc_path.write_text(json.dumps({"items": {
+            "q2ab": {
+                "id": "q2ab", "machine": "maca", "provider": "antigravity",
+                "session_id": "desk-1", "title": "Deploy And OTA", "cwd": self.box.repo,
+                "event": "dialog", "summary": "Override both limits?",
+                "status": "open", "created_at": T0, "expires_at": plus(60),
+            },
+        }}))
+        routes_path = Path(self.box.home, "chat-routes.json")
+        routes_path.write_text(json.dumps({"routes": {
+            "77": {"kind": "escalation", "id": "q2ab", "title": "Deploy And OTA", "at": T0},
+        }}))
+
+        # Verify local open_escalations appear in `zuuba sessions` (not just peers).
+        sess = self.box.at(plus(1), "sessions").json
+        self.assertEqual([e["id"] for e in sess.get("open_escalations") or []], ["q2ab"])
+
+        # Swipe-replying directly to the question message (id 77) routes to q2ab without AI!
+        self.update(70, "Override both and release now", reply_to_message_id=77)
+        self.assertEqual(self.box.at(plus(2)).json["inbox"], "desktop reply pending")
+        self.assertEqual(self.box.at(plus(3)).json["inbox"], "replied")
+        self.assertIn("Deploy And OTA", self.messages[-1]["text"])
+        codex_log = Path(self.box.env["STUB_DIR"], "codex.log")
+        self.assertNotIn('"exec"', codex_log.read_text() if codex_log.exists() else "")
+
+        # Re-open a single escalation and answer with a bare short reply ("override both").
+        esc_path.write_text(json.dumps({"items": {
+            "q3cd": {
+                "id": "q3cd", "machine": "maca", "provider": "antigravity",
+                "session_id": "desk-2", "title": "Deploy And OTA", "cwd": self.box.repo,
+                "event": "dialog", "summary": "Override both limits?",
+                "status": "open", "created_at": plus(4), "expires_at": plus(60),
+            },
+        }}))
+        self.update(71, "override both")
+        self.assertEqual(self.box.at(plus(4)).json["inbox"], "desktop reply pending")
+        self.assertEqual(self.box.at(plus(5)).json["inbox"], "replied")
+        self.assertIn("Deploy And OTA", self.messages[-1]["text"])
+        self.assertNotIn('"exec"', codex_log.read_text() if codex_log.exists() else "")

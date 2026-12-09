@@ -40,6 +40,9 @@ class OwnerCommand(unittest.TestCase):
         self.driver.desktop_control.assert_not_called()
         self.assertIn("Queued", self.request("session send My design\nExplain the change."))
         self.driver.desktop_control.assert_called_once_with(self.row, "send", "Explain the change.")
+        self.driver.desktop_control.reset_mock()
+        self.assertIn("Queued", self.request('session send "My design" Single-line instruction.'))
+        self.driver.desktop_control.assert_called_once_with(self.row, "send", "Single-line instruction.")
 
     def test_no_target_partial_title_duplicate_or_unavailable_do_not_dispatch(self):
         for text in ["session stop", "session stop design", "session resume My design", "session send My design"]:

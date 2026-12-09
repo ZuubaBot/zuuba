@@ -116,6 +116,22 @@ class Release(unittest.TestCase):
         held = self.check(a, "10:00", "--urgent")
         self.assertFalse(held["may_start"])
         self.assertRegex(held["why_not"][0], "on hold")
+        held_ovr = self.check(a, "10:00", "--override")
+        self.assertFalse(held_ovr["may_start"])
+        self.assertRegex(held_ovr["why_not"][0], "on hold")
+
+    def test_owner_override_bypasses_closed_windows_blackouts_and_daily_cap(self):
+        w = World(self, **RUSH)
+        a = w.machine("maca")
+        a.run("release", "record", ZUUBA_TEST_NOW=at("09:00"))
+        a.run("release", "record", ZUUBA_TEST_NOW=at("10:00"))
+        blocked = self.check(a, "23:00")
+        self.assertFalse(blocked["may_start"])
+        self.assertFalse(blocked["override"])
+        ovr_late = self.check(a, "23:00", "--override")
+        self.assertEqual((ovr_late["may_start"], ovr_late["override"], ovr_late["why_not"]), (True, True, []))
+        ovr_rush = self.check(a, "12:30", "--override")
+        self.assertEqual((ovr_rush["may_start"], ovr_rush["override"], ovr_rush["why_not"]), (True, True, []))
 
     def test_how_the_manager_goes_about_it_is_what_it_has_earned(self):
         w = World(self)   # deploy may climb to heads_up after 3 clean runs

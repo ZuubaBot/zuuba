@@ -114,10 +114,8 @@ class CodexDriver(unittest.TestCase):
         self.assertTrue(started["ok"], started)
         with open(os.path.join(self.box.env["STUB_DIR"], "codex.log")) as fh:
             launch = next(args for args in map(json.loads, fh) if args[:1] == ["exec"])
-        self.assertIn("--approve-for-me", launch)
-        self.assertIn("sandbox_workspace_write.network_access=true", launch)
-        self.assertIn('default_permissions="zuuba"', launch)
-        self.assertIn("permissions.zuuba.network.enabled=true", launch)
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", launch)
+        self.assertNotIn("--approve-for-me", launch)
         self.assertNotIn("-s", launch)
         self.assertNotIn("--sandbox", launch)
         # Wait for stub to exit
@@ -148,8 +146,8 @@ class CodexDriver(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         with open(os.path.join(self.box.env["STUB_DIR"], "codex.log")) as fh:
             resumed_cmd = next(args for args in map(json.loads, fh) if args[:2] == ["exec", "resume"])
-        self.assertIn('default_permissions="zuuba"', resumed_cmd)
-        self.assertIn("permissions.zuuba.network.enabled=true", resumed_cmd)
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", resumed_cmd)
+        self.assertNotIn("--approve-for-me", resumed_cmd)
         self.assertTrue(call(self.box, "codex", "stop", "demo-w-1-review"))
         sess_after = call(self.box, "codex", "sessions")
         self.assertEqual(sess_after[0]["state"], "ended")
@@ -235,6 +233,11 @@ class AntigravityDriver(unittest.TestCase):
     def test_start_sessions_transcript_asking_and_spend(self):
         started = call(self.box, "antigravity", "start", "demo-w-2-triage", "Triage logs", self.box.dir, "flash_lite", "medium")
         self.assertTrue(started["ok"], started)
+        with open(os.path.join(self.box.env["STUB_DIR"], "agy.log")) as fh:
+            launch = json.loads(fh.readline())
+        self.assertIn("--dangerously-skip-permissions", launch)
+        self.assertIn("--effort", launch)
+        self.assertIn("medium", launch)
         time.sleep(0.2)
         sess = call(self.box, "antigravity", "sessions")
         self.assertEqual(len(sess), 1)
@@ -479,6 +482,16 @@ class ProviderSwitchingAndFailover(unittest.TestCase):
         row = next(x for x in pend["waiting"] if x["name"] == "demo-w-5-q")
         self.assertTrue(row["ask"].get("quota_exhausted"))
         self.assertIn("codex", a.run("provider", "status").json["cooldowns"])
+
+    def test_automatic_failover_skips_unstarted_missing_binary_driver(self):
+        w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"]})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        a.run("provider", "cooldown", "claude-code", "--minutes", "30", "--reason", "limit")
+        os.unlink(os.path.join(a.bin, "codex"))
+        sp = a.run("spawn", "demo-w-6-miss", "--brief", a.brief())
+        self.assertEqual((sp.status, sp.json["ok"], sp.json["driver"], sp.json["switched_from"]),
+                         (0, True, "antigravity", "claude-code"), sp)
+        self.assertTrue(any(s["driver"] == "codex" for s in sp.json["skipped_drivers"]))
 
 
 class ProjectSyncAndWorkerCli(unittest.TestCase):

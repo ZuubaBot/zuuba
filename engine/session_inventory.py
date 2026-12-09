@@ -211,6 +211,13 @@ def snapshot(ctx, include_progress=False, include_peers=False):
         sessions.append(item)
     result = {"machine": ctx.name, "observed_at": now_utc().isoformat(), "sessions": sessions,
               "unavailable": unavailable}
+    try:
+        import delegate
+        escs = delegate.open_escalations_metadata(ctx)
+        if escs:
+            result["open_escalations"] = escs
+    except (OSError, RuntimeError, AttributeError):
+        pass
     if include_peers:
         peers, peers_unavailable = peer_snapshots(ctx)
         result["other_machines"] = peers

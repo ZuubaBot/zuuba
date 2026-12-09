@@ -144,7 +144,8 @@ def cmd_release(ctx, args):
     why_not = []
     if view["holds"]["releases"]:
         why_not.append("the user has put releases on hold")
-    exempt = args.urgent and release["urgent_fix_ignores_windows"]
+    override = bool(getattr(args, "override", False))
+    exempt = override or (args.urgent and release["urgent_fix_ignores_windows"])
     open_now, why = window_answer(release, now.hour * 60 + now.minute)
     if not exempt:
         if not open_now:
@@ -160,6 +161,7 @@ def cmd_release(ctx, args):
         "how": view["powers"]["deploy"]["level"],
         "heads_up_minutes": release["heads_up_minutes"],
         "urgent": bool(args.urgent),
+        "override": override,
         "releases_today": today,
         "max_per_day": release["max_per_day"],
         "window_open": open_now,

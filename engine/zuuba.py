@@ -72,8 +72,9 @@ instead of in a model's judgement:
                        owner replies to escalated sessions across machines
   answer --provider P --event dialog|stop [--session-id ID] [--title T]
                        called by AI tool hooks when a session asks a question
-  release check [--urgent]   may a release start now (windows, the daily limit,
-                       the user's hold), and how: propose, heads-up or alone
+  release check [--urgent] [--override]   may a release start now (windows, the
+                       daily limit, the user's hold), and how: propose, heads-up
+                       or alone (--override: one-time user override)
   release record       count one release as started
   start                start the manager itself (idempotent), with its chat
                        channel, and keep the machine awake on power while it runs
@@ -310,6 +311,8 @@ def parser():
     rl = sub.add_parser("release")
     rl.add_argument("action", choices=["check", "record"])
     rl.add_argument("--urgent", action="store_true", help="a fix for a production fault")
+    rl.add_argument("--override", action="store_true",
+                    help="one-time override of release windows and daily cap on the user's explicit word")
     st = sub.add_parser("start")
     st.add_argument("--no-channel", action="store_true", help="start without the chat channel")
     st.add_argument("--allow-sleep", action="store_true")

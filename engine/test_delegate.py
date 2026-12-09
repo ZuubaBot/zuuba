@@ -500,6 +500,32 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
         self.assertFalse(late["ok"])
         self.assertIn("paste your answer directly in the app", late["reply"])
 
+    def test_late_reply_resumes_antigravity_cli_store_conversation(self):
+        w = World(self)
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        _make_eval_stub(
+            os.path.join(a.bin, "claude"),
+            {"action": "escalate", "summary": "Confirm deploy?", "options": ["Yes", "No"], "recommendation": "Yes"},
+            tool_kind="claude",
+        )
+        a.run("delegate", "on")
+        sid = "cli-conv-123"
+        tpath = Path(a.user_home, ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs", "transcript.jsonl")
+        tpath.parent.mkdir(parents=True, exist_ok=True)
+        tpath.write_text(json.dumps({"type": "PLANNER_RESPONSE", "content": "Confirm deploy?"}) + "\n")
+        r = a.run("answer", "--provider", "antigravity", "--event", "stop",
+                  "--session-id", sid, "--title", "CLI deploy",
+                  "--text", "Confirm deploy?", "--wait-seconds", "0").json
+        self.assertTrue(r.get("escalated"))
+        late = a.run("delegate", "answer", r["escalation_id"], "Yes, deploy now").json
+        self.assertTrue(late["ok"], late)
+        self.assertIn("Resumed", late["reply"])
+        agy_log = Path(a.env["STUB_DIR"], "agy.log").read_text()
+        self.assertIn(sid, agy_log)
+        self.assertIn("--dangerously-skip-permissions", agy_log)
+
 
 class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
     def test_cross_machine_escalation_and_owner_reply_end_to_end(self):
