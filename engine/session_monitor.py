@@ -306,10 +306,13 @@ def check(ctx, owner):
                 ask_key, ask_text, controls, kind = _describe_ask(driver, source, row)
                 rec["last_activity_at"] = now_iso
                 rec["current_ask_key"] = ask_key
-                text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
-                route = {"kind": "desktop", "title": exact_name, "session_id": row.get("session_id") or "",
-                         "provider": provider} if source == "desktop" else None
-                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key, route=route)
+                if kind == "Question" and delegate.recently_escalated(ctx, provider, row.get("session_id")):
+                    rec["notified_ask"] = ask_key
+                else:
+                    text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
+                    route = {"kind": "desktop", "title": exact_name, "session_id": row.get("session_id") or "",
+                             "provider": provider} if source == "desktop" else None
+                    queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key, route=route)
             else:
                 rec.pop("current_ask_key", None)
                 summary, updated_at = _read_progress(driver, source, row)
@@ -332,10 +335,13 @@ def check(ctx, owner):
             ask_key, ask_text, controls, kind = _describe_ask(driver, source, row)
             rec["current_ask_key"] = ask_key
             if ask_key != prev.get("notified_ask"):
-                text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
-                route = {"kind": "desktop", "title": exact_name, "session_id": row.get("session_id") or "",
-                         "provider": provider} if source == "desktop" else None
-                queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key, route=route)
+                if kind == "Question" and delegate.recently_escalated(ctx, provider, row.get("session_id")):
+                    rec["notified_ask"] = ask_key
+                else:
+                    text = _alert_text(kind, name, ask_text, 500, _controls_hint(exact_name, controls))
+                    route = {"kind": "desktop", "title": exact_name, "session_id": row.get("session_id") or "",
+                             "provider": provider} if source == "desktop" else None
+                    queue_alert("ask:%s:%s" % (key, ask_key), text, key, "notified_ask", ask_key, route=route)
         elif state == "working":
             rec.pop("current_ask_key", None)
             summary, updated_at = _read_progress(driver, source, row)
@@ -523,9 +529,17 @@ def check(ctx, owner):
             prev_state = prev.get("state") if prev else None
             if state == "waiting":
                 if prev_state != "waiting" and rec.get("notified_state") != "waiting":
-                    text = _alert_text("Question", name, "Waiting for input on %s." % machine, 450)
-                    queue_alert("peer-wait:%s" % pkey, text, pkey, "notified_state", "waiting",
-                                update_bucket="peer_sessions")
+                    peer_escs = peer.get("open_escalations") or []
+                    already_escalated = any(
+                        isinstance(e, dict) and e.get("provider") == provider and e.get("title") == name
+                        for e in peer_escs
+                    )
+                    if already_escalated:
+                        rec["notified_state"] = "waiting"
+                    else:
+                        text = _alert_text("Question", name, "Waiting for input on %s." % machine, 450)
+                        queue_alert("peer-wait:%s" % pkey, text, pkey, "notified_state", "waiting",
+                                    update_bucket="peer_sessions")
             elif state == "working":
                 rec.pop("notified_done", None)
                 if prev_state != "working" and rec.get("notified_state") == "waiting":

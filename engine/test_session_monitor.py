@@ -484,6 +484,44 @@ class SessionMonitorTest(unittest.TestCase):
         self.assertTrue(self.chat.sent[-1]["text"].startswith("**Finished - demo-w-4689-release**"))
         self.assertIn("Finished on peer-b.", self.chat.sent[-1]["text"])
 
+    def test_escalated_question_suppresses_duplicate_monitor_alert_without_hiding_blocks_or_later_questions(self):
+        import json
+        esc_path = os.path.join(self.home, "escalations.json")
+        created = self.now.isoformat()
+        expires = (self.now + dt.timedelta(hours=1)).isoformat()
+        with open(esc_path, "w", encoding="utf-8") as fh:
+            json.dump({"items": {
+                "q2aa": {"id": "q2aa", "provider": "tool", "session_id": "s-esc", "title": "Escalated chat",
+                         "status": "open", "created_at": created, "expires_at": expires},
+                "q3bb": {"id": "q3bb", "provider": "tool", "session_id": "s-perm", "title": "Perm chat",
+                         "status": "open", "created_at": created, "expires_at": expires},
+                "q4cc": {"id": "q4cc", "provider": "tool", "session_id": "s-ans", "title": "Answered earlier",
+                         "status": "answered", "created_at": created, "expires_at": expires},
+            }}, fh)
+        q_drv = FakeDriver(ask={"kind": "question_dialog", "call_id": "q-1", "questions": [{"question": "Pick one?"}]})
+        p_drv = FakeDriver(ask={"kind": "permission_prompt", "tool": "Shell"})
+        self.drivers["tool"] = q_drv
+        self.obs = ([
+            ("tool", q_drv, "desktop", {"name": "Escalated chat", "session_id": "s-esc", "state": "waiting"}),
+            ("tool", p_drv, "desktop", {"name": "Perm chat", "session_id": "s-perm", "state": "waiting"}),
+            ("tool", q_drv, "desktop", {"name": "Answered earlier", "session_id": "s-ans", "state": "waiting"}),
+        ], [])
+        peers = [{"machine": "peer-b", "age_s": 5, "sessions": [
+            {"name": "Remote Q", "provider": "tool", "source": "desktop", "state": "waiting"},
+        ], "open_escalations": [
+            {"id": "q9zz", "provider": "tool", "title": "Remote Q", "created_at": created},
+        ], "unavailable": []}]
+        with patch.object(session_monitor.session_inventory, "peer_snapshots", return_value=(peers, False)), \
+             patch.object(session_monitor.delegate, "now_utc", return_value=self.now):
+            r = self.run_check(0)
+        # s-esc and peer Remote Q are suppressed; s-perm (Blocked) and s-ans (previous escalation already answered) alert.
+        self.assertEqual(r["sent"], 2)
+        texts = [m["text"] for m in self.chat.sent]
+        self.assertTrue(any(t.startswith("**Blocked - Perm chat**") for t in texts), texts)
+        self.assertTrue(any(t.startswith("**Question - Answered earlier**") for t in texts), texts)
+        self.assertFalse(any("Escalated chat" in t for t in texts), texts)
+        self.assertFalse(any("Remote Q" in t for t in texts), texts)
+
 
 if __name__ == "__main__":
     unittest.main()

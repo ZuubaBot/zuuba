@@ -46,7 +46,7 @@
           {
             "type": "command",
             "command": "\"/path/to/zuuba/drivers/antigravity/hooks/answer_hook.py\"",
-            "timeout": 240
+            "timeout": 1920
           }
         ]
       }
@@ -55,7 +55,7 @@
       {
         "type": "command",
         "command": "\"/path/to/zuuba/drivers/antigravity/hooks/answer_hook.py\"",
-        "timeout": 240
+        "timeout": 1920
       }
     ]
   }

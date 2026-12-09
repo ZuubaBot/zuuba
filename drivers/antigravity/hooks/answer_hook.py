@@ -117,7 +117,7 @@ def _call_zuuba(event_kind, session_id, title, cwd, payload):
             input=json.dumps(payload),
             capture_output=True,
             text=True,
-            timeout=225,
+            timeout=1890,
         )
         if proc.returncode != 0 or not proc.stdout.strip():
             return None

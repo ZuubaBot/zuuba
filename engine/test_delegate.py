@@ -500,6 +500,49 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
         self.assertFalse(late["ok"])
         self.assertIn("paste your answer directly in the app", late["reply"])
 
+    def test_default_wait_window_includes_swipe_hint_and_releases_when_delegate_turned_off(self):
+        self.assertEqual(delegate.DEFAULT_WAIT_SECONDS, 1800)
+        w = World(self)
+        a = stand_ins(w.machine("maca"))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        _make_eval_stub(
+            os.path.join(a.bin, "claude"),
+            {"action": "escalate", "summary": "Switch auth mode?", "options": ["Yes", "No"], "recommendation": "Yes"},
+            tool_kind="claude",
+        )
+        a.run("delegate", "on")
+
+        holder = {}
+
+        def run_wait():
+            holder["res"] = a.run(
+                "answer", "--provider", "antigravity", "--event", "dialog",
+                "--session-id", "release-on-off", "--title", "Auth change",
+                "--text", "Switch auth mode?", "--wait-seconds", "120",
+            ).json
+
+        t = threading.Thread(target=run_wait, daemon=True)
+        t.start()
+        try:
+            eid, notice = None, None
+            for _ in range(40):
+                escs = a.run("delegate", "status").json["open_escalations"]
+                found_msg = next((m["text"] for m in tg.messages if "<b>Question - Auth change</b>" in m.get("text", "")), None)
+                if escs and found_msg:
+                    eid, notice = escs[0]["id"], found_msg
+                    break
+                time.sleep(0.15)
+            self.assertIsNotNone(eid, "escalation was not registered in time")
+            self.assertIsNotNone(notice, "escalation message was not sent in time")
+            self.assertIn("swipe-reply here within 2 min", notice)
+        finally:
+            # Turning delegation off releases the waiting hook promptly so the app dialog opens locally.
+            a.run("delegate", "off")
+            t.join(timeout=5)
+        self.assertFalse(t.is_alive(), "live wait did not release after delegate off")
+        self.assertEqual((holder["res"]["action"], holder["res"].get("escalated")), ("pass", True))
+
     def test_late_reply_resumes_antigravity_cli_store_conversation(self):
         w = World(self)
         a = with_all_tools(stand_ins(w.machine("maca")))

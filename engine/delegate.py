@@ -41,7 +41,7 @@ DEFAULT_IDLE_MINUTES = 5
 MAX_CONSECUTIVE_ANSWERS = 3
 LOOP_WINDOW_SECONDS = 600
 ESCALATION_TTL_SECONDS = 3600
-DEFAULT_WAIT_SECONDS = 150
+DEFAULT_WAIT_SECONDS = 1800
 RETURN_IDLE_SECONDS = 5
 MAX_OPEN_ESCALATIONS = 10
 MAX_INBOX_REPLIES = 10
@@ -424,6 +424,24 @@ def open_escalations_metadata(ctx):
 
 def has_open_escalations(ctx):
     return bool(open_escalations_metadata(ctx))
+
+
+def recently_escalated(ctx, provider, session_id, within_seconds=600):
+    """True when `delegate` holds an open (or recently closed) escalation for this session."""
+    if not provider or not session_id:
+        return False
+    now = now_utc()
+    for rec in _load_escalations(ctx).values():
+        if rec.get("provider") != provider or rec.get("session_id") != session_id:
+            continue
+        status = rec.get("status")
+        if status == "open":
+            return True
+        if status == "closed":
+            created = _parse_iso(rec.get("created_at"))
+            if created and 0 <= (now - created).total_seconds() <= within_seconds:
+                return True
+    return False
 
 
 def _refresh_checkin(ctx):
@@ -891,7 +909,10 @@ def _wait_for_owner_reply(ctx, eid, mode, wait_seconds):
         local = _consume_local_reply(ctx, eid)
         if local:
             return local["text"].strip(), local.get("source") != "local"
-        if mode == "auto" and hasattr(ctx.mach, "idle_seconds"):
+        cur_mode = load_state(ctx, fetch=False).get("mode") or mode
+        if cur_mode == "off":
+            return None, False
+        if cur_mode == "auto" and hasattr(ctx.mach, "idle_seconds"):
             try:
                 idle_s = ctx.mach.idle_seconds()
                 if idle_s is not None and idle_s < RETURN_IDLE_SECONDS:
@@ -899,7 +920,7 @@ def _wait_for_owner_reply(ctx, eid, mode, wait_seconds):
             except (OSError, RuntimeError):
                 pass
         now_m = time.monotonic()
-        if now_m - last_remote_poll >= 8.0:
+        if now_m - last_remote_poll >= 5.0:
             last_remote_poll = now_m
             remote = _pull_remote_reply(ctx, eid=eid)
             if remote:
@@ -983,7 +1004,10 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
             sections.append("\n".join(choices))
         if rec:
             sections.append("**Recommendation**\n" + rec[:250])
-        sections.append("**Reply here**\n`answer %s <your answer>`" % eid)
+        reply_hint = "`answer %s <your answer>`" % eid
+        if wait_seconds >= 60:
+            reply_hint += " (or swipe-reply here within %d min)" % max(1, int(wait_seconds // 60))
+        sections.append("**Reply here**\n" + reply_hint)
         sent = ctx.chat.send(session_message("Question", shown_title, "\n\n".join(sections)), owner, ctx.chat_dir)
         if isinstance(sent, dict) and sent.get("sent"):
             record_chat_route(ctx, sent["sent"], {"kind": "escalation", "id": eid, "title": shown_title,

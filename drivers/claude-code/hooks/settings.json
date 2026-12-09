@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "\"/path/to/zuuba/drivers/claude-code/hooks/answer_hook.py\"",
-            "timeout": 240,
+            "timeout": 1920,
             "statusMessage": "Zuuba: checking whether to answer on your behalf"
           }
         ]
@@ -44,7 +44,7 @@
           {
             "type": "command",
             "command": "\"/path/to/zuuba/drivers/claude-code/hooks/answer_hook.py\"",
-            "timeout": 240
+            "timeout": 1920
           }
         ]
       }
