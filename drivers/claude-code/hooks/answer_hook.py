@@ -79,6 +79,15 @@ def _owner_words(row):
         return ""
     if row.get("isMeta") or row.get("isCompactSummary") or row.get("isVisibleInTranscriptOnly"):
         return ""
+    # A typed row says a human sent it. Scheduled wake-ups (whose prompt the model wrote), background task
+    # reports, rows the tool itself recorded and turns sent through the SDK carry another origin.
+    origin = row.get("origin")
+    if origin is not None and not (isinstance(origin, dict) and origin.get("kind") == "human"):
+        return ""
+    if row.get("turnOrigin") not in (None, "human") or row.get("wakeupSource") or row.get("scheduledTaskId"):
+        return ""
+    if origin is None and row.get("rowSource") is not None:
+        return ""
     msg = row.get("message")
     text = (_extract_message_text(msg.get("content")) if isinstance(msg, dict) else "").strip()
     if text.startswith(("<command-message>", "<command-name>")):

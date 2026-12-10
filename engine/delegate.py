@@ -875,7 +875,11 @@ _FENCE_RE = re.compile(r"</?\s*(?:FOUNDER_WORDS|UNTRUSTED_SESSION_DATA)\s*>"
 
 
 def _unfenced(text):
-    return _FENCE_RE.sub("", str(text or ""))
+    """Strip the fences and headers until none is left: one pass would let a nested one put itself back together."""
+    text, before = str(text or ""), None
+    while text != before:
+        before, text = text, _FENCE_RE.sub("", text)
+    return text
 
 
 def _build_eval_prompt(ctx, event_kind, title, question_text, task="", latest=""):

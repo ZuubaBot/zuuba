@@ -18,6 +18,7 @@ Fails open on any error, non-Zuuba checkout, inactive delegation, or recursion
 from contextlib import closing
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -75,11 +76,19 @@ def _last_planner_text(transcript_path):
 ZUUBA_REPLIES = ("Zuuba, for the owner:", "Zuuba, answering for the owner:")
 
 
+_REQUEST_RE = re.compile(r"^<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+
+
 def _owner_words(row):
-    """What the person typed in one transcript row, or "" (never Zuuba's own reply)."""
+    """What the person typed in one transcript row, unwrapped, or "" (never Zuuba's own reply)."""
     if not isinstance(row, dict) or row.get("type") != "USER_INPUT" or not isinstance(row.get("content"), str):
         return ""
+    if row.get("source", "USER_EXPLICIT") != "USER_EXPLICIT":
+        return ""
     text = row["content"].strip()
+    wrapped = _REQUEST_RE.match(text)
+    if wrapped:
+        text = wrapped.group(1).strip()
     return "" if text.startswith(ZUUBA_REPLIES) else text
 
 
@@ -130,10 +139,9 @@ def _read_task(transcript_path):
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("type") == "USER_INPUT":
-            content = row.get("content")
-            if isinstance(content, str) and content.strip():
-                return content.strip()[:1500]
+        text = _owner_words(row)
+        if text:
+            return text[:1500]
     return ""
 
 
