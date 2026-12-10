@@ -7,12 +7,13 @@ compare-and-swap. Two machines can never both win.
 
 Nothing here touches a working tree or a branch.
 
-Orders and their results (orders.py) are written with swap() instead: the new
-value is a commit with no parent, and origin takes it only while the ref still
-holds the value it was read at. That is a compare-and-swap too, and the ref
-keeps no history. What orders.py writes there is sealed (seal.py), ciphertext
-only: a code host may keep a replaced commit fetchable by its id, and the seal
-is what keeps that unreadable.
+Orders and their results (orders.py), and the owner's replies to another
+machine (delegate.py), are written with swap() instead: the new value is a
+commit with no parent, and origin takes it only while the ref still holds the
+value it was read at. That is a compare-and-swap too, and the ref keeps no
+history. What is written there is sealed (seal.py), ciphertext only: a code
+host may keep a replaced commit fetchable by its id, and the seal is what
+keeps that unreadable.
 """
 
 import json
@@ -128,17 +129,7 @@ def check_in(root, name, data):
     return p.returncode == 0
 
 
-def read_inbox(root, name):
-    """(sha, dict) for one machine's ephemeral owner-reply inbox ref."""
-    return read(root, INBOX_PREFIX + name)
-
-
-def write_inbox(root, name, parent, data):
-    """Compare-and-swap update to one machine's ephemeral owner-reply inbox ref."""
-    return write(root, INBOX_PREFIX + name, parent, data)
-
-
-# --- refs that keep no history: orders and results ---------------------------------
+# --- refs that keep no history: orders, results and owner replies ---------------------
 
 PEEK_TIMEOUT_S = 20     # the longest one look at a ref may take
 NET_TIMEOUT_S = 60      # the longest any other call to origin for orders may take
@@ -220,3 +211,13 @@ def read_results(root, name, timeout=None):
 def write_results(root, name, expected, data, timeout=None):
     """Compare-and-swap update to one machine's results ref."""
     return swap(root, RESULTS_PREFIX + name, expected, data, timeout)
+
+
+def read_inbox(root, name, timeout=None):
+    """(sha, dict) for one machine's owner-reply inbox ref, as sealed by delegate.py."""
+    return read_swapped(root, INBOX_PREFIX + name, timeout)
+
+
+def write_inbox(root, name, expected, data, timeout=None):
+    """Compare-and-swap update to one machine's owner-reply inbox ref."""
+    return swap(root, INBOX_PREFIX + name, expected, data, timeout)

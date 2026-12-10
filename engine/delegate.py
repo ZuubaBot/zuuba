@@ -33,8 +33,10 @@ import re
 import secrets
 import time
 
+import orders
 import providers
 import refs
+import seal
 import session_inventory
 import shared
 import spend
@@ -63,6 +65,8 @@ HOOK_LIMIT_SECONDS = 1860
 CHECKIN_MARGIN_SECONDS = 60
 MAX_OPEN_ESCALATIONS = 10
 MAX_INBOX_REPLIES = 10
+# No call to origin for the inbox starts with less than this left before the watch must be done.
+INBOX_MIN_LEFT_S = 10
 
 _CODE_BLOCK_RE = re.compile(r"```.*?```", re.S)
 _URL_RE = re.compile(r"https?://\S+", re.I)
@@ -616,20 +620,76 @@ def _deliver_to_existing_session(ctx, esc, text):
     )
 
 
+# --- owner replies between machines: sealed on refs/zuuba/inbox/<machine> ---------
+# Sealed as orders are (orders.py, seal.py), with the same key and bound to the
+# ref, so a reply copied to another machine's inbox does not open there.
+
+def _inbox_ref(machine):
+    return refs.INBOX_PREFIX + _ref_safe(machine)
+
+
+def _inbox_net(ctx):
+    """How long one call to origin for the inbox may take: as long as one for
+    orders, never past the time this watch has left. Raises RuntimeError when
+    too little is left to start one."""
+    left = orders.time_left(ctx)
+    if left is not None and left < INBOX_MIN_LEFT_S:
+        raise RuntimeError("this watch ends in a few seconds; send it again in a minute")
+    return orders._net(ctx)
+
+
+def _inbox_unopened(ctx, ref, sha, why):
+    """Log, once for each document, an inbox document that does not open: its
+    ref, commit and the reason, never what it holds."""
+    path = ctx.path("inbox.json")
+    if read_json(path).get("unopened") == sha:
+        return
+    import failover   # it imports this module: imported here, not at the top
+
+    failover.log_watch(ctx, {"at": now_utc().isoformat(), "unopened": ref, "sha": sha,
+                             "note": "dropped, never delivered: %s" % why})
+    _write_private_json(path, {"unopened": sha})
+
+
+def _read_inbox(ctx, k, machine):
+    """(sha, replies) on one machine's inbox. A document that does not open
+    (unsealed, another key, changed, or sealed for another inbox) holds no
+    replies: nothing in it is delivered, and the next reply queued replaces it.
+    Raises RuntimeError."""
+    ref = _inbox_ref(machine)
+    sha, doc = refs.read_inbox(ctx.checkout, _ref_safe(machine), _inbox_net(ctx))
+    if doc is None:
+        return sha, []
+    try:
+        data = seal.unseal(k, ref, doc)
+    except seal.Unopened as why:
+        _inbox_unopened(ctx, ref, sha, why)
+        return sha, []
+    replies = data.get("replies")
+    return sha, [r for r in replies if isinstance(r, dict)] if isinstance(replies, list) else []
+
+
+def _write_inbox(ctx, k, machine, expected, replies):
+    """Compare-and-swap, sealed for this inbox. Raises RuntimeError."""
+    return refs.write_inbox(ctx.checkout, _ref_safe(machine), expected,
+                            seal.seal(k, _inbox_ref(machine), {"replies": replies[-MAX_INBOX_REPLIES:]}),
+                            _inbox_net(ctx))
+
+
 def _pull_remote_reply(ctx, eid=None):
-    """Read and consume pending cross-machine replies addressed to this machine."""
+    """Read and consume pending cross-machine replies addressed to this machine.
+    A machine without the chat channel's secret cannot open them and takes none."""
     paired = ctx.chat.owner(ctx.chat_dir)
     if not paired:
         return []
+    k = orders.key(ctx)
+    if not k:
+        return []
     paired = str(paired)
-    machine_ref = _ref_safe(ctx.name)
     try:
-        sha, data = refs.read_inbox(ctx.checkout, machine_ref)
+        sha, raw_replies = _read_inbox(ctx, k, ctx.name)
     except RuntimeError:
         return []
-    if not isinstance(data, dict):
-        return []
-    raw_replies = data.get("replies") if isinstance(data.get("replies"), list) else []
     if not raw_replies:
         return []
     now = now_utc()
@@ -656,8 +716,10 @@ def _pull_remote_reply(ctx, eid=None):
         else:
             remaining.append(item)
     if matched or len(remaining) != len(raw_replies):
-        new_data = {"replies": remaining[-MAX_INBOX_REPLIES:]}
-        if not refs.write_inbox(ctx.checkout, machine_ref, sha, new_data):
+        try:
+            if not _write_inbox(ctx, k, ctx.name, sha, remaining):
+                return []
+        except RuntimeError:
             return []
     return matched
 
@@ -701,12 +763,14 @@ def service_remote_inbox(ctx):
 
 
 def _queue_remote_reply(ctx, target_machine, eid, owner, text):
-    machine_ref = _ref_safe(target_machine)
+    """Raises RuntimeError when the reply cannot be sealed here or origin cannot be reached in time."""
+    k = orders.key(ctx)
+    if not k:
+        raise RuntimeError(orders.no_key(ctx))
     now = now_utc()
     entry = {"id": eid, "owner": str(owner), "text": text, "at": now.isoformat()}
     for _attempt in range(5):
-        sha, data = refs.read_inbox(ctx.checkout, machine_ref)
-        existing = data.get("replies") if isinstance(data, dict) and isinstance(data.get("replies"), list) else []
+        sha, existing = _read_inbox(ctx, k, target_machine)
         kept = []
         for item in existing:
             if not isinstance(item, dict):
@@ -718,7 +782,7 @@ def _queue_remote_reply(ctx, target_machine, eid, owner, text):
                 continue
             kept.append(item)
         kept.append(entry)
-        if refs.write_inbox(ctx.checkout, machine_ref, sha, {"replies": kept[-MAX_INBOX_REPLIES:]}):
+        if _write_inbox(ctx, k, target_machine, sha, kept):
             return True
     return False
 
