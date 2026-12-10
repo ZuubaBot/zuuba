@@ -65,7 +65,8 @@ ENGINE_TIMEOUT_S = 120      # the longest one engine command may run for an orde
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zuuba.py")
 ORDER_ID = re.compile(r"^[a-z0-9]{1,24}$")
 ACK_PAIR = re.compile(r"^[A-Za-z0-9][^\s=]*=\S+$")
-# Where this machine keeps things: never in an answer, at any depth.
+# Where this machine keeps things: never in an answer, at any depth, when the
+# value is text or a list (a count under one of these names stays).
 PATH_KEYS = frozenset(("cwd", "brief", "path", "paths", "checkout", "home", "tree", "trees", "worktree", "worktrees",
                        "merge_tree"))
 # Values handed back exactly as they are (an ack, a session's title): never rewritten.
@@ -96,10 +97,19 @@ def _private_write(path, data):
 
 
 def time_left(ctx):
-    """Seconds before this watch must be done (cmd_watch sets `listen_until`),
-    or None when nothing is waiting on it."""
+    """Seconds before this watch must be done, or None when nothing is waiting
+    on it. cmd_watch sets `listen_until` once its own pass is over, for the
+    listening between passes: that pass itself takes every order."""
     until = getattr(ctx, "listen_until", None)
     return None if until is None else until - time.monotonic()
+
+
+def _net(ctx, ceiling=None):
+    """How long one call to origin may take: `ceiling` (refs.NET_TIMEOUT_S when
+    not given), and never past the time this watch has left."""
+    ceiling = ceiling or refs.NET_TIMEOUT_S
+    left = time_left(ctx)
+    return ceiling if left is None else max(1, min(ceiling, int(left) - 5))
 
 
 # --- the seal ---------------------------------------------------------------------
@@ -131,24 +141,24 @@ def _unseal(k, ref, doc):
 
 def read_orders(ctx, k, machine):
     """(sha, data, opened) of one machine's orders ref. Raises RuntimeError."""
-    sha, doc = refs.read_orders(ctx.checkout, ref_name(machine))
+    sha, doc = refs.read_orders(ctx.checkout, ref_name(machine), _net(ctx))
     return (sha,) + _unseal(k, refs.ORDERS_PREFIX + ref_name(machine), doc)
 
 
 def read_results(ctx, k, machine):
     """(sha, data, opened) of one machine's results ref. Raises RuntimeError."""
-    sha, doc = refs.read_results(ctx.checkout, ref_name(machine))
+    sha, doc = refs.read_results(ctx.checkout, ref_name(machine), _net(ctx))
     return (sha,) + _unseal(k, refs.RESULTS_PREFIX + ref_name(machine), doc)
 
 
 def _write_orders(ctx, k, machine, expected, data):
     return refs.write_orders(ctx.checkout, ref_name(machine), expected,
-                             seal.seal(k, refs.ORDERS_PREFIX + ref_name(machine), data))
+                             seal.seal(k, refs.ORDERS_PREFIX + ref_name(machine), data), _net(ctx))
 
 
 def _write_results(ctx, k, machine, expected, data):
     return refs.write_results(ctx.checkout, ref_name(machine), expected,
-                              seal.seal(k, refs.RESULTS_PREFIX + ref_name(machine), data))
+                              seal.seal(k, refs.RESULTS_PREFIX + ref_name(machine), data), _net(ctx))
 
 
 def holds_lease(ctx, lease):
@@ -167,7 +177,7 @@ def find_result(data, oid):
 def _install_of(ctx, machine):
     """The install that checked in as `machine` most recently, within the takeover time."""
     now, best = now_utc(), None
-    for row in refs.fetch_checkins(ctx.checkout):
+    for row in refs.fetch_checkins(ctx.checkout, _net(ctx)):
         age = _age_s(row.get("at"), now)
         if row.get("host") == machine and age < ctx.stale_s and (best is None or age < best[0]):
             best = (age, row.get("install_id"))
@@ -184,7 +194,7 @@ def post(ctx, machine, op, args):
     k = key(ctx)
     if not k:
         return {"ok": False, "error": no_key(ctx)}
-    _, lease = refs.read(ctx.checkout, refs.LEASE)
+    _, lease = refs.read(ctx.checkout, refs.LEASE, _net(ctx))
     if not holds_lease(ctx, lease):
         return {"ok": False, "error": "only the machine running Zuuba gives orders to another machine, and %s does "
                                       "not (the lease is with %s)" % (ctx.name, (lease or {}).get("holder") or "nobody")}
@@ -229,7 +239,7 @@ def wait_result(ctx, machine, oid, wait_s):
             return None
         time.sleep(min(POLL_S, remaining))
         try:
-            sha = refs.peek(ctx.checkout, ref)
+            sha = refs.peek(ctx.checkout, ref, _net(ctx, refs.PEEK_TIMEOUT_S))
             if sha and sha != seen:
                 seen = sha
                 hit = find_result(read_results(ctx, k, machine)[1], oid)
@@ -324,9 +334,14 @@ def confirmed_controls(ctx):
         hit = find_result(posted[machine][0], oid) if posted[machine] else None
         waiting = posted[machine] and any(isinstance(o, dict) and o.get("id") == oid
                                           for o in posted[machine][1].get("orders") or [])
+        # Past this age the order is refused wherever it is taken, whatever the two clocks say.
+        expired = posted[machine] and _age_s(rec.get("at"), now) >= EXPIRY_S + FUTURE_S
         if hit:
             lines.append(describe_control(machine, hit))
-        elif posted[machine] and not waiting and _age_s(rec.get("at"), now) >= EXPIRY_S + FUTURE_S:
+        elif expired and waiting:
+            lines.append('%s has not taken it: its watcher is not running, so your %s for "%s" was not done there.'
+                         % (machine, rec.get("action"), rec.get("title")))
+        elif expired:
             lines.append('%s never answered your %s for "%s": no answer was found, so check that session there.'
                          % (machine, rec.get("action"), rec.get("title")))
         else:
@@ -388,7 +403,8 @@ def _left_unopened(ctx, ref, sha):
 
 def _engine(ctx, *argv):
     """Run one engine command here, as the watcher's own subprocess: its JSON
-    answer. It never runs past the time this watch has left."""
+    answer. It runs for at most ENGINE_TIMEOUT_S, and between passes never past
+    the time the watch has left."""
     timeout = ENGINE_TIMEOUT_S
     left = time_left(ctx)
     if left is not None:
@@ -490,7 +506,8 @@ def _scrub(text):
 def _no_paths(value, key=None):
     """An answer without this machine's local paths in it, at any depth."""
     if isinstance(value, dict):
-        return {k: _no_paths(v, k) for k, v in value.items() if k not in PATH_KEYS}
+        return {k: _no_paths(v, k) for k, v in value.items()
+                if not (k in PATH_KEYS and isinstance(v, (str, list)))}
     if isinstance(value, list):
         return [_no_paths(v, key) for v in value]
     if isinstance(value, str) and key not in EXACT_KEYS:
@@ -591,7 +608,7 @@ def _service(ctx, lease):
     me = ref_name(ctx.name)
     k = key(ctx)
     if not k:
-        if refs.peek(ctx.checkout, refs.ORDERS_PREFIX + me) is None:
+        if refs.peek(ctx.checkout, refs.ORDERS_PREFIX + me, _net(ctx, refs.PEEK_TIMEOUT_S)) is None:
             return {"ok": True, "taken": []}
         return {"ok": False, "error": no_key(ctx)}
     sha, data, opened = read_orders(ctx, k, me)
@@ -602,7 +619,7 @@ def _service(ctx, lease):
     if not orders:
         return {"ok": True, "taken": []}
     if lease is None:
-        _, lease = refs.read(ctx.checkout, refs.LEASE)
+        _, lease = refs.read(ctx.checkout, refs.LEASE, _net(ctx))
     mine = ctx.state().get("install_id")
     now = now_utc()
     book = _book(ctx)
@@ -621,7 +638,7 @@ def _service(ctx, lease):
             else:
                 left = time_left(ctx)
                 if left is not None and left < MIN_ORDER_S:
-                    deferred = True   # too close to the end of this watch: the next one takes it
+                    deferred = True   # listening, too close to the next watch: that one takes it
                     continue
                 done[oid] = {"at": now.isoformat(), "result": None}
                 _save_book(ctx, book)   # before it runs: a watcher stopped mid-way never runs it again
@@ -699,7 +716,7 @@ class Listener:
             return None
         self.next_at = time.monotonic() + LISTEN_S
         try:
-            sha = refs.peek(self.ctx.checkout, self.ref)
+            sha = refs.peek(self.ctx.checkout, self.ref, _net(self.ctx, refs.PEEK_TIMEOUT_S))
         except RuntimeError:
             return None
         return sha if sha and sha != self.sha else None

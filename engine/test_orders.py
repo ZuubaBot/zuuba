@@ -7,23 +7,31 @@ does not open is never carried out or answered; a machine without the secret
 neither posts nor serves; only the lease holder's own install posts, and only
 to another machine that checked in, naming that machine's install; the watcher
 refuses an order whose sender, install or term no longer match the lease, or
-that is over 15 minutes old, and leaves alone one for another install under its
-name; each order runs at most once, even when the watcher stops before taking
-it off the ref; at most 20 orders wait and 20 answers are kept; no answer
-carries a local path, at any depth; `remote` waits for the answer or says the
-order is queued; each stand-by pass posts what waits there, and `remote ...
-pending --cached` reads it with no order sent; between passes the listener
-looks without the watch lock, retries a pass that failed, and never runs an
-order past the time the watch has left.
+that is over 15 minutes old or dated over 5 minutes ahead, and leaves alone one
+for another install under its name; each order runs at most once, even when the
+watcher stops before taking it off the ref; at most 20 orders wait and 20
+answers are kept, and a message over 8 KB is refused where it is posted; no
+answer carries a local path, at any depth (a count under a path's name stays);
+`remote` waits for the answer or says the order is queued; each stand-by pass
+posts what waits there, and `remote ... pending --cached` reads it with no
+order sent; the watch's own pass takes every order however short the watch;
+between passes the listener looks without the watch lock, retries a pass that
+failed, leaves an order that comes near its deadline for the next pass, and
+never runs an order, waits, or calls origin past the time the watch has left;
+no call to origin for orders waits past its own time limit; a session command
+never taken says the watcher there is not running.
 
 Machines are clones of one bare origin (testkit.World); ZUUBA_TEST_NOW moves the clock.
 
   python3 -m unittest discover -s engine -p 'test_*.py'
 """
 
+import datetime as dt
 import fcntl
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,6 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import context  # noqa: E402
 import failover  # noqa: E402
 import orders  # noqa: E402
+import refs  # noqa: E402
 import seal  # noqa: E402
 import testkit as k  # noqa: E402
 from testkit import T0, World, git, plus  # noqa: E402
@@ -271,11 +280,32 @@ class CarryOut(unittest.TestCase):
         answer = find(opened(w, RESULTS), oid)["answer"]
         self.assertEqual([wk["name"] for wk in answer["load"]["workers"]], ["demo-w-5-p"])
         self.assertNotIn("cwd", answer["load"]["workers"][0])
+        self.assertEqual(answer["load"]["worktrees"], 0)                             # a count, not a path: kept
         self.assertNotIn(b.dir, json.dumps(opened(w, RESULTS)))
         # Text that names a path keeps only its last part.
         cut = orders.fit({"ok": False, "error": 'File "%s/engine/zuuba.py", line 3: see https://x.org/a/b' % b.dir},
                          orders.MAX_ANSWER)
         self.assertEqual(cut["error"], 'File ".../zuuba.py", line 3: see https://x.org/a/b')
+
+    def test_a_watch_every_minute_takes_every_order_on_its_own_pass(self):
+        w, a, b = pair(self, **{"machines.watch_minutes": 1})   # 20 s left to listen: less than an order is given
+        oid = a.at(plus(2), "remote", "macb", "spawn", "demo-w-1-m", "--brief", a.brief(), "--wait", "0").json["id"]
+        sb = b.at(plus(3))
+        self.assertEqual(sb.json["orders"], {"ok": True, "taken": [{"id": oid, "op": "spawn", "ok": True}]}, sb)
+        self.assertEqual(len(started(b, "demo-w-1-m")), 1)
+        self.assertEqual(opened(w, ORDERS)["orders"], [])
+
+    def test_an_order_dated_more_than_5_minutes_ahead_is_refused(self):
+        now = orders.now_utc()
+        lease = {"holder": "maca", "holder_install": "i-a", "term": 3}
+
+        def dated(minutes):
+            return {"id": "o1", "op": "load", "from": "maca", "install": "i-a", "term": 3,
+                    "at": (now + dt.timedelta(minutes=minutes)).isoformat()}
+        self.assertIsNone(orders.refusal(dated(4), lease, now))                     # two clocks a little apart
+        self.assertRegex(orders.refusal(dated(6), lease, now), "taken within 15 min or not at all")
+        self.assertIsNone(orders.refusal(dated(-14), lease, now))
+        self.assertRegex(orders.refusal(dated(-16), lease, now), "taken within 15 min or not at all")
 
     def test_an_order_from_a_machine_that_no_longer_holds_the_lease_or_from_another_install_is_refused(self):
         w, a, b = pair(self)
@@ -440,6 +470,149 @@ class Listening(unittest.TestCase):
         ctx = SimpleNamespace(name="macb")
         with patch.object(orders, "execute", side_effect=TypeError("boom")):
             self.assertEqual(orders._execute(ctx, {"op": "spawn"}), {"ok": False, "error": "spawn failed on macb: boom"})
+        # And whatever goes wrong in the rest of a pass is the pass's answer, never the end of the watch.
+        with patch.object(orders, "_service", side_effect=KeyError("/Users/someone/repo/engine/orders.py")):
+            self.assertEqual(orders.service(ctx), {"ok": False, "error": "'.../orders.py'"})
+
+    def test_the_watch_pass_takes_every_order_and_only_the_listen_loop_leaves_one_near_its_deadline(self):
+        ctx = self.ctx()
+        ctx.__dict__.update(home=ctx.checkout, stale_s=900, profile={"machines": {"watch_minutes": 1}},
+                            answer=lambda r: r, state=lambda: {"install_id": "i-b"})
+        lease = {"holder": "maca", "holder_install": "i-a", "term": 3}
+
+        def posted(oid):
+            return ("s-" + oid, {"orders": [{"id": oid, "op": "load", "args": {}, "from": "maca", "install": "i-a",
+                                             "term": 3, "at": orders.now_utc().isoformat(), "to": "macb",
+                                             "to_install": "i-b"}]}, True)
+        ran, passes = [], {}
+
+        def watch_once(ctx, dry_run=False):
+            passes["watch"] = orders.service(ctx, lease)
+            return {"ok": True, "action": "stand-by"}
+
+        def listen(ctx, deadline, listener):
+            passes["listen"] = listener.serve("s-o2")
+            passes["seen"] = listener.sha
+        with patch.object(orders, "key", return_value=b"k" * 32), \
+                patch.object(orders, "read_orders", side_effect=[posted("o1"), posted("o2")]), \
+                patch.object(orders.refs, "read", return_value=("l1", lease)), \
+                patch.object(orders, "_execute", side_effect=lambda c, o: ran.append(o["id"]) or {"ok": True}), \
+                patch.object(orders, "_publish", return_value=True), patch.object(orders, "_remove", return_value=True), \
+                patch.object(failover, "watch_once", side_effect=watch_once), patch.object(failover, "out"), \
+                patch.object(failover.delegate, "has_open_escalations", return_value=False), \
+                patch.object(failover, "listen_for_orders", side_effect=listen):
+            failover.cmd_watch(ctx, SimpleNamespace(dry_run=False, listen=True))
+        # A watch every minute leaves 20 s to listen, less than an order is given: its own pass still takes it.
+        self.assertEqual(ran, ["o1"])
+        self.assertEqual(passes["watch"], {"ok": True, "taken": [{"id": "o1", "op": "load", "ok": True}]})
+        self.assertEqual(passes["listen"], {"ok": True, "taken": [], "deferred": True})   # left for the next pass
+        self.assertIsNone(passes["seen"])                                                   # and looked at again
+
+    def test_between_passes_every_call_to_origin_is_held_to_the_time_left(self):
+        ctx = self.ctx()
+        ctx.__dict__.update(stale_s=900, state=lambda: {"install_id": "i-b"}, listen_until=time.monotonic() + 40)
+        key = b"k" * 32
+        lease = {"holder": "macb", "holder_install": "i-b", "term": 3}
+        theirs = {"id": "o1", "op": "load", "args": {}, "from": "macb", "install": "i-b", "term": 3,
+                  "at": orders.now_utc().isoformat(), "to": "macb", "to_install": "i-b"}
+        given = []
+
+        def took(name, answer):
+            def call(*args):
+                given.append((name, args[-1]))
+                return answer
+            return call
+        with patch.object(orders, "key", return_value=key), patch.object(orders, "LISTEN_S", 0), \
+                patch.object(orders, "_execute", return_value={"ok": True}), \
+                patch.multiple(orders.refs, peek=took("peek", "s1"), read=took("read", ("l1", lease)),
+                               read_orders=took("read_orders", ("s1", seal.seal(key, ORDERS, {"orders": [theirs]}))),
+                               read_results=took("read_results", (None, None)),
+                               write_orders=took("write_orders", True), write_results=took("write_results", True),
+                               fetch_checkins=took("fetch_checkins", [{"host": "macc", "install_id": "i-c",
+                                                                       "at": orders.now_utc().isoformat()}])):
+            self.assertEqual(orders.service(ctx)["taken"], [{"id": "o1", "op": "load", "ok": True}])
+            self.assertTrue(orders.post(ctx, "macc", "load", {})["ok"])
+            self.assertIsNone(orders.wait_result(ctx, "macc", "o9", 0.3))
+            orders.Listener(ctx).moved()
+        self.assertEqual({name for name, _ in given}, {"peek", "read", "read_orders", "read_results", "write_orders",
+                                                       "write_results", "fetch_checkins"})
+        for name, timeout in given:
+            self.assertIsInstance(timeout, int, name)
+            self.assertLessEqual(timeout, 35, name)
+        ctx.listen_until = None                     # the watch's own pass: each call's own limit, not the time left
+        self.assertEqual((orders._net(ctx), orders._net(ctx, refs.PEEK_TIMEOUT_S)),
+                         (refs.NET_TIMEOUT_S, refs.PEEK_TIMEOUT_S))
+
+    def test_a_session_command_never_taken_says_the_watcher_there_is_not_running(self):
+        ctx = self.ctx()
+        now = orders.now_utc()
+
+        def sent_ago(minutes, action, title):
+            return {"machine": "macb", "title": title, "action": action,
+                    "at": (now - dt.timedelta(minutes=minutes)).isoformat()}
+        orders._private_write(ctx.path("orders-sent.json"), {
+            "owait1": sent_ago(21, "stop", "Fix login"),     # still waiting on its ref
+            "ogone1": sent_ago(21, "send", "Ship it"),       # off the ref, with no answer
+            "onew1": sent_ago(2, "send", "Too soon")})       # still waiting, and young
+        with patch.object(orders, "key", return_value=b"k" * 32), \
+                patch.object(orders, "read_results", return_value=("r1", {"results": []}, True)), \
+                patch.object(orders, "read_orders", return_value=("s1", {"orders": [{"id": "owait1"}, {"id": "onew1"}]},
+                                                                  True)):
+            lines = orders.confirmed_controls(ctx)
+        self.assertEqual(sorted(lines), [
+            'macb has not taken it: its watcher is not running, so your stop for "Fix login" was not done there.',
+            'macb never answered your send for "Ship it": no answer was found, so check that session there.'])
+        with open(ctx.path("orders-sent.json")) as fh:
+            self.assertEqual(list(json.load(fh)), ["onew1"])                         # each said once
+
+    def test_a_message_or_session_command_over_8_kb_is_refused_where_it_is_posted(self):
+        ctx, cap = SimpleNamespace(slug="demo"), orders.MAX_TEXT
+        for op, words, message in (("resume", ["demo-w-1-x"], "x" * (cap + 1)),
+                                   ("desktop", ["session", "send", "Ship it", "x" * cap], None)):
+            with patch("sys.stdout", new_callable=io.StringIO) as said, self.assertRaises(SystemExit) as stopped:
+                orders._cli_args(ctx, SimpleNamespace(op=op, args=words, message=message))
+            self.assertEqual(stopped.exception.code, 2, op)
+            self.assertRegex(said.getvalue(), "longer than the 8 KB one order may carry")
+        at_cap = orders._cli_args(ctx, SimpleNamespace(op="resume", args=["demo-w-1-x"], message="x" * cap))
+        self.assertEqual(len(at_cap["message"]), cap)
+
+    def test_posting_what_waits_keeps_the_orders_the_book_took_meanwhile(self):
+        ctx = self.ctx()
+
+        def meanwhile(*args, **kwargs):
+            orders._save_book(ctx, {"done": {"o1": {"at": orders.now_utc().isoformat(), "result": None}}})
+            return True
+        with patch.object(orders, "key", return_value=b"k" * 32), \
+                patch.object(orders, "_engine", return_value={"ok": True, "waiting": []}), \
+                patch.object(orders, "_publish", side_effect=meanwhile):
+            self.assertEqual(orders.publish_pending(ctx), "posted")
+        book = orders._book(ctx)
+        self.assertEqual((list(book["done"]), bool(book["pending_digest"])), (["o1"], True))
+
+
+class Origin(unittest.TestCase):
+    def test_no_call_to_origin_for_orders_waits_past_its_time(self):
+        w = World(self)
+        a = w.machine("maca", install=False)
+        self.assertTrue(refs.swap(a.repo, ORDERS, None, {"x": 1}))
+        self.assertTrue(refs.write(a.repo, refs.LEASE, None, {"holder": "maca"}))
+        sha = refs.peek(a.repo, ORDERS)
+        stub = k.tmp(self, "zuuba-git-")
+        k.write_stub(os.path.join(stub, "git"), "\n".join([
+            "#!/bin/sh",   # hangs on the git command named in STUB_HANG, like an origin that never answers
+            'for a in "$@"; do case " $STUB_HANG " in *" $a "*) exec sleep 10;; esac; done',
+            'exec "%s" "$@"' % shutil.which("git"), ""]))
+        for hang, call in (("ls-remote", lambda: refs.peek(a.repo, ORDERS, 1)),
+                           ("ls-remote", lambda: refs.read(a.repo, refs.LEASE, 1)),
+                           ("fetch", lambda: refs.read(a.repo, refs.LEASE, 1)),
+                           ("fetch", lambda: refs.read_swapped(a.repo, ORDERS, 1)),
+                           ("push", lambda: refs.swap(a.repo, ORDERS, sha, {"x": 2}, 1))):
+            with patch.dict(os.environ, PATH=stub + os.pathsep + os.environ["PATH"], STUB_HANG=hang):
+                start = time.monotonic()
+                with self.assertRaisesRegex(RuntimeError, "no answer within 1 s"):
+                    call()
+                self.assertLess(time.monotonic() - start, 5, hang)
+        self.assertEqual(w.ref(ORDERS), {"x": 1})
 
 
 if __name__ == "__main__":

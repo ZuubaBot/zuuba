@@ -92,9 +92,13 @@ class ShippedFiles(unittest.TestCase):
 
     def test_example_shows_every_setting(self):
         # A setting of a shared shape (a window's "why") counts once it is
-        # shown in any one of the places that shape is used.
+        # shown in any one of the places that shape is used. One kept only so
+        # old profiles stay valid ("deprecated") is never shown.
         places = {}
         for place, sub in settings(SCHEMA, SCHEMA):
+            if sub.get("deprecated"):
+                self.assertFalse(present(EXAMPLE, place), "the example shows %s, which nothing uses" % place)
+                continue
             places.setdefault(id(sub), []).append(place)
         for group in places.values():
             self.assertTrue(any(present(EXAMPLE, place) for place in group),
@@ -194,7 +198,7 @@ class SchemaPass(unittest.TestCase):
             p["code_home"]["merge"].pop("prepare_command")
             p["code_home"]["checks"].pop("before_review")
             p["code_home"]["checks"].pop("release")
-            for job in ("plan", "build_small", "build_hard", "review", "relay", "research"):
+            for job in ("plan", "build_small", "build_hard", "review", "research"):
                 p["ai_tool"]["jobs"].pop(job)
         self.assertEqual(broken(strip), [])
 

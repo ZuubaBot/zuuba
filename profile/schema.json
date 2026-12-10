@@ -397,6 +397,7 @@
             },
             "relay": {
               "$ref": "#/$defs/job",
+              "deprecated": true,
               "description": "Unused: it ran the relay, retired by decision 0051, since another machine now takes orders through its watcher with no AI. Kept so that profiles naming it stay valid. Falls back to procedure."
             },
             "research": {

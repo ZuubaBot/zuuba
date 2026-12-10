@@ -56,7 +56,8 @@ EFFORTS = ("low", "medium", "high", "xhigh")
 
 # Token-optimized defaults following decision 0040:
 # - One model builds (`pro`); hard work raises effort (`high`).
-# - Fast tier (`flash`) runs deterministic procedures and relay.
+# - Fast tier (`flash`) runs deterministic procedures.
+# - The relay row is unused since decision 0051, kept so profiles naming it stay valid.
 # - Lightest tier (`flash_lite`) runs log reading at medium effort.
 DEFAULT_JOBS = {
     "manager": {"model": "pro", "effort": "medium"},

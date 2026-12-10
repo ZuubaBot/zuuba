@@ -170,8 +170,6 @@ def listen_for_orders(ctx, deadline, listener):
 
 def cmd_watch(ctx, args):
     started_at = time.monotonic()
-    # Nothing this watch waits on (an order, another machine's answer) runs past the next one.
-    ctx.listen_until = listen_deadline(ctx, started_at)
     # One watch at a time per machine (the background job and a person can
     # overlap), or two could each see "no manager" and start one.
     lock = watch_lock(ctx)
@@ -187,6 +185,9 @@ def cmd_watch(ctx, args):
         out(ctx.answer(result))
     finally:
         lock.close()
+    # The pass above takes every order, however short the watch; from here on,
+    # nothing this watch waits on (an order, another machine's answer) runs past the next one.
+    ctx.listen_until = listen_deadline(ctx, started_at)
     # A machine that stands by keeps listening for orders until the next watch.
     listener = None
     if getattr(args, "listen", False) and not args.dry_run and result.get("action") in STANDING_BY:
