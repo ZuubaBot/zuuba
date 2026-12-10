@@ -253,7 +253,7 @@ def cmd_pending(ctx, args):
         if s["state"] == "waiting":
             rows.append(dict(base, session_id=sid, ask=drv.asking(sid)))
             continue
-        if s["state"] == "ended" and s.get("error"):
+        if s["state"] == "ended" and s.get("error") and name != ctx.manager and not name.startswith(ctx.relay_prefix):
             # The AI tool refused or broke off the run: reported once for each run, as a failure.
             error = str(s["error"])
             key = "failed:" + hashlib.sha256((str(s.get("run") or "") + error).encode("utf-8")).hexdigest()[:16]

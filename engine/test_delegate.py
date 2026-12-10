@@ -287,6 +287,47 @@ class FollowingAnAnswerSentToAnotherMachine(unittest.TestCase):
         self.assertIn("did not confirm taking it", self.chat.send.call_args[0][0])
         self.assertEqual(self.sent(), {})
 
+    def unconfirmed(self, minutes):
+        at = (delegate.now_utc() - delegate.dt.timedelta(minutes=minutes)).isoformat()
+        delegate._write_private_json(delegate._sent_replies_path(self.ctx),
+                                     {"q2ab": dict(self.rec, at=at, unconfirmed=True)})
+
+    def peers(self, open_ids):
+        rows = [] if open_ids is None else [{"machine": "macb", "open_escalations": [{"id": i} for i in open_ids]}]
+        return patch.object(delegate.session_inventory, "peer_snapshots", return_value=(rows, False))
+
+    def test_a_send_whose_push_was_not_confirmed_is_recorded_as_such(self):
+        target = {"id": "q2ab", "machine": "macb", "title": "Spec", "local": False, "sealed_replies": True}
+        with patch.object(delegate, "_all_open_escalations", return_value=[target]), \
+                patch.object(delegate, "_queue_remote_reply", side_effect=delegate.MayHaveLanded("push timed out")):
+            reply = delegate.handle_owner_reply(self.ctx, "q2ab", "Approve")
+        self.assertFalse(reply["ok"])
+        self.assertIn("Zuuba withdraws it and tells you", reply["reply"])
+        self.assertTrue(self.sent()["q2ab"]["unconfirmed"])
+
+    def test_an_unconfirmed_send_that_is_not_there_is_never_read_as_taken(self):
+        self.unconfirmed(minutes=2)
+        with self.peers(["q2ab"]):
+            self.assertEqual(self.follow(held=False), 0)   # it may still land: kept, nothing said
+        self.assertIn("q2ab", self.sent())
+        self.chat.send.assert_not_called()
+        self.unconfirmed(minutes=11)
+        with self.peers(["q2ab"]):
+            self.assertEqual(self.follow(held=False), 1)
+        self.assertIn("its question is still open, so it never arrived", self.chat.send.call_args[0][0])
+        self.assertEqual(self.sent(), {})
+
+    def test_an_unconfirmed_send_answered_there_or_with_no_word_from_there(self):
+        self.unconfirmed(minutes=11)
+        with self.peers([]):   # closed there: that machine reports what it did
+            self.assertEqual(self.follow(held=False), 0)
+        self.assertEqual(self.sent(), {})
+        self.chat.send.assert_not_called()
+        self.unconfirmed(minutes=11)
+        with self.peers(None):
+            self.assertEqual(self.follow(held=False), 1)
+        self.assertIn("whether it was taken cannot be told", self.chat.send.call_args[0][0])
+
     def test_an_answer_remembered_during_a_pass_is_kept(self):
         def holds(*_a):
             delegate._remember_sent_reply(self.ctx, "macc", "q3cd", "Other")   # the owner's command, meanwhile

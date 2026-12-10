@@ -947,7 +947,8 @@ def handle_owner_reply(ctx, eid, text, owner=None):
     try:
         queued = _queue_remote_reply(ctx, target["machine"], eid, eff_owner, text)
     except MayHaveLanded as e:
-        _remember_sent_reply(ctx, target["machine"], eid, target["title"])   # followed up like any other
+        # Followed up like any other, but its absence never reads as taken: it may never have arrived.
+        _remember_sent_reply(ctx, target["machine"], eid, target["title"], unconfirmed=True)
         return {"ok": False, "session_title": target["title"], "reply": (
             "Your answer for **%s** may have been sent to %s: the code host did not confirm it (%s). %s confirms "
             "when it delivers; if it is not taken within %d min, Zuuba withdraws it and tells you." % (
@@ -998,6 +999,16 @@ def _wait_for_pickup(ctx, machine, eid, wait_seconds):
     return False
 
 
+def _still_open_there(ctx, machine, eid):
+    """Whether `machine`'s last check-in still lists question `eid` open: True,
+    False, or None when its check-in cannot be read."""
+    peers, _unavailable = session_inventory.peer_snapshots(ctx)
+    peer = next((p for p in peers if p.get("machine") == machine), None)
+    if peer is None:
+        return None
+    return any(e.get("id") == eid for e in peer.get("open_escalations") or [])
+
+
 def _past(at, now, seconds):
     when = _parse_iso(at)
     return when is None or (now - when).total_seconds() >= seconds
@@ -1030,10 +1041,12 @@ def _read_sent(ctx):
     return sent if isinstance(sent, dict) else {}
 
 
-def _remember_sent_reply(ctx, machine, eid, title):
+def _remember_sent_reply(ctx, machine, eid, title, unconfirmed=False):
     with _SentLock(ctx):
         sent = _read_sent(ctx)
         sent[eid] = {"machine": machine, "title": str(title or "")[:160], "at": now_utc().isoformat()}
+        if unconfirmed:
+            sent[eid]["unconfirmed"] = True
         _write_private_json(_sent_replies_path(ctx), sent)
 
 
@@ -1063,7 +1076,23 @@ def check_sent_replies(ctx):
             sha, replies, held = _inbox_holds(ctx, k, machine, eid)
         except RuntimeError:
             continue
-        if held and not _past(rec.get("at"), now, REPLY_GIVE_UP_SECONDS):
+        if (held or rec.get("unconfirmed")) and not _past(rec.get("at"), now, REPLY_GIVE_UP_SECONDS):
+            continue   # still offered, or a push not confirmed that may yet land or be taken
+        if not held and rec.get("unconfirmed") and not rec.get("withdrawing"):
+            still_open = _still_open_there(ctx, machine, eid)
+            if still_open is False:
+                done.add(eid)   # answered or closed there: the other machine reports it
+                continue
+            what = ("%s does not hold it and its question is still open, so it never arrived"
+                    if still_open else
+                    "the code host never confirmed it reached %s, and whether it was taken cannot be told") % machine
+            done.add(eid)
+            if owner:
+                ctx.chat.send(session_message(
+                    "Blocked", rec.get("title") or ctx.manager,
+                    "Your answer was not delivered: %s. Answer the question on %s itself." % (what, machine)),
+                    owner, ctx.chat_dir)
+            told += 1
             continue
         if not held and not rec.get("withdrawing"):
             done.add(eid)   # taken: the other machine reports the delivery
