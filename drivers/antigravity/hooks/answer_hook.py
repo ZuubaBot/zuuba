@@ -71,6 +71,30 @@ def _last_planner_text(transcript_path):
     return ""
 
 
+def _read_latest(transcript_path):
+    """The last thing the person typed, so the decision sees an order given after the first message."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return ""
+    try:
+        with open(transcript_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 262_144))
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    latest = ""
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") == "USER_INPUT":
+            content = row.get("content")
+            if isinstance(content, str) and content.strip():
+                latest = content.strip()
+    return latest[:1500]
+
+
 def _read_task(transcript_path):
     """The first thing the person typed in this conversation, so the decision knows the task."""
     if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
@@ -186,6 +210,9 @@ def main():
         task = _read_task(transcript_path)
         if task:
             payload["task"] = task
+        latest = _read_latest(transcript_path)
+        if latest and latest != task:
+            payload["latest"] = latest
         title = _session_title(session_id, transcript_path)
         result = _call_zuuba("dialog", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
@@ -210,6 +237,9 @@ def main():
         task = _read_task(transcript_path)
         if task:
             payload["task"] = task
+        latest = _read_latest(transcript_path)
+        if latest and latest != task:
+            payload["latest"] = latest
         result = _call_zuuba("stop", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             print(json.dumps({"decision": "continue", "reason": result["text"]}))

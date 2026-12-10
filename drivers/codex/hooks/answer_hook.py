@@ -80,6 +80,36 @@ def _last_assistant_text(transcript_path):
     return last_text
 
 
+def _read_latest(transcript_path):
+    """The last thing the person typed, so the decision sees an order given after the first message."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return ""
+    try:
+        with open(transcript_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 262_144))
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    latest = ""
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        payload = row.get("payload") if isinstance(row, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        text = ""
+        if payload.get("type") == "user_message" and isinstance(payload.get("message"), str):
+            text = payload["message"].strip()
+        elif payload.get("type") == "message" and payload.get("role") == "user":
+            text = _extract_content_text(payload.get("content"), ("input_text", "text"))
+        if text and not _injected(text):
+            latest = text
+    return latest[:1500]
+
+
 def _read_task(transcript_path):
     """The first thing the person typed in this conversation, so the decision knows the task."""
     if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
@@ -174,6 +204,9 @@ def main():
         task = _read_task(event.get("transcript_path") or "")
         if task:
             payload["task"] = task
+        latest = _read_latest(event.get("transcript_path") or "")
+        if latest and latest != task:
+            payload["latest"] = latest
         result = _call_zuuba("dialog", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             reason = result["text"] + " Proceed using this answer without asking the user again."
@@ -193,6 +226,9 @@ def main():
         task = _read_task(event.get("transcript_path") or "")
         if task:
             payload["task"] = task
+        latest = _read_latest(event.get("transcript_path") or "")
+        if latest and latest != task:
+            payload["latest"] = latest
         result = _call_zuuba("stop", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             print(json.dumps({"decision": "block", "reason": result["text"]}))
