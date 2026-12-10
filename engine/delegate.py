@@ -1001,11 +1001,12 @@ def _wait_for_pickup(ctx, machine, eid, wait_seconds):
 
 def _still_open_there(ctx, machine, eid):
     """Whether `machine`'s last check-in still lists question `eid` open: True,
-    False, or None when its check-in cannot be read."""
-    peers, _unavailable = session_inventory.peer_snapshots(ctx)
+    False, None when it has no recent check-in, or "unread" when the check-ins
+    could not be read at all (look again on the next pass)."""
+    peers, unavailable = session_inventory.peer_snapshots(ctx)
     peer = next((p for p in peers if p.get("machine") == machine), None)
     if peer is None:
-        return None
+        return "unread" if unavailable else None
     return any(e.get("id") == eid for e in peer.get("open_escalations") or [])
 
 
@@ -1080,18 +1081,22 @@ def check_sent_replies(ctx):
             continue   # still offered, or a push not confirmed that may yet land or be taken
         if not held and rec.get("unconfirmed") and not rec.get("withdrawing"):
             still_open = _still_open_there(ctx, machine, eid)
-            if still_open is False:
-                done.add(eid)   # answered or closed there: the other machine reports it
-                continue
-            what = ("%s does not hold it and its question is still open, so it never arrived"
-                    if still_open else
-                    "the code host never confirmed it reached %s, and whether it was taken cannot be told") % machine
+            if still_open == "unread":
+                continue   # the check-ins could not be read: look again on the next pass
+            if still_open is True:
+                text = ("Your answer was not delivered: %s does not hold it and its question is still open there, "
+                        "so it never arrived. Answer the question on %s itself." % (machine, machine))
+            elif still_open is False:
+                # Answered or closed there (that machine then told you), or expired there with nothing sent.
+                text = ("Your answer may not have been delivered: its question is no longer open on %s. If %s did "
+                        "not tell you it delivered your answer, it was not delivered." % (machine, machine))
+            else:
+                text = ("Your answer may not have been delivered: the code host never confirmed it reached %s, and "
+                        "%s has not checked in since, so whether it was taken cannot be told. If %s does not tell "
+                        "you it delivered your answer, answer the question there." % (machine, machine, machine))
             done.add(eid)
             if owner:
-                ctx.chat.send(session_message(
-                    "Blocked", rec.get("title") or ctx.manager,
-                    "Your answer was not delivered: %s. Answer the question on %s itself." % (what, machine)),
-                    owner, ctx.chat_dir)
+                ctx.chat.send(session_message("Blocked", rec.get("title") or ctx.manager, text), owner, ctx.chat_dir)
             told += 1
             continue
         if not held and not rec.get("withdrawing"):
