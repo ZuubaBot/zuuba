@@ -149,17 +149,43 @@ class FallbackChat(unittest.TestCase):
         self.assertEqual(self.box.at(at(10)).json["inbox"], "restore primary")
         self.assertEqual((starts(), self.told(BACK)), (2, 0))             # unconfirmed, so nobody is told
 
-    def test_one_notice_each_way_per_outage_even_when_the_primary_relapses_soon_after_coming_back(self):
+    def test_a_relapse_is_told_and_backs_off_instead_of_flip_flopping(self):
+        self.world.push_profile(**{"ai_tool.cooldown_minutes": 60})
+        self.box.at(T0)                                   # this pass fetches the profile the next one runs on
         self.quota()
         self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
         self.assertEqual(self.box.at(plus(16)).json["inbox"], "restore primary")
+        self.assertEqual((self.told(LIMIT), self.told(BACK)), (1, 1))
         self.quota(self.manager_sid())                    # the restarted manager hits the limit again
         self.assertEqual(self.box.at(plus(20)).json["inbox"], "waiting")
-        self.assertEqual(self.box.at(plus(35)).json["inbox"], "restore primary")
-        self.assertEqual((self.told(LIMIT), self.told(BACK)), (1, 1))
-        self.quota(self.manager_sid())                    # hours later: a new outage, told
-        self.assertEqual(self.box.at(plus(200)).json["inbox"], "waiting")
+        # Told again: the native reader may have taken a message before it stopped.
         self.assertEqual(self.told(LIMIT), 2)
+        # The probe answered last time and the manager still failed: hold for the cooldown.
+        self.assertEqual(self.box.at(plus(35)).json["inbox"], "primary limited")
+        self.assertEqual(self.retry_at(), stamp(plus(80)))
+        self.assertEqual(self.box.at(plus(79)).json["inbox"], "waiting")
+        self.assertEqual(self.box.at(plus(80)).json["inbox"], "restore primary")
+        self.assertEqual((self.told(LIMIT), self.told(BACK)), (2, 2))
+        self.quota(self.manager_sid())                    # a second relapse waits twice as long
+        self.assertEqual(self.box.at(plus(85)).json["inbox"], "waiting")
+        self.assertEqual(self.box.at(plus(100)).json["inbox"], "primary limited")
+        self.assertEqual(self.retry_at(), stamp(plus(205)))
+        starts = [c for c in self.box.calls() if "--bg" in c and "/zuuba run" in c]
+        self.assertEqual(len(starts), 3)                  # the first, and one per confirmed return
+
+    def test_a_failing_probe_never_hands_back_before_the_cooldown_would_have(self):
+        self.world.push_profile(**{"ai_tool.cooldown_minutes": 60})
+        self.box.at(T0)                                   # this pass fetches the profile the next one runs on
+        self.probe("down")
+        self.quota()
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")        # cooldown ends at +61
+        self.assertEqual(self.box.at(plus(16)).json["inbox"], "probe failed")
+        self.assertEqual(self.box.at(plus(21)).json["inbox"], "probe failed")
+        self.assertEqual(self.box.at(plus(26)).json["inbox"], "probe failed")  # third: still before the cooldown
+        self.assertEqual(self.retry_at(), stamp(plus(61)))
+        self.assertEqual(self.box.at(plus(61)).json["inbox"], "restore primary")
+        starts = [c for c in self.box.calls() if "--bg" in c and "/zuuba run" in c]
+        self.assertEqual(len(starts), 2)
 
     def test_the_backup_wakes_on_schedule_resumes_its_conversation_and_reports_only_what_needs_the_owner(self):
         self.quota(resets_in_hours=12)
@@ -174,11 +200,13 @@ class FallbackChat(unittest.TestCase):
             self.assertIn(words, prompt)
         report = next(m for m in self.messages if "Codex verdict" in m.get("text", ""))
         self.assertNotIn("reply_parameters", report)                              # a report, not a reply
-        self.assertEqual(self.box.at(plus(41)).json["inbox"], "waiting")
+        first = json.loads(Path(self.box.home, "manager-inbox-receipt.json").read_text())["wake"]
+        self.assertEqual(first, int(stamp(plus(22))))     # an id that never repeats, across outages too
+        self.assertEqual(self.box.at(plus(42)).json["inbox"], "waiting")          # 20 min from the END of the last
         binary = Path(self.box.bin, "codex")
         binary.write_text(binary.read_text().replace('"Codex verdict: MERGE"', '"Nothing needs you.\\nNO_REPORT"'))
-        self.assertEqual(self.box.at(plus(42)).json["inbox"], "wake dispatched")
-        self.assertEqual(self.box.at(plus(43)).json["inbox"], "wake quiet")
+        self.assertEqual(self.box.at(plus(43)).json["inbox"], "wake dispatched")
+        self.assertEqual(self.box.at(plus(44)).json["inbox"], "wake quiet")
         self.assertEqual(self.told("NO_REPORT") + self.told("Nothing needs you"), 0)
         self.assertIn('"resume", "codex-thread-0001"', Path(self.box.env["STUB_DIR"], "codex.log").read_text())
         self.assertEqual(len(self.wake_prompts()), 2)

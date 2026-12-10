@@ -188,8 +188,9 @@ def stop(target):
 
 
 def evaluate(prompt, cwd, model=None, effort=None, timeout=45):
-    """Run one read-only, tool-free evaluation prompt and return {"ok", "text", "error", "quota"}."""
-    cmd = [binary(), "-p", "--output-format", "json", "--no-session-persistence", "--tools", ""]
+    """Run one read-only, tool-free evaluation prompt and return {"ok", "text", "error", "quota"}.
+    No MCP servers: a hook waits on this, and they add start-up time and tokens."""
+    cmd = [binary(), "-p", "--output-format", "json", "--no-session-persistence", "--tools", "", "--strict-mcp-config"]
     if model:
         cmd += ["--model", model]
     if effort:
@@ -260,7 +261,8 @@ def probe(model=None, effort=None, timeout=60):
     """Is the tool answering on `model` right now? One minimal, tool-free,
     unsaved turn at low effort, outside any project, so it costs a few tokens
     and a refusal costs none. {"ok", "quota", "error", "resets_at"}."""
-    cmd = [binary(), "-p", "--output-format", "json", "--no-session-persistence", "--tools", ""]
+    # No MCP servers: they cost tokens and start-up time, and a slow one would fail the probe.
+    cmd = [binary(), "-p", "--output-format", "json", "--no-session-persistence", "--tools", "", "--strict-mcp-config"]
     if model:
         cmd += ["--model", model]
     cmd += ["--effort", effort or "low", "--", PROBE_PROMPT]

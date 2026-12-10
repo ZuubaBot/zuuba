@@ -843,9 +843,12 @@ def probe(model=None, effort=None, timeout=60):
             item = row.get("item") or {}
             if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                 text = item["text"]
-        elif row.get("type") in ("turn.failed", "error"):
-            err = row.get("error") if row.get("type") == "turn.failed" else row
+        elif row.get("type") == "turn.failed":
+            # Only a failed turn fails the probe; an error event the turn recovers from does not.
+            err = row.get("error")
             failed = (err.get("message") if isinstance(err, dict) else str(err)) or "turn failed"
+        elif row.get("type") == "turn.completed":
+            failed = None
     if failed or p.returncode != 0:
         err = (failed or (p.stderr or "").strip() or (p.stdout or "").strip() or ("exit %d" % p.returncode))[:400]
     elif not text:

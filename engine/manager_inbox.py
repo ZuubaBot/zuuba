@@ -78,7 +78,8 @@ def activation(ctx, session, owner, startup_error=None):
         # A probe costs a few tokens; restarting the manager to find out costs
         # tens of thousands. So ask early, and at the stated reset when there is one.
         retry = buffered or now + dt.timedelta(minutes=min(PROBE_RETRY_MIN, cooldown))
-    return {"owner": owner, "retry_at": retry.isoformat(), "last_wake_at": now.isoformat()}
+    return {"owner": owner, "retry_at": retry.isoformat(), "cooldown_until": until.isoformat(),
+            "last_wake_at": now.isoformat()}
 
 
 def _when(value):
@@ -100,8 +101,9 @@ def _prober(ctx):
 
 def begin_outage(lease, now):
     """(record, tell) for a backup that starts now. A backup starting again
-    within RELAPSE_S of the primary coming back continues that outage, and the
-    owner, already told, is not told again."""
+    within RELAPSE_S of the primary coming back is a relapse of that outage:
+    counted, so the next return waits longer (`relapse_hold`), and told,
+    because the native reader may have taken a message before it stopped."""
     old = (lease or {}).get("manager_outage")
     if isinstance(old, dict) and old:
         back = old.get("back_at")
@@ -109,8 +111,20 @@ def begin_outage(lease, now):
             return dict(old, back_at=None), False
         when = _when(back)
         if when and (now - when).total_seconds() < RELAPSE_S:
-            return dict(old, back_at=None), False
+            return dict(old, back_at=None, back_told=False, relapses=int(old.get("relapses") or 0) + 1,
+                        relapsed_at=now.isoformat()), True
     return {"since": now.isoformat(), "back_at": None}, True
+
+
+def relapse_hold(ctx, outage):
+    """After a relapse a passing probe is not enough: the primary answered it
+    and then failed the manager. Hold the backup for the cooldown, doubled for
+    each further relapse. None when there has been no relapse."""
+    n = int((outage or {}).get("relapses") or 0)
+    since = _when((outage or {}).get("relapsed_at"))
+    if n < 1 or not since:
+        return None
+    return since + dt.timedelta(minutes=providers.cooldown_minutes(ctx) * 2 ** min(n - 1, 6))
 
 
 def turn_name(ctx, update_id):
@@ -252,6 +266,8 @@ def service(ctx, lease_max_age=0):
         fresh = dict(lease)
         if new is None:
             fresh.pop("manager_inbox", None)
+            # The next outage starts a fresh backup conversation (smaller context, no stale turn).
+            write_json(ctx.path("manager-inbox-thread.json"), {})
             fresh["last_manager_limit"] = state.get("exhausted_session")
             outage = dict(lease.get("manager_outage") or {}, back_at=now_utc().isoformat())
             if back:
@@ -375,10 +391,15 @@ def retry_primary(ctx, state, lease, save, now):
     if probe is None:
         # A driver without a probe: hand back and let the manager's start find out.
         return "restore primary" if save(None) else "waiting"
+    hold = relapse_hold(ctx, lease.get("manager_outage"))
+    if hold and now < hold:
+        return "primary limited" if save(dict(state, retry_at=hold.isoformat())) else "lease moved"
     try:
         got = probe(model=providers.settings_for(ctx, "manager", primary)["model"]) or {}
-    except (OSError, RuntimeError, ValueError) as error:
+    except Exception as error:  # an optional driver call must never stop the watch pass
         got = {"error": str(error)[:200]}
+    if not isinstance(got, dict):
+        got = {"error": "probe answered %r" % (got,)}
     if got.get("ok"):
         providers.clear_cooldown(ctx, primary)
         told = (lease.get("manager_outage") or {}).get("back_told")
@@ -399,7 +420,12 @@ def retry_primary(ctx, state, lease, save, now):
         return "primary limited" if save(dict(state, retry_at=retry.isoformat(), probe_failures=0)) else "lease moved"
     failures = int(state.get("probe_failures") or 0) + 1
     if failures >= PROBE_FAILED_MAX:
-        # A probe that keeps failing may be what is broken: never strand the backup on it.
+        # A probe that keeps failing may be what is broken: never strand the backup on
+        # it, but never restore sooner than the cooldown would have without a probe.
+        gate = _when(state.get("cooldown_until"))
+        if gate and now < gate:
+            return "probe failed" if save(dict(state, retry_at=gate.isoformat(), probe_failures=failures)) \
+                else "lease moved"
         return "restore primary" if save(None) else "waiting"
     retry = now + dt.timedelta(minutes=PROBE_FAILED_MIN)
     return "probe failed" if save(dict(state, retry_at=retry.isoformat(), probe_failures=failures)) else "lease moved"
@@ -412,7 +438,9 @@ def wake(ctx, state, lease, save, owner, now):
     if not options or not spend.budget_report(ctx)["dispatch_allowed"]:
         # Skip this wake; the next one is a full interval away.
         return "wake held" if save(dict(state, last_wake_at=now.isoformat())) else "lease moved"
-    seq = int(state.get("wake_seq") or 0) + 1
+    # The id names the turn's session and its receipt, so it must never repeat, across
+    # outages included: seconds since the epoch, and always above the last one.
+    seq = max(int(state.get("wake_seq") or 0) + 1, int(now.timestamp()))
     busy = {"wake": seq, "install": lease.get("holder_install"), "term": lease.get("term"), "machine": ctx.name}
     next_state = dict(state, wake_seq=seq, last_wake_at=now.isoformat())
     for name in options:
@@ -506,6 +534,9 @@ def finish(ctx, state, busy, lease, save):
     completed = dict(state)
     completed.pop("busy")
     wake_turn = bool(busy.get("wake"))
+    if wake_turn:
+        # The next wake is an interval after this one ends, not after it began.
+        completed["last_wake_at"] = now_utc().isoformat()
     receipt_file = ctx.path("manager-inbox-receipt.json")
     receipt = _receipt(state, busy)
     if read_json(receipt_file) == receipt:
