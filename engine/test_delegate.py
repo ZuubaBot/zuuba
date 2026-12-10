@@ -632,6 +632,14 @@ class DecidesOnItsOwn(unittest.TestCase):
         r = self._stop(a, "own-3", "Finished part one. Next steps: part two.")
         self.assertEqual((r["action"], r["reason"]), ("pass", "continue cap reached for today"), r)
 
+    def test_a_days_build_is_not_cut_short_at_a_handful_of_carry_ons(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Build the next slice", "why": "the plan's next"})
+        old = time.time() - 3600
+        events = [{"at": old - i, "hash": "b%d" % i, "action": "continue", "summary": "x"} for i in range(19)]
+        Path(a.home, "answer-state.json").write_text(json.dumps({"claude-code:own-6": {"events": events}}))
+        r = self._stop(a, "own-6", "Slice 7 landed. Next steps: slice 8.", task="Build out the spec, slice by slice")
+        self.assertEqual((r["action"], r.get("decision")), ("answer", "continue"), r)
+
     def test_zuubas_own_workers_go_to_the_manager_not_the_evaluator(self):
         a, _tg, log = self._world({"action": "answer", "answer": "x", "why": "y"})
         Path(a.home, "workers.json").write_text(json.dumps(
@@ -757,14 +765,28 @@ class DecidesOnItsOwn(unittest.TestCase):
         self.assertNotIn("In doubt, escalate", prompt)
 
 
+    def test_ordered_work_is_carried_through_and_approvals_stay_the_owners(self):
+        a, _tg, log = self._world({"action": "pass"})
+        self._stop(a, "rel-1", "The server side landed and is healthy. Next steps: send the update to installed apps.",
+                   task="deploy")
+        prompt = _evaluations(log)[-1]["argv"][-1]
+        self.assertNotIn("releases to production or rollbacks", prompt)   # a release as such is no longer a stop
+        for carried in ("starting a release to production that the founder did not order", "undoing a release",
+                        "the mobile apps' half included", "the next slice of its plan",
+                        "fixing what the tests or checks found red", "changing what such a test expects there is",
+                        "an approval the founder keeps (a spec, a plan, a design)"):
+            self.assertIn(carried, prompt)
+
+
 class AnswerRequestTiming(unittest.TestCase):
     """What one request does when the owner moves or time runs short, read in-process."""
 
-    def _request(self, mode, decision, idle_after_eval, wait_seconds=0, hook_limit=None):
+    def _request(self, mode, decision, idle_after_eval, wait_seconds=0, hook_limit=None, reply=None):
         from types import SimpleNamespace
         from unittest import mock
         idle = [3600.0]
         sent, holds = [], []
+        self.refreshed = []
 
         def evaluate(*_a, **_k):
             idle[0] = idle_after_eval
@@ -783,7 +805,10 @@ class AnswerRequestTiming(unittest.TestCase):
             mock.patch.object(delegate, "_owner_id", lambda *_a: "owner"),
             mock.patch.object(delegate, "_in_quiet_hours", lambda *_a: True),
             mock.patch.object(delegate.timing, "progress_updates_enabled", lambda *_a: False),
-            mock.patch.object(delegate, "_wait_for_owner_reply", lambda _c, _e, _m, hold: holds.append(hold) or (None, False)),
+            mock.patch.object(delegate, "_wait_for_owner_reply",
+                              lambda _c, _e, _m, hold: holds.append(hold) or (reply, False)),
+            mock.patch.object(delegate, "_mark_escalation", lambda *_a: None),
+            mock.patch.object(delegate, "_refresh_checkin", lambda *_a: self.refreshed.append(True)),
             mock.patch.object(delegate, "evaluate_question", evaluate),
             mock.patch.object(delegate.spend, "budget_report", lambda *_a: {"dispatch_allowed": True}),
         ]
@@ -810,6 +835,15 @@ class AnswerRequestTiming(unittest.TestCase):
         self.assertTrue(r.get("escalated"), r)
         self.assertLessEqual(holds[0], 400 - delegate.CHECKIN_MARGIN_SECONDS)
         self.assertIn("within 5 min", sent[0])
+
+    def test_a_reply_that_lands_late_goes_back_before_the_check_in_is_pushed(self):
+        escalate = {"action": "escalate", "summary": "Which plan?"}
+        r, _sent, _holds = self._request("on", escalate, 3600.0, wait_seconds=1800, reply="Plan B")
+        self.assertEqual((r["action"], r["answer"], self.refreshed), ("answer", "Plan B", [True]), r)
+        # Inside the margin the answer goes back at once; the watcher's next pass refreshes the check-in.
+        r, _sent, _holds = self._request("on", escalate, 3600.0, wait_seconds=1800, reply="Plan B",
+                                         hook_limit=delegate.CHECKIN_MARGIN_SECONDS - 1)
+        self.assertEqual((r["action"], r["answer"], self.refreshed), ("answer", "Plan B", []), r)
 
 
 class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):

@@ -59,7 +59,7 @@ If the engine cannot answer (the code host is out of reach), propose and wait, a
 Only if `release.mobile` says the project ships mobile apps, and only for a release that changed the apps themselves (the release playbook says whether it did).
 
 - After the release has landed, start a `--job procedure` worker on the mobile release playbook (`routing.procedures`, `mobile_release`), with its questions answered in the brief: the platforms in `release.mobile`, the commit the release put out, what `release.commands.running` prints now, which way the release playbook said the apps must go (a store build, or an update sent straight to installed apps), and notes written by the release notes playbook. For an update sent straight to installed apps, give it `release.mobile.store_build_paths` too: the update refuses without them.
-- Ask the engine how, as for any release: `zuuba power status`, the level of `mobile_release`. Propose, give a heads-up, or go, exactly as above. Count a clean one with `zuuba power clean mobile_release`.
+- Ask the engine how, as for any release: `zuuba power status`, the level of `mobile_release`. Propose, give a heads-up, or go, exactly as above, except that a release the user ordered with `deploy` carries its apps' half on that same word: go once the release has landed healthy. Count a clean one with `zuuba power clean mobile_release`.
 - An update sent straight to installed apps is allowed only if `release.mobile` says so. Before one, read the ledger item of every change in it: a change marked to be held back is left out.
 
 ## Undoing a release
