@@ -211,6 +211,25 @@ class FallbackChat(unittest.TestCase):
         self.assertIn('"resume", "codex-thread-0001"', Path(self.box.env["STUB_DIR"], "codex.log").read_text())
         self.assertEqual(len(self.wake_prompts()), 2)
 
+    def test_a_second_outage_reports_its_own_wakes_in_a_fresh_conversation(self):
+        reports = lambda: sum("Codex verdict" in m.get("text", "") for m in self.messages)
+        self.quota(resets_in_hours=12)
+        self.box.at(plus(1))
+        self.box.set_sessions(self.box.sessions() + [session("demo-w-7-fix", cwd=self.box.repo)])
+        self.assertEqual(self.box.at(plus(22)).json["inbox"], "wake dispatched")
+        self.assertEqual(self.box.at(plus(23)).json["inbox"], "wake reported")
+        self.assertEqual(self.box.at(plus(12 * 60 + 2)).json["inbox"], "restore primary")
+        thread = Path(self.box.home, "manager-inbox-thread.json")
+        self.assertEqual(json.loads(thread.read_text()), {})   # the outage's conversation ends with it
+        self.quota(self.manager_sid(), resets_in_hours=30)
+        self.box.at(plus(12 * 60 + 5))
+        self.assertEqual(self.box.at(plus(12 * 60 + 26)).json["inbox"], "wake dispatched")
+        self.assertEqual(self.box.at(plus(12 * 60 + 27)).json["inbox"], "wake reported")
+        self.assertEqual(reports(), 2)                    # never taken for the first outage's wake
+        log = Path(self.box.env["STUB_DIR"], "codex.log").read_text().splitlines()
+        execs = [json.loads(line) for line in log if '"exec"' in line]
+        self.assertNotIn("resume", execs[-1])             # a fresh conversation, not the first outage's
+
     def test_an_owner_message_goes_before_a_wake_that_is_due(self):
         self.quota(resets_in_hours=12)
         self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
@@ -610,6 +629,7 @@ class Probe(unittest.TestCase):
         args = box.calls()[-1]
         self.assertEqual(args[:1], ["-p"])
         self.assertIn("--no-session-persistence", args)
+        self.assertIn("--strict-mcp-config", args)        # none of the user's MCP servers load
         self.assertEqual((args[args.index("--model") + 1], args[args.index("--effort") + 1]), ("opus", "low"))
         Path(box.dir, "probe").write_text("quota 1800000000")
         limited = call(box, "claude-code", "probe", "opus")

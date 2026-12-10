@@ -362,7 +362,7 @@ def watch_once(ctx, dry_run=False):
         status = service_inbox(ctx)
         result["inbox"] = status
         if tell_backup:
-            # Once per outage: a backup that starts again soon after the primary came back is the same outage.
+            # When an outage starts, and again on a relapse (`begin_outage`): the native reader may have taken a message.
             notify(ctx, "The primary manager reached its usage limit. Zuuba is switching this chat to a backup. "
                         "If your last message went unanswered, please send it again.", lease)
         if status in ACTIVE_INBOX_STATUSES:
