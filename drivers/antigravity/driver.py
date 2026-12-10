@@ -723,7 +723,9 @@ def desktop_unavailable(session, action):
     if action not in ("send", "stop"):
         return "Antigravity offers only send and stop for a desktop session."
     request = _desktop_request(session)
-    return None if request["ok"] else request["detail"]
+    if request["ok"]:
+        return None
+    return request["detail"] + " Reply in Antigravity there, or through Antigravity Remote Control."
 
 
 def desktop_control(session, action, message):
@@ -783,6 +785,7 @@ def sessions():
             "pid": pid if (mode == "cli" and _pid_alive(pid)) else None,
             "kind": entry.get("kind") or "bg",
             "error": error,
+            "run": os.path.basename(entry.get("log") or "") if error else None,
         })
     if changed:
         _save_registry(reg)

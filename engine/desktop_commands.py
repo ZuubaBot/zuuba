@@ -153,7 +153,7 @@ def reply(ctx, command, *, progress_only=False, forward=True):
         return "No open desktop session has that exact title on " + ctx.name + "."
     provider, driver, row = rows[0]
     if action == "send":
-        # A question its hook is holding takes the message as the owner's answer.
+        # A question its hook may still hold takes the message as the owner's answer.
         eid = delegate.open_escalation_for(ctx, provider, row.get("session_id"), row.get("name"))
         if eid:
             return delegate.handle_owner_reply(ctx, eid, message)["reply"]

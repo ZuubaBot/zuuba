@@ -254,11 +254,17 @@ def cmd_pending(ctx, args):
             rows.append(dict(base, session_id=sid, ask=drv.asking(sid)))
             continue
         if s["state"] == "ended" and s.get("error"):
-            # The AI tool refused or broke off the run: reported once, as a failure.
-            key = "failed:" + str(s["error"])[:80]
+            # The AI tool refused or broke off the run: reported once for each run, as a failure.
+            error = str(s["error"])
+            key = "failed:" + hashlib.sha256((str(s.get("run") or "") + error).encode("utf-8")).hexdigest()[:16]
             if seen.get(sid) != key:
-                rows.append(dict(base, session_id=sid, key=key, driver=s.get("driver"),
-                                 ask={"kind": "failed", "text": str(s["error"])[-3000:]}))
+                ask = {"kind": "failed", "text": error[-3000:]}
+                if drv.is_quota_error(error):
+                    ask["quota_exhausted"] = True
+                    if not args.peek:
+                        providers.record_cooldown(ctx, s.get("driver") or ctx.profile["ai_tool"]["driver"],
+                                                  "worker reached its usage limit")
+                rows.append(dict(base, session_id=sid, key=key, driver=s.get("driver"), ask=ask))
                 newly_seen[sid] = key
             continue
         if s["state"] != "idle" or name == ctx.manager or name.startswith(ctx.relay_prefix):

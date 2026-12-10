@@ -30,6 +30,7 @@ Zero AI tool, chat channel, or machine type names live here.
 """
 
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -492,10 +493,14 @@ def has_open_escalations(ctx):
 
 
 def open_escalation_for(ctx, provider, session_id, title=None):
-    """The id of this machine's open escalation for one session, or None: the
-    way an owner's message reaches a question its hook is holding."""
+    """The id of this machine's open escalation for one session that its hook
+    may still be holding (asked within the hook's limit), or None: the way an
+    owner's message reaches a held question."""
+    now = now_utc()
     for rec in _load_escalations(ctx).values():
         if rec.get("status") != "open" or rec.get("provider") != provider:
+            continue
+        if _past(rec.get("created_at"), now, HOOK_LIMIT_SECONDS):
             continue
         if (session_id and rec.get("session_id") == session_id) or (not session_id and title and rec.get("title") == title):
             return rec["id"]
@@ -941,10 +946,11 @@ def handle_owner_reply(ctx, eid, text, owner=None):
     try:
         queued = _queue_remote_reply(ctx, target["machine"], eid, eff_owner, text)
     except MayHaveLanded as e:
+        _remember_sent_reply(ctx, target["machine"], eid, target["title"])   # followed up like any other
         return {"ok": False, "session_title": target["title"], "reply": (
             "Your answer for **%s** may have been sent to %s: the code host did not confirm it (%s). %s confirms "
-            "when it delivers; if nothing comes within a few minutes, send it again." % (
-                target["title"], target["machine"], e, target["machine"]))}
+            "when it delivers; if it is not taken within %d min, Zuuba withdraws it and tells you." % (
+                target["title"], target["machine"], e, target["machine"], REPLY_GIVE_UP_SECONDS // 60))}
     except RuntimeError as e:
         return {"ok": False, "session_title": target["title"], "reply": "Your answer was not sent to %s: %s" % (target["machine"], e)}
     if not queued:
@@ -1000,11 +1006,34 @@ def _sent_replies_path(ctx):
     return ctx.path("replies-sent.json")
 
 
-def _remember_sent_reply(ctx, machine, eid, title):
+class _SentLock:
+    """The one writer of the record of answers sent to other machines at a time:
+    the owner's command adds to it while the watcher's pass follows it up."""
+
+    def __init__(self, ctx):
+        self.path = _sent_replies_path(ctx) + ".lock"
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.fh = open(self.path, "a")
+        fcntl.flock(self.fh, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_exc):
+        fcntl.flock(self.fh, fcntl.LOCK_UN)
+        self.fh.close()
+
+
+def _read_sent(ctx):
     sent = read_json(_sent_replies_path(ctx))
-    sent = sent if isinstance(sent, dict) else {}
-    sent[eid] = {"machine": machine, "title": str(title or "")[:160], "at": now_utc().isoformat()}
-    _write_private_json(_sent_replies_path(ctx), sent)
+    return sent if isinstance(sent, dict) else {}
+
+
+def _remember_sent_reply(ctx, machine, eid, title):
+    with _SentLock(ctx):
+        sent = _read_sent(ctx)
+        sent[eid] = {"machine": machine, "title": str(title or "")[:160], "at": now_utc().isoformat()}
+        _write_private_json(_sent_replies_path(ctx), sent)
 
 
 def check_sent_replies(ctx):
@@ -1013,46 +1042,63 @@ def check_sent_replies(ctx):
     Run on every watcher pass of the machine that forwarded it. An answer taken
     is dropped from the record (the other machine reports the delivery). One
     still untaken past REPLY_GIVE_UP_SECONDS is withdrawn, so it can never land
-    late, and the owner hears it was not delivered. Returns how many were told."""
-    sent = read_json(_sent_replies_path(ctx))
+    late, and the owner hears it was not delivered. Returns how many were told.
+
+    The inboxes are read without the record's lock (each read may take
+    seconds); what this pass decided is then applied under it to the record as
+    it stands, so an answer remembered meanwhile is kept."""
+    sent = _read_sent(ctx)
     k = orders.key(ctx)
-    if not isinstance(sent, dict) or not sent or not k:
+    if not sent or not k:
         return 0
     owner = _owner_id(ctx)
-    now, keep, told = now_utc(), {}, 0
+    now, done, marked, told = now_utc(), set(), {}, 0
     for eid, rec in sent.items():
         if not isinstance(rec, dict) or not rec.get("machine"):
+            done.add(eid)
             continue
         machine = str(rec["machine"])
         try:
             sha, replies, held = _inbox_holds(ctx, k, machine, eid)
         except RuntimeError:
-            keep[eid] = rec
             continue
         if held and not _past(rec.get("at"), now, REPLY_GIVE_UP_SECONDS):
-            keep[eid] = rec
             continue
         if not held and not rec.get("withdrawing"):
-            continue   # taken: the other machine reports the delivery
+            done.add(eid)   # taken: the other machine reports the delivery
+            continue
         if held:
             try:
                 if not _write_inbox(ctx, k, machine, sha, [r for r in replies if r.get("id") != eid]):
-                    keep[eid] = rec   # it moved: look again on the next pass
-                    continue
+                    continue   # it moved: look again on the next pass
             except MayHaveLanded:
-                keep[eid] = dict(rec, withdrawing=True)   # the next pass sees whether it went
+                marked[eid] = dict(rec, withdrawing=True)   # the next pass sees whether it went
                 continue
             except RuntimeError:
-                keep[eid] = rec
                 continue
+            what = "%s never took it, so Zuuba withdrew it" % machine
+        else:
+            # A withdrawal whose push was not confirmed, and the answer is gone:
+            # withdrawn, or taken just before. Say only what is known.
+            what = ("%s did not confirm taking it, and Zuuba withdrew it; if %s reports it delivered, it was"
+                    % (machine, machine))
+        done.add(eid)
         if owner:
             ctx.chat.send(session_message(
                 "Blocked", rec.get("title") or ctx.manager,
-                "Your answer was not delivered: %s never took it, so Zuuba withdrew it. Its watcher may not be "
-                "running there. Answer the question on %s itself." % (machine, machine)), owner, ctx.chat_dir)
+                "Your answer was not delivered: %s. Its watcher may not be running there. Answer the question on "
+                "%s itself." % (what, machine)), owner, ctx.chat_dir)
         told += 1
-    if keep != sent:
-        _write_private_json(_sent_replies_path(ctx), keep)
+    if done or marked:
+        with _SentLock(ctx):
+            current = _read_sent(ctx)
+            for eid in done:
+                if current.get(eid) == sent.get(eid):   # never one sent again meanwhile
+                    current.pop(eid, None)
+            for eid, rec in marked.items():
+                if current.get(eid) == sent.get(eid):
+                    current[eid] = rec
+            _write_private_json(_sent_replies_path(ctx), current)
     return told
 
 

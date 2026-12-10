@@ -8,6 +8,7 @@ import threading
 import tempfile
 import time
 import unittest
+import unittest.mock
 import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
@@ -198,6 +199,101 @@ class OpenEscalationForASession(unittest.TestCase):
         self.assertIsNone(delegate.open_escalation_for(ctx, "codex", "s-1"))
         self.assertIsNone(delegate.open_escalation_for(ctx, "antigravity", "s-2"))
         self.assertEqual(delegate.open_escalation_for(ctx, "antigravity", "", "Spec"), "q2ab")
+        # Past the hook's limit nothing holds it any more: a send goes to the session as itself.
+        asked = (now - delegate.dt.timedelta(seconds=delegate.HOOK_LIMIT_SECONDS + 60)).isoformat()
+        delegate._save_escalations(ctx, {"q2ab": dict(rec, id="q2ab", created_at=asked)})
+        self.assertIsNone(delegate.open_escalation_for(ctx, "antigravity", "s-1"))
+
+
+class AnAnswerThatCannotGetIn(unittest.TestCase):
+    def setUp(self):
+        self.home = k.tmp(self, "zuuba-deliver-")
+        self.drv = unittest.mock.Mock()
+        self.drv.desktop_actions.return_value = []
+        self.drv.desktop_unavailable.return_value = "it is showing a question. Answer it in the app there."
+        self.drv.can_resume_session.return_value = False
+        self.drv.sessions.return_value = []
+        self.drv.resume.return_value = {"ok": True}
+        self.ctx = SimpleNamespace(name="maca", checkout=self.home, driver=lambda _name: self.drv,
+                                   path=lambda *parts: os.path.join(self.home, *parts))
+        row = {"name": "Spec", "session_id": "s-1", "state": "waiting"}
+        for target, value in ((delegate.session_inventory, "observations"), (delegate.workers, "load_registry")):
+            p = patch.object(target, value, return_value=([("antigravity", self.drv, "desktop", row)], [])
+                             if value == "observations" else {})
+            p.start()
+            self.addCleanup(p.stop)
+        self.esc = {"provider": "antigravity", "session_id": "s-1", "title": "Spec", "cwd": self.home}
+
+    def test_a_session_the_tool_cannot_reach_says_why(self):
+        ok, msg = delegate._deliver_to_existing_session(self.ctx, self.esc, "Approve")
+        self.assertFalse(ok)
+        self.assertEqual(msg, "Could not deliver to **Spec** on maca: it is showing a question. Answer it in the app there.")
+        self.drv.resume.assert_not_called()
+
+    def test_one_it_can_resume_is_resumed_instead(self):
+        self.drv.can_resume_session.return_value = True
+        ok, msg = delegate._deliver_to_existing_session(self.ctx, self.esc, "Approve")
+        self.assertTrue(ok, msg)
+        self.assertIn("Resumed", msg)
+
+
+class FollowingAnAnswerSentToAnotherMachine(unittest.TestCase):
+    """The watcher's follow-up of an answer another machine has not taken."""
+
+    def setUp(self):
+        self.home = k.tmp(self, "zuuba-sent-")
+        self.chat = unittest.mock.Mock()
+        self.ctx = SimpleNamespace(name="maca", checkout=self.home, chat=self.chat, chat_dir=self.home, manager="demo",
+                                   path=lambda *parts: os.path.join(self.home, *parts))
+        for name, value in (("_owner_id", "1"),):
+            p = patch.object(delegate, name, return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = patch.object(delegate.orders, "key", return_value=b"k" * 32)
+        p.start()
+        self.addCleanup(p.stop)
+        old = (delegate.now_utc() - delegate.dt.timedelta(minutes=11)).isoformat()
+        self.rec = {"machine": "macb", "title": "Spec", "at": old}
+        delegate._write_private_json(delegate._sent_replies_path(self.ctx), {"q2ab": self.rec})
+
+    def sent(self):
+        return delegate._read_sent(self.ctx)
+
+    def follow(self, held=True, write=True, holds=None):
+        holds = holds or (lambda *_a: ("sha", [{"id": "q2ab"}] if held else [], held))
+        writer = write if callable(write) else (lambda *_a: write)
+        with patch.object(delegate, "_inbox_holds", side_effect=holds), \
+                patch.object(delegate, "_write_inbox", side_effect=writer):
+            return delegate.check_sent_replies(self.ctx)
+
+    def test_an_inbox_that_moved_or_cannot_be_reached_is_looked_at_again(self):
+        self.assertEqual(self.follow(write=False), 0)
+        self.assertEqual(self.sent(), {"q2ab": self.rec})
+
+        def unreachable(*_a):
+            raise RuntimeError("origin did not answer")
+        self.assertEqual(self.follow(write=unreachable), 0)
+        self.assertEqual(self.follow(holds=unreachable), 0)
+        self.assertEqual(self.sent(), {"q2ab": self.rec})
+        self.chat.send.assert_not_called()
+
+    def test_a_withdrawal_that_may_have_landed_is_confirmed_before_the_owner_is_told(self):
+        def unconfirmed(*_a):
+            raise delegate.MayHaveLanded("push timed out")
+        self.assertEqual(self.follow(write=unconfirmed), 0)
+        self.assertTrue(self.sent()["q2ab"]["withdrawing"])
+        self.chat.send.assert_not_called()
+        self.assertEqual(self.follow(held=False), 1)
+        self.assertIn("did not confirm taking it", self.chat.send.call_args[0][0])
+        self.assertEqual(self.sent(), {})
+
+    def test_an_answer_remembered_during_a_pass_is_kept(self):
+        def holds(*_a):
+            delegate._remember_sent_reply(self.ctx, "macc", "q3cd", "Other")   # the owner's command, meanwhile
+            return "sha", [{"id": "q2ab"}], True
+        self.assertEqual(self.follow(holds=holds), 1)
+        self.assertEqual(list(self.sent()), ["q3cd"])
+        self.assertIn("macb never took it", self.chat.send.call_args[0][0])
 
 
 class DriverEvaluateAndFailover(unittest.TestCase):

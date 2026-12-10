@@ -342,6 +342,7 @@ class AntigravityDriver(unittest.TestCase):
         sess = call(self.box, "antigravity", "sessions", **ls_env)
         self.assertEqual((sess[0]["session_id"], sess[0]["state"]), ("ls-conv-42", "idle"))
         self.assertTrue(any(p.endswith("/CreateConversation") for p, _ in seen))
+        self.assertEqual(next(b for p, b in seen if p.endswith("/CreateConversation"))["model"], "gemini-4-neon")
 
 
 class AntigravityModelsAndFailedRuns(unittest.TestCase):
@@ -397,7 +398,14 @@ class AntigravityModelsAndFailedRuns(unittest.TestCase):
         failed = [x for x in pend if x["name"] == "demo-w-6-quota"]
         self.assertEqual([x["ask"]["kind"] for x in failed], ["failed"], pend)
         self.assertIn("out of quota", failed[0]["ask"]["text"])
+        self.assertTrue(failed[0]["ask"].get("quota_exhausted"))
+        self.assertIn("antigravity", a.run("provider", "status").json["cooldowns"])
         self.assertEqual([x for x in a.run("pending").json["waiting"] if x["name"] == "demo-w-6-quota"], [])
+        # Resumed with the same session id, it fails the same way again: a new run, reported again.
+        self.assertTrue(a.run("resume", "demo-w-6-quota", "--message", "carry on").json["resumed"])
+        time.sleep(2.5)
+        again = [x for x in a.run("pending").json["waiting"] if x["name"] == "demo-w-6-quota"]
+        self.assertEqual([x["ask"]["kind"] for x in again], ["failed"], again)
 
 
 class MultiToolIntegration(unittest.TestCase):

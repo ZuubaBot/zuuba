@@ -12,11 +12,12 @@ Decided 2026-12-10. Amends `0042-multi-tool-drivers.md` (its Antigravity models)
 
 ## Verified before designing
 
-- `agy` 1.5.28 on mac-14 (2026-12-10): `agy models`; `--model pro|flash|flash_lite` refused as unknown; `--model gemini-4-neon --effort medium`, `gemini-4-carbon --effort low`, `gemini-4-hydrogen --effort xhigh`, `gemini-pro-orchestrator` accepted; `gemini-4-carbon --effort xhigh`, `gemini-4-neon --effort max` and `gemini-4-neon-medium --effort high` refused; the stream's first event names the conversation, and a refusal exits 1, both after about two seconds.
+- `agy` 1.5.28 on the owner's machine (2026-12-10): `agy models`; `--model pro|flash|flash_lite` refused as unknown; `--model gemini-4-neon --effort medium`, `gemini-4-carbon --effort low`, `gemini-4-hydrogen --effort xhigh`, `gemini-pro-orchestrator` accepted; `gemini-4-carbon --effort xhigh`, `gemini-4-neon --effort max` and `gemini-4-neon-medium --effort high` refused; the stream's first event names the conversation, and a refusal exits 1, both after about two seconds; `agy --resume` names its conversation in its first event too.
 - Antigravity's models, hooks and Remote Control pages (2026-12-10): the hook events and what each may return; no hook while `ask_question` waits.
 - A real Antigravity worker started through the driver with the old `pro` tier and `medium` effort ran on `gemini-4-neon`, wrote its file and finished its turn.
 
 ## Not verified
 
 - Which of Neon, Carbon and Hydrogen costs least per token: the models page ranks them by role only. Hydrogen is chosen for the light jobs because it is the fast model on every plan.
+- The ConversationService start path now sends the family id (`gemini-4-neon`), not the tier name: not tried against a live language server.
 - Neon is not on Free or Plus plans; an account without it must name `gemini-4-hydrogen` in its profile.
