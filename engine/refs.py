@@ -188,14 +188,22 @@ def make_value(root, data):
     return made.stdout.strip()
 
 
+class NotSent(RuntimeError):
+    """The push did not start, so nothing went to origin."""
+
+
 def push_value(root, ref, expected, sha, timeout=None):
-    """The push half of swap(), for a commit from make_value()."""
+    """The push half of swap(), for a commit from make_value(). Raises NotSent
+    when the push itself cannot start; anything raised after it started may
+    come from a push that still lands."""
     timeout = timeout or NET_TIMEOUT_S
     env = git_env()
     push = ["git", "-C", root, "push", "-q", "--force-with-lease=%s:%s" % (ref, expected or ""), "origin",
             "%s:%s" % (sha, ref)]
     try:
         p = _origin(push, timeout, env=env)
+    except OSError as why:
+        raise NotSent("git push could not start: %s" % why)
     except RuntimeError:
         if landed(root, ref, sha, min(timeout, PEEK_TIMEOUT_S)):
             return True

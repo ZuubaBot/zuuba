@@ -930,6 +930,7 @@ class SealedOwnerReplies(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, self.home, True)
         self.store, self.given, self.writes, self.then_raise, self.cannot_make = {}, [], 0, False, False
         self.hook_hangs = None   # (started, release): the hook thread's push hangs, then fails without landing
+        self.write_error = None  # (error, landed first): what the push step raises
 
         def make_value(root, doc):
             if self.cannot_make:
@@ -946,12 +947,16 @@ class SealedOwnerReplies(unittest.TestCase):
                 self.hook_hangs[0].set()
                 self.hook_hangs[1].wait(10)
                 raise RuntimeError("cannot reach origin: no answer within 5 s")
+            if self.write_error and not self.write_error[1]:
+                raise self.write_error[0]
             if self.store.get(name, (None, None))[0] != expected:
                 return False
             self.writes += 1
             self.store[name] = ("s%d" % self.writes, doc)
             if self.then_raise:                              # landed, but the push was killed at its limit
                 raise RuntimeError("cannot reach origin: no answer within 5 s")
+            if self.write_error:
+                raise self.write_error[0]
             return True
         for name, fake in (("read_inbox", read_inbox), ("write_inbox", write_inbox), ("make_value", make_value)):
             p = patch.object(refs, name, fake)
@@ -1082,12 +1087,43 @@ class SealedOwnerReplies(unittest.TestCase):
             hook = threading.Thread(name="hook", target=lambda: got.update(
                 hook=self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb"), eid=self.EID))))
             hook.start()
-            self.hook_hangs[0].wait(5)
+            self.assertTrue(self.hook_hangs[0].wait(5))                # the race really ran
             delegate.service_remote_inbox(target)                    # the watcher's pass while the hook's push hangs
             self.hook_hangs[1].set()
             hook.join()
         deliveries += [("hook", r["text"]) for r in got["hook"]]
         self.assertEqual(deliveries, [("watcher", self.TEXT)])
+
+    def test_an_answer_sent_again_is_claimed_afresh_when_the_claimer_of_the_first_died(self):
+        self.assertTrue(self.queue())
+        self.assertEqual(len(delegate._pull_remote_reply(self.ctx("macb"))), 1)          # claimed; then it died
+        self.assertTrue(self.queue())                                                       # the owner sends it again
+        got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
+        self.assertEqual([r["text"] for r in got], [self.TEXT])
+
+    def test_only_a_push_that_never_started_counts_as_not_sent(self):
+        with patch.object(refs, "_origin", side_effect=OSError(11, "Resource temporarily unavailable")):
+            raised = self.outcome(lambda: refs.push_value("/nowhere", refs.INBOX_PREFIX + "macb", None, "abc", 5))
+        self.assertIn("NotSent", raised.get("raised", ""))
+        self.assertTrue(self.queue())
+        self.write_error = (refs.NotSent("git push could not start"), False)
+        self.assertEqual(self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb"))), [])
+        self.assertEqual(len(self.opened()["replies"]), 1)                                  # still there: not sent
+        self.write_error = (OSError(11, "ls-remote could not start"), True)                 # after the push landed
+        got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
+        self.assertIsInstance(got, list, got)
+        self.assertEqual([r["text"] for r in got], [self.TEXT])                             # may have landed: delivered
+
+    def test_a_local_answer_the_hook_took_at_the_last_moment_is_not_delivered_again(self):
+        delivered = []
+        with patch.object(delegate, "_consume_local_reply", lambda c, e: None), \
+                patch.object(delegate, "_mark_escalation", lambda *a: None), \
+                patch.object(delegate, "_refresh_checkin", lambda c: None), \
+                patch.object(delegate, "_deliver_to_existing_session",
+                             lambda c, e, t: (delivered.append(t), (True, "sent"))[1]):
+            res = self.outcome(lambda: delegate.handle_owner_reply(self.ctx("macb"), self.EID, self.TEXT, owner=self.OWNER))
+        self.assertEqual(delivered, [])
+        self.assertTrue(res.get("ok"), res)
 
     def test_a_reply_file_the_hook_took_first_is_not_delivered_again_by_the_watcher(self):
         target = self.ctx("macb")
