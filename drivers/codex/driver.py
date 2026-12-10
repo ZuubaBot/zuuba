@@ -56,7 +56,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "ultra")
 # Token-optimized defaults following decision 0040:
 # - One model builds (`gpt-6.2-sol`); hard work raises effort (`xhigh`).
 # - Top reasoning model (`gpt-6.2-astra`) is reserved for planning and review.
-# - Fast affordable tier (`gpt-6-luna`) handles log reading (medium) and relay.
+# - Fast affordable tier (`gpt-6-luna`) handles log reading (medium).
+# - The relay row is unused since decision 0051, kept so profiles naming it stay valid.
 DEFAULT_JOBS = {
     "manager": {"model": "gpt-6.2-sol", "effort": "medium"},
     "plan": {"model": "gpt-6.2-astra", "effort": "high"},

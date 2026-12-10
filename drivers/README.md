@@ -29,7 +29,7 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 | `is_quota_error(text)` | Whether an error, or a short final message that is itself a limit notice, indicates provider rate-limit or quota exhaustion (used for automatic failover and cooldown). The engine never applies it to a long report. |
 | `session_quota(session_id)` (optional) | Whether the session's latest turn ended on the provider's usage limit, read from the error the tool recorded, never from words in an answer: True or False, or None when it cannot find the record, so the engine falls back to `is_quota_error` on a short final message. Preferred over `is_quota_error` when present. |
 | `spend(since)` | `({session_id: totals}, {model: totals})` for everything after `since`. Each totals has `input`, `cache_write`, `cache_read`, `output`, `calls` and `iet`: input-equivalent tokens, each kind of token weighted by its price relative to a fresh input token. A helper a session starts counts against that session. |
-| `playbook_prompt(role)` | The prompt that starts Zuuba's own playbook for `manager` or `relay` in this tool. |
+| `playbook_prompt(role)` | The prompt that starts Zuuba's own playbook for `manager` or `relay` in this tool (the relay is retired: its prompt only tells a leftover session to end, decision 0051). |
 | `watch_hint(name)` | What a person types to watch a session. |
 | `channel(name)` | `{"state_dir": …, "needs": […]}`: where this tool's bridge for that chat channel keeps its state, and the programs the bridge needs on the machine, each as `{"program", "packages"}` with the package that provides it in each package manager. Raise `RuntimeError` for a channel it cannot bridge. |
 | `ready()` | Is the tool installed on this machine, and signed in? Rows (below). |
@@ -70,6 +70,7 @@ Every function takes `state_dir`, the folder the AI tool's bridge reads. The cha
 | `secret_status(state_dir)` | Does this machine hold a secret the channel accepts? `{"ok", "account", "problem"}`: `ok` is true with the name the channel knows the account by, false when none is saved or the channel refused it, `None` when the channel could not be asked. Never return the secret. |
 | `save_secret(secret, state_dir)` | Keep the secret the user typed, in `state_dir` and nowhere else, readable by the user alone. Raise `ValueError` for something that is not one at all. |
 | `instructions(state_dir, account=None)` | What to tell the user at the machine: `{"secret": how to get the channel's secret, "pair": how to get a pairing code}`. `account` is the name `secret_status` gave. It asks the channel nothing. |
+| `shared_key(state_dir)` | 32 bytes derived from the channel's secret (such as HMAC-SHA256 of the secret over a fixed label), the same on every one of the owner's machines that saved it; `None` when this machine holds no secret. The engine seals what machines leave each other on the code host with it (decision 0051). Never return the secret itself. |
 
 The engine hands `save_secret` and `pair` only what the user typed at the machine's own terminal. A driver must never take either from anywhere else: not from a message on the channel, and not from a file.
 

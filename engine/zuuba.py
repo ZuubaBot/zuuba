@@ -29,7 +29,19 @@ instead of in a model's judgement:
                        it asks), and every one that went idle with a final
                        message not reported before
                        (--peek: mark nothing seen; --peek --new: only what an
-                       earlier --new did not report, for a relay's own wake)
+                       earlier --new did not report)
+  remote MACHINE OP [ARGS] [--wait S]   an order to another checked-in machine,
+                       carried out there by its watcher, from the machine that
+                       runs the manager: spawn NAME --brief F [--job K] [--size S]
+                       [--driver D], load, pending [--cached: what its watcher
+                       last posted, no order sent], ack ID=KEY..., resume NAME
+                       --message M, stop NAME, desktop (the owner's session
+                       command on standard input); waits up to S seconds
+                       (default 60) for the answer, else says it is queued;
+                       result ID reads an answer later
+  desktop [TEXT]       the owner's session command (session progress, send,
+                       stop, resume), TEXT or standard input, against open
+                       desktop sessions here or on another checked-in machine
   usage [--hours N]    AI spend per session over the window
   budget [--set-...]   today's spend by the manager and its workers against the
                        profile's budget; --set-* saves a new number to the
@@ -78,16 +90,18 @@ instead of in a model's judgement:
   release record       count one release as started
   start                start the manager itself (idempotent), with its chat
                        channel, and keep the machine awake on power while it runs
-  restart [--dry-run]  stop the Zuuba session this machine runs (the manager or
-                       its relay), wait till it is gone, start a fresh one
-                       through one watch pass (same lease, no failover)
+  restart [--dry-run]  stop the Zuuba session this machine runs (the manager, or
+                       a leftover relay), wait till it is gone, start a fresh one
+                       through one watch pass (same lease, no failover); a
+                       machine that stands by runs no session
   pair CODE            approve the code the chat channel sent you
   say [TEXT] [--reply-to ID]   send the user a message written in Markdown,
                        formatted the way the chat channel shows it (TEXT, or
                        standard input when it is left out)
   watch                every few minutes from a background job: hold the lease
-                       and keep the manager up, or stand by with the relay and
-                       take over when the lease goes stale
+                       and keep the manager up, or stand by, carrying out the
+                       manager's orders, and take over when the lease goes stale
+                       (--listen: keep listening until the next pass)
   lease status|handoff --to MACHINE|pause|resume   who runs the manager, and
                        which machines checked in; move it (on the user's word,
                        only to a machine that checked in lately); pause stops
@@ -112,7 +126,7 @@ instead of in a model's judgement:
                        sources, local readiness, local model catalog, and when
                        its guide was last checked
   rename NAME          give this machine another of the profile's names: the
-                       lease and the relay follow, so nothing fails over
+                       lease and its orders follow, so nothing fails over
 
 Every subcommand prints JSON on stdout. Exit 0 = the answer is in the JSON
 (including "no, at capacity"); exit 2 = bad usage; exit 1 = could not answer.
@@ -148,6 +162,7 @@ import failover  # noqa: E402
 import gitguard  # noqa: E402
 import health  # noqa: E402
 import merge  # noqa: E402
+import orders  # noqa: E402
 import providers  # noqa: E402
 import refs  # noqa: E402
 import review  # noqa: E402
@@ -212,7 +227,7 @@ def cmd_say(ctx, args):
 HANDLERS = {
     "context": cmd_context, "profile": cmd_profile, "clock": timing.cmd_clock, "health": health.cmd_health,
     "load": cmd_load, "sessions": session_inventory.cmd_sessions, "desktop": cmd_desktop,
-    "release": timing.cmd_release, "spawn": workers.cmd_spawn,
+    "release": timing.cmd_release, "spawn": workers.cmd_spawn, "remote": orders.cmd_remote,
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
     "power": shared.cmd_power, "hold": shared.cmd_hold, "provider": providers.cmd_provider,
@@ -249,7 +264,8 @@ def parser():
     sub.add_parser("load")
     ss = sub.add_parser("sessions")
     ss.add_argument("--local", action="store_true", help="only this machine, skipping peer check-ins")
-    sub.add_parser("desktop", help="read progress for open desktop sessions").add_argument("request", nargs="?")
+    sub.add_parser("desktop", help="the owner's session command: progress, send, stop or resume").add_argument(
+        "request", nargs="?")
     sp = sub.add_parser("spawn")
     sp.add_argument("name")
     sp.add_argument("--brief", required=True)
@@ -270,7 +286,20 @@ def parser():
     pd.add_argument("--peek", action="store_true", help="report finished sessions without marking them seen")
     pd.add_argument("--ack", nargs="+", metavar="ID=KEY", help="mark these finished messages seen")
     pd.add_argument("--new", action="store_true",
-                    help="with --peek: leave out what an earlier --new already reported (a relay's own wake)")
+                    help="with --peek: leave out what an earlier --new already reported")
+    ro = sub.add_parser("remote", help="an order to another checked-in machine, carried out by its watcher")
+    ro.add_argument("machine", help="the machine, as zuuba lease status lists it under checked_in")
+    ro.add_argument("op", choices=list(orders.OPS) + ["result"])
+    ro.add_argument("args", nargs="*", help="spawn, resume, stop: the worker's name; ack: ID=KEY pairs; "
+                                            "result: the order's id; desktop: the command (else standard input)")
+    ro.add_argument("--brief", help="spawn: the brief file")
+    ro.add_argument("--job", default="build", choices=list(orders.SPAWN_JOBS), help="spawn: the kind of job")
+    ro.add_argument("--size", default="standard", choices=list(orders.SIZES), help="spawn: for a building job")
+    ro.add_argument("--driver", help="spawn: override the AI tool driver for this worker")
+    ro.add_argument("--message", help="resume: what to tell the worker")
+    ro.add_argument("--wait", type=int, default=60, help="seconds to wait for the answer (default 60)")
+    ro.add_argument("--cached", action="store_true",
+                    help="pending: what the machine's watcher last posted, without sending an order")
     up = sub.add_parser("usage")
     up.add_argument("--hours", type=float, default=24)
     up.add_argument("--top", type=int, default=12)
@@ -324,7 +353,8 @@ def parser():
     sy.add_argument("text", nargs="?", help="the message; read from standard input when left out")
     sy.add_argument("--reply-to", help="the id of the user's message this answers")
     wp = sub.add_parser("watch")
-    wp.add_argument("--listen", action="store_true", help="service the backup inbox between scheduled watches")
+    wp.add_argument("--listen", action="store_true",
+                    help="keep listening between scheduled watches: the backup inbox, owner replies, orders")
     wp.add_argument("--dry-run", action="store_true", help="move the lease but start and stop nothing")
     lp = sub.add_parser("lease")
     lp.add_argument("action", choices=["status", "handoff", "pause", "resume"])

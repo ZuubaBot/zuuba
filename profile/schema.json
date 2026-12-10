@@ -320,7 +320,7 @@
             "codex",
             "antigravity"
           ],
-          "description": "The primary AI coding tool (runs the manager, relay, and any job that does not name a driver of its own). Nothing outside a driver knows the tool."
+          "description": "The primary AI coding tool (runs the manager and any job that does not name a driver of its own). Nothing outside a driver knows the tool."
         },
         "also_install": {
           "type": "array",
@@ -397,7 +397,8 @@
             },
             "relay": {
               "$ref": "#/$defs/job",
-              "description": "The helper on a machine that is not in charge; it only passes messages on. Falls back to procedure."
+              "deprecated": true,
+              "description": "Unused: it ran the relay, retired by decision 0051, since another machine now takes orders through its watcher with no AI. Kept so that profiles naming it stay valid. Falls back to procedure."
             },
             "research": {
               "$ref": "#/$defs/job",

@@ -1,9 +1,17 @@
-"""Handle an owner's explicit desktop command against freshly observed project sessions."""
+"""Handle an owner's explicit desktop command against freshly observed project sessions.
+
+A title open on this machine is acted on here. A title open on one other
+checked-in machine is sent there as an order (orders.py), which that machine's
+watcher carries out against its own sessions; only the machine running Zuuba
+may send one.
+"""
 
 import re
 
+import orders
 import session_inventory
 import spend
+from base import env_int
 
 
 def parse(text):
@@ -28,7 +36,36 @@ def parse(text):
     return action, title, message
 
 
-def reply(ctx, command, *, progress_only=False):
+def command_text(command):
+    """The owner's command in the one form parse() reads back the same."""
+    action, title, message = command
+    return ("session %s %s" % (action, title)).strip() + ("\n" + message if message else "")
+
+
+def _send_to_peer(ctx, host, command):
+    """Send the owner's command, with the title exactly as they typed it, to
+    the machine the title is open on, and wait a little for its answer."""
+    action, title, _message = command
+    if len(command_text(command).encode("utf-8")) > orders.MAX_TEXT:
+        return (f"That instruction is longer than the {orders.MAX_TEXT // 1024} KB another machine takes. Shorten it. "
+                f"No command was sent.")
+    try:
+        posted = orders.post(ctx, host, "desktop", {"text": command_text(command)})
+    except RuntimeError as error:
+        return f'"{title}" is open on {host}, but the code host could not be reached ({error}). No command was sent.'
+    if not posted.get("ok"):
+        return f'"{title}" is open on {host}, not {ctx.name}, and could not be sent there: {posted["error"]}.'
+    result = orders.wait_result(ctx, host, posted["id"], env_int("ZUUBA_ORDER_WAIT_S", orders.DESKTOP_WAIT_S))
+    if result is None:
+        orders.remember_control(ctx, host, posted["id"], title, action)
+        return (f'Sent to {host}. Its watcher has not confirmed yet; "session progress" shows its answer once it '
+                f'does.')
+    return orders.describe_control(host, result)
+
+
+def reply(ctx, command, *, progress_only=False, forward=True):
+    """The answer to the owner's command. `forward` is False on a machine
+    carrying out another machine's order: it acts on its own sessions only."""
     action, title, message = command
     if action != "progress" and not title:
         return "Name the exact desktop session in this message."
@@ -38,13 +75,17 @@ def reply(ctx, command, *, progress_only=False):
     observations, unavailable = session_inventory.observations(ctx)
     peers, peers_unavailable = session_inventory.peer_snapshots(ctx)
     rows = [(provider, driver, row) for provider, driver, source, row in observations if source == "desktop"]
+    # A check-in carries a title cleaned and cut short: a title is the same one
+    # when it is exactly the same, or the same once cleaned that way.
+    wanted = session_inventory.clean_title(title)
     if title:
-        rows = [(p, d, r) for p, d, r in rows if r["name"] == title]
+        rows = [(p, d, r) for p, d, r in rows
+                if r["name"] == title or session_inventory.clean_title(r["name"]) == wanted]
     remote_rows = [
         (peer, s)
         for peer in peers
         for s in (peer.get("sessions") or [])
-        if s.get("source") == "desktop" and (not title or s.get("name") == title)
+        if s.get("source") == "desktop" and (not title or s.get("name") == wanted)
     ]
     if action == "progress":
         lines = []
@@ -68,7 +109,7 @@ def reply(ctx, command, *, progress_only=False):
             machine = peer["machine"]
             lines.append(
                 f"{machine} · {s['provider']} · {s['name']} ({s['state']})\n"
-                f"Observed {age_text} via check-in (live progress and controls are local to {machine})."
+                f"Observed {age_text} via check-in (live progress shows only on {machine})."
             )
         if unavailable:
             lines.append("Could not fully check: " + ", ".join(sorted({item["provider"] for item in unavailable})))
@@ -88,18 +129,26 @@ def reply(ctx, command, *, progress_only=False):
                 lines.insert(0, f"No matching open desktop session found on {ctx.name} (also checked: {checked}).")
             else:
                 lines.insert(0, "No matching open desktop session found on " + ctx.name + ".")
+        if forward:
+            # What other machines answered to commands they had not confirmed in time.
+            try:
+                lines.extend(orders.confirmed_controls(ctx))
+            except OSError:
+                lines.append("Could not read the answers other machines sent back.")
         return "\n\n".join(lines)
     if unavailable:
         return "The host could not verify the complete session list. No command was sent."
-    if len(rows) != 1:
-        if rows:
-            return "That title matches multiple open sessions. Give one a unique title first."
-        remote_hosts = sorted({peer["machine"] for peer, _s in remote_rows})
-        if len(remote_hosts) == 1:
-            host = remote_hosts[0]
-            return f'"{title}" is open on {host}, not {ctx.name}. Send "move to {host}" to control sessions on {host}.'
-        if len(remote_hosts) > 1:
-            return f'"{title}" is open on {", ".join(remote_hosts)}, not {ctx.name}. Move Zuuba to the machine you want to control.'
+    if len(rows) + len(remote_rows) > 1:
+        # Here and on another machine is as ambiguous as twice here.
+        places = ([ctx.name] if rows else []) + sorted({peer["machine"] for peer, _s in remote_rows})
+        return (f"That title matches multiple open sessions (on {', '.join(places)}). Give one a unique title "
+                f"first. No command was sent.")
+    if remote_rows:
+        host = remote_rows[0][0]["machine"]
+        if not forward:
+            return f'"{title}" is open on {host}, not {ctx.name}.'
+        return _send_to_peer(ctx, host, command)
+    if not rows:
         return "No open desktop session has that exact title on " + ctx.name + "."
     provider, driver, row = rows[0]
     if not hasattr(driver, "desktop_actions") or action not in driver.desktop_actions(row):
@@ -112,7 +161,9 @@ def reply(ctx, command, *, progress_only=False):
 
 
 def cli(ctx, text):
+    """`zuuba desktop`: the owner's own message, as the manager received it."""
     command = parse(text)
-    if command is None or command[0] != "progress":
-        raise RuntimeError("Only progress is available here. Session controls require the paired host-managed inbox.")
-    return reply(ctx, command, progress_only=True)
+    if command is None:
+        raise RuntimeError("That is not a session command: session progress, send, stop or resume, with the exact "
+                           "session title.")
+    return reply(ctx, command)

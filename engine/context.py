@@ -36,7 +36,7 @@ INTERFACE = {
                 "project_skills", "project_shell_hooks", "sync_project_skills", "sync_project_hooks",
                 "prepare_channel", "link_machines"),
     "chat_channel": ("pair", "owner", "ensure_access", "notify", "send",
-                     "secret_status", "save_secret", "instructions"),
+                     "secret_status", "save_secret", "instructions", "shared_key"),
     "machine": ("free_memory_percent", "idle_seconds", "keep_awake", "python_for_jobs", "install_job",
                 "this_machine", "job_status", "run_job", "put_on_path", "install_program", "trust_roots"),
 }

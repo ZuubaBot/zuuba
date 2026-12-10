@@ -659,7 +659,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(set(jobs), set(context.JOBS))
         self.assertEqual(jobs["review"], {"model": "opus", "effort": "xhigh", "advisor": None})
         self.assertEqual(jobs["build_hard"], jobs["build"])   # left out of this profile: building's
-        self.assertEqual(jobs["relay"], {"model": "sonnet", "effort": None, "advisor": None})
+        self.assertEqual(jobs["relay"], jobs["procedure"])   # unused since decision 0051: left out, the procedure's
 
     def test_the_project_is_found_from_a_worktree_or_from_its_state_folder(self):
         sb = sandbox(self)

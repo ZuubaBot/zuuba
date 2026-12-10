@@ -37,7 +37,7 @@ MACHINE_SCHEMA = os.path.join(HERE, "machine.schema.json")
 RULES = {"type", "const", "enum", "pattern", "minLength", "minimum", "maximum", "exclusiveMinimum",
          "properties", "required", "additionalProperties", "propertyNames", "minProperties",
          "items", "minItems", "uniqueItems", "$ref"}
-NOTES = {"$schema", "$defs", "title", "description"}
+NOTES = {"$schema", "$defs", "title", "description", "deprecated"}   # deprecated: kept only so old profiles stay valid
 KEYWORDS = RULES | NOTES
 
 

@@ -3,7 +3,8 @@
 The contract: the lease on origin moves only by compare-and-swap (a stale
 write is refused); the machine the profile puts in charge takes an absent
 lease, no other machine does; the holder renews and restarts a dead manager;
-every other machine runs the relay and takes over only once the lease has gone
+every other machine stands by with no session (its watcher carries out the
+manager's orders, test_orders.py) and takes over only once the lease has gone
 stale for the profile's takeover time, letting the owner alone through on the
 chat channel and telling them; a machine that finds the lease elsewhere stops
 its own manager; an unreachable origin changes nothing; pause stops the manager
@@ -84,7 +85,7 @@ class Watch(unittest.TestCase):
         self.assertEqual(a.at(T0).json["action"], "wait")
         self.assertEqual(b.at(T0).json["action"], "take")
 
-    def test_the_holder_renews_and_restarts_a_dead_manager_the_other_machine_stands_by_with_the_relay(self):
+    def test_the_holder_renews_and_restarts_a_dead_manager_the_other_machine_stands_by_with_no_session(self):
         w = World(self)
         a, b = w.machine("maca"), w.machine("macb")
         a.at(T0)
@@ -93,11 +94,9 @@ class Watch(unittest.TestCase):
         self.assertEqual(stamp(w.lease()["renewed_at"]), stamp(plus(5)))
 
         sb = b.at(plus(6))
-        self.assertEqual(sb.json["action"], "stand-by")
-        self.assertEqual(b.names(), [RELAY_B])
-        relay = b.bg_calls()[0]
-        self.assertEqual(relay[-2:], ["--", "/zuuba relay"])
-        self.assertEqual(relay[relay.index("--model") + 1], "sonnet")           # the profile's relay job
+        self.assertEqual((sb.json["action"], sb.json["relay"]), ("stand-by", "unchanged"))
+        self.assertEqual((b.names(), b.bg_calls()), ([], []))                  # its watcher takes the orders
+        self.assertEqual(sb.json["orders"], {"ok": True, "taken": []})
 
         a.set_sessions([])                                                     # the manager crashed on A
         back = a.at(plus(10))
@@ -123,7 +122,7 @@ class Watch(unittest.TestCase):
         # A wakes with its manager still running: it finds the lease elsewhere and stops it.
         wake = a.at(plus(17))
         self.assertEqual(wake.json["action"], "stop")
-        self.assertEqual(a.names(), [RELAY_A])
+        self.assertEqual(a.names(), [])
         # ...and never takes it back by itself while B renews.
         b.at(plus(20))
         self.assertEqual(a.at(plus(25)).json["action"], "stand-by")
@@ -320,6 +319,19 @@ class Watch(unittest.TestCase):
         self.assertEqual(b.names(), [MANAGER])
         self.assertEqual(b.run("watch", STUB_PUSH_LIES="1", ZUUBA_TEST_NOW=plus(25)).json["action"], "renew")
 
+    def test_a_machine_that_stands_by_stops_a_relay_left_running_and_starts_none(self):
+        w = World(self)
+        a = w.machine("maca")
+        a.at(T0)
+        stray = {"name": RELAY_B, "id": "beef0001", "sessionId": "beef0001-x", "status": "idle", "kind": "background"}
+        b = w.machine("macb", sessions=[stray])
+        for when in (plus(1), plus(6)):
+            sb = b.at(when)
+            self.assertEqual(sb.json["action"], "stand-by", sb)
+            self.assertEqual(b.names(), [])
+        self.assertEqual(b.stops(), [["stop", "beef0001"]])
+        self.assertEqual(b.bg_calls(), [])                                     # no relay is ever started
+
     def test_a_machine_that_holds_the_lease_stops_a_relay_left_running_beside_the_manager(self):
         w = World(self)
         stray = {"name": RELAY_A, "id": "beef0001", "sessionId": "beef0001-x", "status": "idle", "kind": "background"}
@@ -512,7 +524,7 @@ class Restart(unittest.TestCase):
         self.assertRegex(paused.json["message"], "^Stopped old Zuuba abcd0001; started nothing: Zuuba is paused on every machine")
         self.assertEqual(a.names(), [])
 
-    def test_on_a_machine_that_no_longer_holds_the_lease_it_stops_the_manager_and_runs_the_relay(self):
+    def test_on_a_machine_that_no_longer_holds_the_lease_it_stops_the_manager_and_starts_nothing(self):
         w = World(self)
         a, b = w.machine("maca"), w.machine("macb")
         a.at(T0)
@@ -520,19 +532,23 @@ class Restart(unittest.TestCase):
         self.assertTrue(a.at(plus(1), "lease", "handoff", "--to", "macb").json["handed_off"])   # B holds it now
         r = a.at(plus(2), "restart")
         self.assertEqual(r.status, 0, r)
-        self.assertEqual(r.json["message"], "Stopped old Zuuba abcd0001, started Zuuba relay abcd0002")
-        self.assertEqual(a.names(), [RELAY_A])
+        self.assertEqual((r.json["ok"], r.json["restarted"]), (True, False))
+        self.assertEqual(r.json["message"], "Stopped old Zuuba abcd0001; started nothing: Zuuba runs on macb; this "
+                                            "machine stands by and its watcher carries out the orders sent here")
+        self.assertEqual(a.names(), [])
 
-    def test_on_a_standby_it_replaces_the_relay(self):
+    def test_on_a_standby_it_stops_a_relay_left_from_before_and_starts_nothing(self):
         w = World(self)
         a, b = w.machine("maca"), w.machine("macb")
         a.at(T0)
-        b.at(plus(1))                                                         # relay abcd0001 on B
+        b.at(plus(1))
+        b.set_sessions([{"name": RELAY_B, "id": "beef0001", "sessionId": "beef0001-x", "status": "idle",
+                         "kind": "background"}])
         r = b.at(plus(3), "restart")
         self.assertEqual(r.status, 0, r)
-        self.assertEqual(r.json["message"], "Stopped old Zuuba relay abcd0001, started new abcd0002")
-        self.assertEqual(b.names(), [RELAY_B])
-        self.assertFalse(b.started(MANAGER))
+        self.assertRegex(r.json["message"], "^Stopped old Zuuba relay beef0001; started nothing: Zuuba runs on maca")
+        self.assertEqual(b.names(), [])
+        self.assertEqual(b.bg_calls(), [])
         self.assertEqual(w.lease()["holder"], "maca")
 
     def test_it_leaves_the_running_manager_alone_while_a_watch_holds_the_lock_or_origin_is_unreachable(self):
@@ -610,18 +626,20 @@ class Rename(unittest.TestCase):
         self.assertEqual(a.names(), [MANAGER])
         self.assertEqual(b.at(plus(6)).json["action"], "stand-by")
 
-    def test_on_a_standby_the_relay_restarts_under_the_new_name_and_the_lease_is_left_alone(self):
+    def test_on_a_standby_a_relay_under_the_old_name_is_stopped_and_the_lease_is_left_alone(self):
         w = World(self)
         a, b = w.machine("maca"), w.machine("macb")
         a.at(T0)
         b.at(plus(1))
-        self.assertEqual(b.names(), [RELAY_B])
+        b.set_sessions([{"name": RELAY_B, "id": "beef0001", "sessionId": "beef0001-x", "status": "idle",
+                         "kind": "background"}])
         r = b.at(plus(2), "rename", "desk-2")
         self.assertEqual(r.status, 0, r)
         self.assertFalse(r.json["lease_renamed"])
-        self.assertEqual(b.names(), ["zuuba-demo-relay-desk-2"])
+        self.assertEqual((b.names(), b.bg_calls()), ([], []))
         self.assertEqual(w.lease()["holder"], "maca")
         self.assertEqual(b.at(plus(5)).json["action"], "stand-by")
+        self.assertEqual([h["host"] for h in a.at(plus(5), "lease", "status").json["checked_in"]], ["desk-2"])
 
     def test_a_name_the_lease_gives_another_machine_or_the_profile_does_not_list_is_refused(self):
         w = World(self)
@@ -636,7 +654,7 @@ class Rename(unittest.TestCase):
         self.assertRegex(unlisted.json["error"], "tower is not in the profile's machines list")
         self.assertEqual(b.at(plus(4), "rename", "!!!").status, 2)
         self.assertEqual(b.state("machine.json")["name"], "macb")
-        self.assertEqual(b.names(), [RELAY_B])
+        self.assertEqual(b.names(), [])
         self.assertEqual(w.lease()["holder"], "maca")
 
 
@@ -645,7 +663,7 @@ class Handoff(unittest.TestCase):
         w = World(self)
         a, b = w.machine("maca"), w.machine("macb")
         a.at(T0)
-        b.at(plus(1))                                                         # standing by with the relay checks B in
+        b.at(plus(1))                                                         # standing by checks B in
         self.assertRegex(b.at(plus(1), "lease", "handoff", "--to", "macb").json["error"], "does not hold")
         h = a.at(plus(2), "lease", "handoff", "--to", "macb")
         self.assertTrue(h.json["handed_off"])

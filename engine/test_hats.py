@@ -33,7 +33,7 @@ class Hats(unittest.TestCase):
         self.assertEqual(named, here)
         self.assertEqual(here, {"product-manager.md", "engineering-manager.md", "senior-engineer.md",
                                 "release-manager.md", "on-call.md", "cost-controller.md", "data-analyst.md",
-                                "architect.md", "health-ladder.md", "relay.md"})
+                                "architect.md", "health-ladder.md"})
 
     def test_the_hats_name_no_ai_tool_chat_channel_or_machine_type(self):
         prose.check_plain_words(self, HATS)
@@ -65,7 +65,8 @@ class Hats(unittest.TestCase):
         self.assertEqual(sorted(os.path.basename(os.path.dirname(p)) for p in GUIDES), sorted(offered))
         for name in offered:
             driver = context.load_driver(name, "ai_tool")
-            # The prompts the driver starts the manager and the relay with are modes the skill has.
+            # The prompts the driver starts the manager and the relay with are modes the skill has
+            # (the relay's says it is retired, so a leftover one ends).
             for role in ("manager", "relay"):
                 self.assertIn(driver.playbook_prompt(role), read(os.path.join(SKILL, "SKILL.md")))
 

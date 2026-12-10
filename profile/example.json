@@ -124,9 +124,6 @@
         "model": "haiku",
         "effort": "medium"
       },
-      "relay": {
-        "model": "sonnet"
-      },
       "research": {
         "model": "opus",
         "effort": "high"

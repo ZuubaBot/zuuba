@@ -565,12 +565,20 @@ class FallbackChat(unittest.TestCase):
         self.assertIn("macb · codex · Peer desktop task (working)", self.messages[-1]["text"])
         self.assertIn("Observed 3 min ago via check-in", self.messages[-1]["text"])
 
-        # Direct stop targeting macb's desktop session tells owner how to hand off.
+        # Direct stop targeting macb's desktop session goes to macb as an order for its watcher.
         self.update(62, "session stop Peer desktop task")
-        self.assertEqual(self.box.at(plus(6)).json["inbox"], "desktop reply pending")
+        sent = self.box.run("watch", ZUUBA_TEST_NOW=plus(6), ZUUBA_ORDER_WAIT_S="0")
+        self.assertEqual(sent.json["inbox"], "desktop reply pending", sent)
         self.assertEqual(self.box.at(plus(7)).json["inbox"], "replied")
-        self.assertIn('"Peer desktop task" is open on macb, not maca.', self.messages[-1]["text"])
-        self.assertIn('move to macb', self.messages[-1]["text"])
+        self.assertIn("Sent to macb. Its watcher has not confirmed yet", self.messages[-1]["text"])
+        import context
+        import seal
+        doc = self.world.ref("refs/zuuba/orders/macb")
+        self.assertNotIn("Peer desktop task", json.dumps(doc))                    # sealed on the code host
+        key = seal.project_key(context.load_driver("telegram", "chat_channel").shared_key(
+            str(Path(self.box.dir, "telegram"))), "demo")
+        posted = seal.unseal(key, "refs/zuuba/orders/macb", doc)["orders"]
+        self.assertEqual([(o["op"], o["args"]) for o in posted], [("desktop", {"text": "session stop Peer desktop task"})])
 
         # Once macb's check-in ages past takeover_minutes (15 min), it drops out.
         stale_sess = self.box.at(plus(18), "sessions").json
