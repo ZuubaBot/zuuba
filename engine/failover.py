@@ -71,14 +71,43 @@ def checked_in(ctx, now, install_id):
     return sorted(newest.values(), key=lambda h: h["age_s"])
 
 
-def twin_checked_in(rows, ref, mine, last_at, now, stale_s):
+def twin_checked_in(row, mine, last, now, stale_s):
     """Has another install checked in under this machine's name since this
-    one last did? Both overwrite one check-in, so each sees the other's."""
-    row = next((r for r in rows if r.get("ref") == ref), None)
-    if not row or not mine or not last_at or row.get("install_id") in (None, mine):
+    one last did under it? `row`: the check-in on that name; `last`: this
+    install's last check-in, {"ref", "at"}, whatever its name was then (the
+    caller passes only one made under this name, so a rename starts afresh).
+    Both installs overwrite one check-in, so each sees the other's."""
+    if not row or not mine or not (last or {}).get("at") or row.get("install_id") in (None, mine):
         return False
-    theirs, ours = lease_age_s({"renewed_at": row.get("at")}, now), lease_age_s({"renewed_at": last_at}, now)
+    theirs, ours = lease_age_s({"renewed_at": row.get("at")}, now), lease_age_s({"renewed_at": last["at"]}, now)
     return theirs < ours and theirs < stale_s
+
+
+TWIN_TEXT = ("Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name of its own "
+             "in the profile, then run install on it under that name.")
+
+
+def twin_watch(ctx, cfg, rows, name, mine, twin_seen, lease, now):
+    """Tell the owner once of two installs under one name, whichever sees it
+    first, and say so in this machine's check-in ("twin_told"), so the other
+    install, reading it, stays quiet. A name not seen twinned for the takeover
+    time is told again if it happens again. Returns (notified or None, told)."""
+    told = cfg.get("twin") if isinstance(cfg.get("twin"), dict) else {}
+    if told.get("name") != name or lease_age_s({"renewed_at": told.get("seen_at")}, now) >= ctx.stale_s:
+        told = {}
+    notified = None
+    if twin_seen:
+        row = next((r for r in rows or [] if r.get("ref") == name), None)
+        theirs = row if row and row.get("install_id") not in (None, mine) else {}
+        if not told and not theirs.get("twin_told"):
+            notified = notify(ctx, TWIN_TEXT % ctx.name, lease, kind="Blocked")
+        told = {"name": name, "seen_at": now.isoformat()}
+    cfg.pop("twin_notified", None)   # the flag before, which never let a second twin be told
+    if told:
+        cfg["twin"] = told
+    else:
+        cfg.pop("twin", None)
+    return notified, bool(told)
 
 
 def owner_id(ctx, lease):
@@ -200,7 +229,7 @@ def cmd_watch(ctx, args):
         log_watch(ctx, dict(result, at=now_utc().isoformat()))
         out(ctx.answer(result))
         return
-    # The pass takes every order however short the watch, within a budget of its own.
+    # The pass has a budget of its own, however short the watch (pass_deadline).
     ctx.watch_until = pass_deadline(ctx, started_at)
     try:
         result = watch_once(ctx, args.dry_run)
@@ -473,20 +502,28 @@ def watch_once(ctx, dry_run=False):
     # A dry run changes nothing anywhere, this machine's check-in included.
     result["checked_in"] = False
     if not dry_run:
+        name = ref_safe(me)
         try:
             rows = refs.fetch_checkins(root)
         except RuntimeError:
             rows = None
-        if rows is not None and twin_checked_in(rows, ref_safe(me), mine, cfg.get("last_checkin_at"), now, stale_s):
-            result["twin"] = True   # a machine that stands by under this name too, which the lease never shows
-        result["checked_in"] = rows is not None and refs.check_in(root, ref_safe(me), checkin_data, rows)
+        last = cfg.get("last_checkin") if isinstance(cfg.get("last_checkin"), dict) else {}
+        row = next((r for r in rows or [] if r.get("ref") == name), None)
+        # A machine that stands by under this name too, which the lease never shows.
+        seen = rows is not None and twin_checked_in(row, mine, last if last.get("ref") == name else None, now, stale_s)
+        if seen:
+            result["twin"] = True
+        notified, told = twin_watch(ctx, cfg, rows, name, mine, seen or action == "twin", lease, now)
+        if notified is not None:
+            result["notified"] = notified
+        if told:
+            checkin_data["twin_told"] = True
+        # Stamped as it is pushed, not when the pass began: a long pass must not age it.
+        checkin_data["at"] = now_utc().isoformat()
+        result["checked_in"] = rows is not None and refs.check_in(root, name, checkin_data, rows)
         if result["checked_in"]:
-            cfg["last_checkin_at"] = now.isoformat()
-    if (result["action"] == "twin" or result.get("twin")) and not dry_run and not cfg.get("twin_notified"):
-        cfg["twin_notified"] = True
-        result["notified"] = notify(
-            ctx, "Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name "
-                 "of its own in the profile, then run install on it under that name." % me, lease, kind="Blocked")
+            cfg["last_checkin"] = {"ref": name, "at": checkin_data["at"]}
+        cfg.pop("last_checkin_at", None)
     # What this machine last confirmed, for the offline fence above.
     cfg.update(last_lease_ok=now.isoformat(), last_holder_me=holder_me)
     if not dry_run:
@@ -653,6 +690,7 @@ def cmd_rename(ctx, args):
         if held and not refs.write(root, refs.LEASE, sha, dict(lease, holder=new, renewed_at=now_utc().isoformat())):
             fail("the lease moved while renaming; renamed nothing, try again")
         set_machine(ctx, new)
+        ctx.watch_until = pass_deadline(ctx, time.monotonic())
         result = watch_once(ctx)
     finally:
         lock.close()

@@ -95,15 +95,16 @@ def _head_lines(transcript_path):
             if not line:
                 break
             seen += len(line)
-            skip, more = bool(COMPACTED.search(line)), line
+            skip, more, parts = bool(COMPACTED.search(line)), line, [line]
             while not more.endswith(b"\n") and seen < SCAN_BYTES:
                 more = fh.readline(65_536)
                 if not more:
                     break
                 seen += len(more)
                 if not skip:
-                    line += more
+                    parts.append(more)   # joined once: adding each to the line copies it every time
             if not skip:
+                line = b"".join(parts)
                 kept += len(line)
                 lines.append(line.decode("utf-8", errors="replace"))
     return lines

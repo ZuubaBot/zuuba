@@ -14,7 +14,8 @@ answers are kept, and a message over 8 KB is refused where it is posted; no
 answer carries a local path, at any depth (a count under a path's name stays);
 `remote` waits for the answer or says the order is queued; each stand-by pass
 posts what waits there, and `remote ... pending --cached` reads it with no
-order sent; the watch's own pass takes every order however short the watch;
+order sent; the watch's own pass takes every order however short the watch,
+within a budget of its own;
 between passes the listener looks without the watch lock, retries a pass that
 failed, leaves an order that comes near its deadline for the next pass, and
 never runs an order, waits, or calls origin past the time the watch has left;
@@ -543,7 +544,7 @@ class Listening(unittest.TestCase):
         for name, timeout in given:
             self.assertIsInstance(timeout, int, name)
             self.assertLessEqual(timeout, 35, name)
-        ctx.watch_until = None                     # the watch's own pass: each call's own limit, not the time left
+        ctx.watch_until = None                     # a command run by hand: each call's own limit, no deadline
         self.assertEqual((orders._net(ctx), orders._net(ctx, refs.PEEK_TIMEOUT_S)),
                          (refs.NET_TIMEOUT_S, refs.PEEK_TIMEOUT_S))
 
@@ -597,6 +598,29 @@ class Listening(unittest.TestCase):
             self.assertIsNotNone(seen[-1], (watch_min, takeover_min))
             self.assertAlmostEqual(seen[-1], budget, delta=2)
         self.assertGreater(45, orders.MIN_ORDER_S)   # the shortest budget still takes an order
+
+    def test_a_restart_or_a_rename_runs_its_pass_within_the_same_budget(self):
+        ctx = self.ctx()
+        ctx.__dict__.update(stale_s=900, manager="zuuba-demo", name="macb", slug="demo", answer=lambda r: r,
+                            state=lambda: {"install_id": "i-b"}, ai=SimpleNamespace(sessions=lambda: []),
+                            relay=lambda name=None: "zuuba-relay-%s" % (name or "macb"),
+                            profile={"machines": {"watch_minutes": 5, "in_charge": "maca",
+                                                  "list": [{"name": n} for n in ("maca", "macb", "macc")]}})
+        seen = []
+
+        def watch_once(ctx, dry_run=False):
+            seen.append(orders.time_left(ctx))
+            return {"ok": True, "action": "stand-by", "holder": "maca"}
+        with patch.dict(os.environ, {"ZUUBA_SID_TRIES": "1"}), patch.object(failover, "watch_once", side_effect=watch_once), \
+                patch.object(failover.refs, "read", return_value=("l1", {"holder": "maca"})), \
+                patch.object(failover, "out"):
+            failover.restart(ctx)
+            ctx.watch_until = None                 # each run is its own process
+            failover.cmd_rename(ctx, SimpleNamespace(name="macc"))
+        self.assertEqual(len(seen), 2)
+        for left in seen:
+            self.assertIsNotNone(left)
+            self.assertAlmostEqual(left, 450, delta=2)
 
     def test_a_message_or_session_command_over_8_kb_is_refused_where_it_is_posted(self):
         ctx, cap = SimpleNamespace(slug="demo"), orders.MAX_TEXT

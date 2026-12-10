@@ -205,6 +205,10 @@ class OwnerCommand(unittest.TestCase):
         self.assertIn("could not be checked", said)
         self.assertIn("no command was sent", said)
         post.assert_not_called()
+        # Carrying out another machine's order, it says only what it can see here.
+        with patch.object(desktop_commands.session_inventory, "peer_snapshots", return_value=([], True)):
+            self.assertEqual(self.request("session stop Remote bug", forward=False),
+                             "No open desktop session has that exact title on host.")
 
     def test_a_title_open_here_and_on_another_machine_is_refused_as_ambiguous(self):
         peers = [{"machine": "peer-a", "age_s": 5, "unavailable": [],

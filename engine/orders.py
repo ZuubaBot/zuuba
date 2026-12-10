@@ -423,8 +423,8 @@ def _left_unopened(ctx, ref, sha):
 
 def _engine(ctx, *argv):
     """Run one engine command here, as the watcher's own subprocess: its JSON
-    answer. It runs for at most ENGINE_TIMEOUT_S, and between passes never past
-    the time the watch has left."""
+    answer. It runs for at most ENGINE_TIMEOUT_S, and never past the time the
+    watch has left: its pass's budget, or the listening between passes."""
     timeout = ENGINE_TIMEOUT_S
     left = time_left(ctx)
     if left is not None:
@@ -658,7 +658,7 @@ def _service(ctx, lease):
             else:
                 left = time_left(ctx)
                 if left is not None and left < MIN_ORDER_S:
-                    deferred = True   # listening, too close to the next watch: that one takes it
+                    deferred = True   # too close to this watch's deadline: the next pass takes it
                     continue
                 done[oid] = {"at": now.isoformat(), "result": None}
                 _save_book(ctx, book)   # before it runs: a watcher stopped mid-way never runs it again

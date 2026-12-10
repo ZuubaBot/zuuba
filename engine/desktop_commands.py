@@ -148,7 +148,7 @@ def reply(ctx, command, *, progress_only=False, forward=True):
         places = ([ctx.name] if rows else []) + sorted({peer["machine"] for peer, _s in remote_rows})
         return (f"That title matches multiple open sessions (on {', '.join(places)}). Give one a unique title "
                 f"first. No command was sent.")
-    if peers_unavailable and not rows:
+    if forward and peers_unavailable and not rows:
         return "The other machines could not be checked just now, so no command was sent. Send it again in a minute."
     if remote_rows:
         host = remote_rows[0][0]["machine"]

@@ -418,6 +418,10 @@ class Install(unittest.TestCase):
         self.assertEqual(r.json["action"], "twin", r)
         self.assertEqual(w.lease()["holder_install"], renewed_by)              # the twin renewed nothing
         self.assertEqual(manager_starts(twin), [])
+        self.assertIn("notified", r.json)                                     # the owner is told by the twin...
+        holder = a.at(plus(3)).json
+        self.assertEqual((holder["action"], holder.get("twin")), ("renew", True), holder)
+        self.assertNotIn("notified", holder)                                  # ...and not again by the holder
 
     def test_two_machines_standing_by_under_one_name_are_reported_to_the_owner_once(self):
         w = World(self)
@@ -430,10 +434,35 @@ class Install(unittest.TestCase):
         told = b.at(plus(3)).json                                             # the twin checked in since macb did
         self.assertEqual((told["action"], told.get("twin")), ("stand-by", True), told)
         self.assertIn("notified", told)
-        self.assertTrue(twin.at(plus(4)).json.get("twin"))                   # and the other way round
+        other = twin.at(plus(4)).json
+        self.assertTrue(other.get("twin"))                                    # the twin sees it the other way round...
+        self.assertNotIn("notified", other)                                   # ...and stays quiet: macb said so
         again = b.at(plus(5)).json
         self.assertTrue(again.get("twin"))
         self.assertNotIn("notified", again)                                   # told once
+        # The twin goes away for longer than the takeover time, then comes back: told again.
+        a.at(plus(18))
+        a.at(plus(33))                                                        # maca stays in charge
+        self.assertNotIn("twin", b.at(plus(21)).json)
+        self.assertNotIn("twin", b.at(plus(36)).json)
+        back = twin.at(plus(40)).json
+        self.assertEqual((back["action"], back.get("twin")), ("stand-by", True), back)
+        self.assertIn("notified", back)
+
+    def test_a_name_freed_by_a_rename_and_taken_by_another_rename_is_no_twin(self):
+        w = World(self)
+        a, b, c = w.machine("maca"), w.machine("macb"), w.machine("macc")
+        a.at(T0)
+        b.at(plus(1))
+        c.at(plus(2))
+        self.assertEqual(c.at(plus(3), "rename", "desk-2").status, 0)
+        renamed = b.at(plus(4), "rename", "macc")                             # macc's check-in is still fresh
+        self.assertEqual(renamed.status, 0, renamed)
+        b.at(plus(5)), c.at(plus(6)), b.at(plus(7))
+        for box in (b, c):                                                     # the renames' own passes included
+            with open(os.path.join(box.home, "watch.log")) as fh:
+                passes = [json.loads(line) for line in fh if line.strip()]
+            self.assertFalse([p for p in passes if "twin" in p or "notified" in p], passes)
 
 
 class Restart(unittest.TestCase):
