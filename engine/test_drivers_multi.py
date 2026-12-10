@@ -555,6 +555,8 @@ class ProviderSwitchingAndFailover(unittest.TestCase):
         self.assertTrue(providers.quota_in_final(Words(), "s", "You've hit your usage limit."))
         self.assertFalse(providers.quota_in_final(Words(), "s", "Fixed the rate limit. " * 30))
         self.assertFalse(providers.quota_in_final(Record(False), "s", "You've hit your usage limit."))
+        # A record it cannot find leaves the short limit notice to decide.
+        self.assertTrue(providers.quota_in_final(Record(None), "s", "You've hit your usage limit."))
         self.assertTrue(providers.quota_in_final(Record(True), "s", "a long report " * 50))
 
     def test_automatic_failover_skips_unstarted_missing_binary_driver(self):

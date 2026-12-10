@@ -22,7 +22,7 @@ import sys
 ZUUBA = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin", "zuuba")
 
 
-def _extract_content_text(content):
+def _extract_content_text(content, kinds=("output_text", "text")):
     if isinstance(content, str):
         return content.strip()
     if isinstance(content, list):
@@ -30,10 +30,15 @@ def _extract_content_text(content):
         for block in content:
             if not isinstance(block, dict):
                 continue
-            if block.get("type") in ("output_text", "text") and isinstance(block.get("text"), str):
+            if block.get("type") in kinds and isinstance(block.get("text"), str):
                 parts.append(block["text"])
         return "\n".join(parts).strip()
     return ""
+
+
+def _injected(text):
+    """What the tool itself puts in the user's place: environment and instruction files."""
+    return text.lstrip().startswith(("<", "# AGENTS.md"))
 
 
 def _last_assistant_text(transcript_path):
@@ -95,12 +100,12 @@ def _read_task(transcript_path):
             continue
         if payload.get("type") == "user_message" and isinstance(payload.get("message"), str):
             text = payload["message"].strip()
-            if text:
+            if text and not _injected(text):
                 return text[:1500]
         if not fallback and payload.get("type") == "message" and payload.get("role") == "user":
-            text = _extract_content_text(payload.get("content"))
-            # Skip what the tool itself injects (environment, instruction files).
-            if text and not text.lstrip().startswith(("<", "# AGENTS.md")):
+            # The rollout records what the person typed as `input_text` blocks.
+            text = _extract_content_text(payload.get("content"), ("input_text", "text"))
+            if text and not _injected(text):
                 fallback = text[:1500]
     return fallback
 

@@ -59,6 +59,8 @@ CONTINUE_WINDOW_SECONDS = 86400
 EVAL_TIMEOUT_SECONDS = 90
 # Each tool's hook gives `zuuba answer` 1890 s: the evaluation and the hold together stay under it.
 HOOK_LIMIT_SECONDS = 1860
+# Time kept back from the hold for what follows a reply (the check-in push) before the hook's limit.
+CHECKIN_MARGIN_SECONDS = 60
 MAX_OPEN_ESCALATIONS = 10
 MAX_INBOX_REPLIES = 10
 
@@ -1103,6 +1105,8 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
         return {"ok": True, "action": "pass", "reason": "owner is at this machine", "recommendation": rec}
     esc = _register_escalation(ctx, provider, session_id, shown_title, cwd, event_kind, summary)
     eid = esc["id"]
+    # Never hold past the hook's own limit: a reply that lands after it would be lost.
+    hold = max(0, min(wait_seconds, HOOK_LIMIT_SECONDS - CHECKIN_MARGIN_SECONDS - (time.monotonic() - started)))
     if owner:
         sections = [summary[:400]]
         choices = ["- " + str(option).strip() for option in opts[:5] if str(option).strip()]
@@ -1111,20 +1115,19 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
         if rec:
             sections.append("**Recommendation**\n" + rec[:250])
         reply_hint = "`answer %s <your answer>`" % eid
-        if wait_seconds >= 60:
-            reply_hint += " (or swipe-reply here within %d min)" % max(1, int(wait_seconds // 60))
+        if hold >= 60:
+            reply_hint += " (or swipe-reply here within %d min)" % int(hold // 60)
         sections.append("**Reply here**\n" + reply_hint)
         sent = ctx.chat.send(session_message("Question", shown_title, "\n\n".join(sections)), owner, ctx.chat_dir)
         if isinstance(sent, dict) and sent.get("sent"):
             record_chat_route(ctx, sent["sent"], {"kind": "escalation", "id": eid, "title": shown_title,
                                                   "session_id": session_id or "", "provider": provider})
 
-    # Never hold past the hook's own limit: a reply that lands after it would be lost.
-    hold = min(wait_seconds, HOOK_LIMIT_SECONDS - (time.monotonic() - started))
     owner_text, notify_owner = _wait_for_owner_reply(ctx, eid, st["mode"], hold)
     if owner_text:
         _mark_escalation(ctx, eid, "answered", "delivered via live hook")
-        _refresh_checkin(ctx)
+        if HOOK_LIMIT_SECONDS - (time.monotonic() - started) > CHECKIN_MARGIN_SECONDS:
+            _refresh_checkin(ctx)   # else the watcher's next pass refreshes it: the answer goes first
         if owner and notify_owner:
             ctx.chat.send(session_message("Answered", shown_title, "Delivered your answer on %s." % ctx.name), owner, ctx.chat_dir)
         return {

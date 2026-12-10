@@ -584,14 +584,14 @@ def _evaluations(log):
 class DecidesOnItsOwn(unittest.TestCase):
     """The owner wants sessions kept moving: clear calls are made, and only hard stops reach them."""
 
-    def _world(self, decision, idle="3600"):
+    def _world(self, decision, idle="3600", mode="on"):
         w = World(self)
         a = stand_ins(w.machine("maca"))
         tg = _TelegramHarness(self)
         tg.attach(a)
         log = os.path.join(a.dir, "eval.log")
         _make_eval_stub(os.path.join(a.bin, "claude"), decision, log_path=log, tool_kind="claude")
-        a.run("delegate", "on")
+        a.run("delegate", mode)
         a.env["ZUUBA_TEST_IDLE_S"] = idle
         return a, tg, log
 
@@ -652,6 +652,18 @@ class DecidesOnItsOwn(unittest.TestCase):
         self.assertEqual(a.run("delegate", "status").json["open_escalations"], [])
         self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
 
+    def test_auto_at_the_keyboard_costs_no_evaluation(self):
+        a, _tg, log = self._world({"action": "continue", "answer": "Open the PR", "why": "listed"},
+                                  idle="2", mode="auto")
+        r = self._stop(a, "kb-1", "Done. Next steps: open the PR.", task="Fix it and open a PR")
+        self.assertEqual(r["action"], "pass", r)
+        self.assertEqual(_evaluations(log), [])
+
+    def test_on_carries_on_at_the_keyboard_too(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Open the PR", "why": "listed"}, idle="2")
+        r = self._stop(a, "kb-2", "Done. Next steps: open the PR.", task="Fix it and open a PR")
+        self.assertEqual((r["action"], r["decision"]), ("answer", "continue"), r)
+
     def test_a_dialog_with_nothing_to_decide_is_escalated_not_left_open(self):
         a, tg, _log = self._world({"action": "pass"})
         r = a.run("answer", "--provider", "antigravity", "--event", "dialog", "--session-id", "dlg-1",
@@ -705,8 +717,13 @@ class DecidesOnItsOwn(unittest.TestCase):
                 [{"type": "user", "message": {"role": "user", "content": task}}],
                 lambda t: {"hook_event_name": "Stop", "session_id": "t-cc", "cwd": a.repo, "stop_hook_active": False,
                            "transcript_path": t, "last_assistant_message": "Done. Next steps: open the PR."}),
-            "drivers/codex/hooks/answer_hook.py": (
-                [{"type": "event_msg", "payload": {"type": "user_message", "message": task}}],
+            "drivers/codex/hooks/answer_hook.py": (   # the rollout's own shape: instructions first, as input_text
+                [{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "# AGENTS.md instructions for the project\n\nRun the checks."}]}},
+                 {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                     {"type": "input_text", "text": "<environment_context>cwd</environment_context>"}]}},
+                 {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                     {"type": "input_text", "text": task}]}}],
                 lambda t: {"hook_event_name": "Stop", "session_id": "t-cx", "cwd": a.repo, "stop_hook_active": False,
                            "transcript_path": t, "last_assistant_message": "Done. Next steps: open the PR."}),
             "drivers/antigravity/hooks/answer_hook.py": (
@@ -738,6 +755,61 @@ class DecidesOnItsOwn(unittest.TestCase):
         self.assertIn("payroll correctness", prompt)
         self.assertIn("Take the session's recommendation", prompt)
         self.assertNotIn("In doubt, escalate", prompt)
+
+
+class AnswerRequestTiming(unittest.TestCase):
+    """What one request does when the owner moves or time runs short, read in-process."""
+
+    def _request(self, mode, decision, idle_after_eval, wait_seconds=0, hook_limit=None):
+        from types import SimpleNamespace
+        from unittest import mock
+        idle = [3600.0]
+        sent, holds = [], []
+
+        def evaluate(*_a, **_k):
+            idle[0] = idle_after_eval
+            return dict(decision)
+
+        ctx = SimpleNamespace(mach=SimpleNamespace(idle_seconds=lambda: idle[0]), name="maca", chat_dir="",
+                              chat=SimpleNamespace(send=lambda text, *_a: sent.append(text) or {}))
+        patches = [
+            mock.patch.object(delegate, "is_internal_session", lambda *_a: False),
+            mock.patch.object(delegate, "load_state", lambda *_a, **_k: {"mode": mode, "idle_minutes": 5}),
+            mock.patch.object(delegate, "is_active", lambda *_a: (True, "test", idle[0])),
+            mock.patch.object(delegate, "_check_loop_guard", lambda *_a: None),
+            mock.patch.object(delegate, "continues_today", lambda *_a: 0),
+            mock.patch.object(delegate, "_record_answer_event", lambda *_a: None),
+            mock.patch.object(delegate, "_register_escalation", lambda *_a: {"id": "q1"}),
+            mock.patch.object(delegate, "_owner_id", lambda *_a: "owner"),
+            mock.patch.object(delegate, "_in_quiet_hours", lambda *_a: True),
+            mock.patch.object(delegate.timing, "progress_updates_enabled", lambda *_a: False),
+            mock.patch.object(delegate, "_wait_for_owner_reply", lambda _c, _e, _m, hold: holds.append(hold) or (None, False)),
+            mock.patch.object(delegate, "evaluate_question", evaluate),
+            mock.patch.object(delegate.spend, "budget_report", lambda *_a: {"dispatch_allowed": True}),
+        ]
+        if hook_limit is not None:
+            patches.append(mock.patch.object(delegate, "HOOK_LIMIT_SECONDS", hook_limit))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        r = delegate.answer_hook_request(ctx, "claude-code", "stop", "s1", "T", "/x",
+                                         {"text": "Done. Next steps: open the PR."}, wait_seconds=wait_seconds)
+        return r, sent, holds
+
+    def test_auto_lets_go_when_the_owner_returns_during_the_evaluation(self):
+        r, _sent, _holds = self._request("auto", {"action": "continue", "answer": "Open the PR", "why": "x"}, 2.0)
+        self.assertEqual((r["action"], r.get("reason")), ("pass", "owner is at this machine"), r)
+
+    def test_on_acts_when_the_owner_returns_during_the_evaluation(self):
+        r, _sent, _holds = self._request("on", {"action": "continue", "answer": "Open the PR", "why": "x"}, 2.0)
+        self.assertEqual((r["action"], r["decision"]), ("answer", "continue"), r)
+
+    def test_the_hold_and_its_promise_stay_inside_the_hooks_limit(self):
+        r, sent, holds = self._request("on", {"action": "escalate", "summary": "Which plan?"}, 3600.0,
+                                       wait_seconds=1800, hook_limit=400)
+        self.assertTrue(r.get("escalated"), r)
+        self.assertLessEqual(holds[0], 400 - delegate.CHECKIN_MARGIN_SECONDS)
+        self.assertIn("within 5 min", sent[0])
 
 
 class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
