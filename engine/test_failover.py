@@ -19,6 +19,7 @@ state folder (testkit.World); ZUUBA_TEST_NOW moves the clock.
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -276,6 +277,39 @@ class Watch(unittest.TestCase):
         self.assertEqual(a.names(), [MANAGER])                                 # not stale yet: keep going
         late = a.at(plus(16))
         self.assertEqual(late.json["action"], "fenced", late)
+        self.assertEqual(a.names(), [])
+
+    def test_a_renewal_that_may_have_landed_is_never_called_lost_so_the_fence_still_holds(self):
+        w = World(self)
+        a, b = w.machine("maca"), w.machine("macb")
+        a.at(T0)
+        b.at(plus(1))
+        self.assertEqual(a.names(), [MANAGER])
+        # maca's renewal reaches origin but git exits 128 (the connection dropped), and the look at whether it
+        # landed cannot start (EAGAIN).
+        flag, site = os.path.join(a.dir, "pushed.flag"), k.tmp(self, "zuuba-site-")
+        with open(os.path.join(site, "sitecustomize.py"), "w") as fh:
+            fh.write("\n".join([
+                "import os, subprocess",
+                "_run = subprocess.run",
+                "def run(args, *a, **kw):",
+                "    flag = os.environ.get('STUB_LS_FLAG')",
+                "    if flag and isinstance(args, list) and 'ls-remote' in args and os.path.exists(flag):",
+                "        os.remove(flag)",
+                "        raise OSError(11, 'Resource temporarily unavailable')",
+                "    return _run(args, *a, **kw)",
+                "subprocess.run = run", ""]))
+        real = shutil.which("git")
+        k.write_stub(os.path.join(a.bin, "git"), "\n".join([
+            "#!/bin/sh", '"%s" "$@"; rc=$?' % real,
+            'case "$*" in *push*refs/zuuba/lease*) [ -n "$STUB_LS_FLAG" ] && { touch "$STUB_LS_FLAG"; exit 128; };; esac',
+            "exit $rc", ""]))
+        r = a.run("watch", STUB_LS_FLAG=flag, PYTHONPATH=site, ZUUBA_TEST_NOW=plus(5))
+        self.assertNotEqual((r.json or {}).get("action"), "lost", r)
+        self.assertTrue(a.state()["last_holder_me"])
+        git(a.repo, "remote", "set-url", "origin", os.path.join(w.root, "gone.git"))   # then maca loses the code host
+        late = a.at(plus(21))
+        self.assertEqual(late.json["action"], "fenced", late)                  # never two managers
         self.assertEqual(a.names(), [])
 
     def test_a_standby_that_cannot_reach_origin_never_fences_anything(self):

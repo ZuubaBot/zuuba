@@ -518,8 +518,6 @@ def watch_once(ctx, dry_run=False):
             result["notified"] = notified
         if told:
             checkin_data["twin_told"] = True
-        else:
-            checkin_data.pop("twin_told", None)   # the payload read the state from before this pass
         # Stamped as it is pushed, not when the pass began: a long pass must not age it. No test pins
         # this: the tests' clock (ZUUBA_TEST_NOW) is fixed for a whole pass, so both stamps are equal.
         checkin_data["at"] = now_utc().isoformat()

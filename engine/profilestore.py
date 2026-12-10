@@ -175,7 +175,12 @@ def save(checkout, branch, changes, why):
     commit = sh(["git", "-C", checkout, "commit-tree", tree, "-p", tip, "-m", why], env=env).stdout.strip()
     ref = "refs/heads/" + branch
     p = sh(["git", "-C", checkout, "push", "-q", "origin", "%s:%s" % (commit, ref)], check=False, env=env)
-    if p.returncode != 0 and not refs.landed(checkout, ref, commit):
+    held = True if p.returncode == 0 else refs.holds(checkout, ref, commit)
+    if held is None:
+        return {"ok": False, "error": "the push of the change to %s failed and the code host could not be asked whether "
+                                      "the %s branch took it: look at that branch before changing %s again"
+                                      % (PATH, branch, PATH)}
+    if not held:
         return {"ok": False, "error": "the %s branch did not take the change (%s). Change %s through a pull "
                                       "request instead." % (branch, " ".join(p.stderr.split())[:200] or "push refused", PATH)}
     sh(["git", "-C", checkout, "fetch", "-q", "--no-tags", "origin", branch], check=False)

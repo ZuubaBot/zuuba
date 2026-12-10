@@ -71,7 +71,9 @@ def read(root, ref, timeout=None):
 
 
 def write(root, ref, parent, data):
-    """Compare-and-swap: True when origin took it, False when the ref moved."""
+    """Compare-and-swap: True when origin took it, False when origin says the
+    ref moved. Raises Unconfirmed when the push failed and origin could not
+    then be asked: a write that may have won is never called lost."""
     env = git_env()
     args = ["git", "-C", root, "commit-tree", EMPTY_TREE, "-m", json.dumps(data, sort_keys=True)]
     if parent:
@@ -83,10 +85,13 @@ def write(root, ref, parent, data):
     # A push can land and still exit non-zero (the connection drops after origin
     # took the ref). Ask origin what the ref holds before calling the write lost:
     # a machine that won reporting it lost stands down with nobody in charge.
-    return landed(root, ref, sha)
+    held = holds(root, ref, sha)
+    if held is None:
+        raise Unconfirmed("the push failed and origin could not be asked whether it landed: " + p.stderr.strip()[:200])
+    return held
 
 
-def _holds(root, ref, sha, timeout=None):
+def holds(root, ref, sha, timeout=None):
     """Does origin's `ref` hold `sha`? None when origin gave no answer, or the
     look could not start."""
     try:
@@ -99,7 +104,7 @@ def _holds(root, ref, sha, timeout=None):
 
 
 def landed(root, ref, sha, timeout=None):
-    return _holds(root, ref, sha, timeout) is True
+    return holds(root, ref, sha, timeout) is True
 
 
 def fetch_checkins(root, timeout=None):
@@ -228,7 +233,7 @@ def push_value(root, ref, expected, sha, timeout=None):
     if p.returncode == 0:
         return True
     # A push can land and still exit non-zero: ask origin before calling it lost.
-    held = _holds(root, ref, sha, min(timeout, PEEK_TIMEOUT_S))
+    held = holds(root, ref, sha, min(timeout, PEEK_TIMEOUT_S))
     if held is None:
         raise Unconfirmed("the push failed and origin could not be asked whether it landed: "
                           + p.stderr.strip()[:200])
