@@ -67,7 +67,6 @@ _EFFORT_SUFFIX = re.compile(r"-(?:%s)$" % "|".join(_EFFORT_ORDER))
 # Token-optimized defaults following decision 0040:
 # - One model builds (Neon); hard work raises effort (`high`).
 # - The fast model (Hydrogen) runs deterministic procedures and log reading.
-# - The relay row is unused since decision 0051, kept so profiles naming it stay valid.
 DEFAULT_JOBS = {
     "manager": {"model": "gemini-4-neon", "effort": "medium"},
     "plan": {"model": "gemini-4-neon", "effort": "high"},
@@ -76,7 +75,6 @@ DEFAULT_JOBS = {
     "review": {"model": "gemini-4-neon", "effort": "high"},
     "procedure": {"model": "gemini-4-hydrogen", "effort": "medium"},
     "log_reading": {"model": "gemini-4-hydrogen", "effort": "low"},
-    "relay": {"model": "gemini-4-hydrogen"},
     "research": {"model": "gemini-4-neon", "effort": "medium"},
 }
 

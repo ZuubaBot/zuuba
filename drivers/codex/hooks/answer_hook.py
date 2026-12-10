@@ -16,10 +16,14 @@ Fails open on any error, non-Zuuba checkout, inactive delegation, or recursion
 
 import json
 import os
+import re
 import subprocess
 import sys
 
 ZUUBA = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin", "zuuba")
+HEAD_BYTES = 1_048_576      # of a rollout's rows read from the top for the task, `compacted` rows not counted
+SCAN_BYTES = 16 * 1_048_576  # read from the top in all, `compacted` rows included
+COMPACTED = re.compile(rb'"type"\s*:\s*"compacted"')
 
 
 def _extract_content_text(content, kinds=("output_text", "text")):
@@ -80,6 +84,34 @@ def _last_assistant_text(transcript_path):
     return last_text
 
 
+def _head_lines(transcript_path):
+    """A rollout's rows from the top, passing over `compacted` rows unread: one
+    holds a whole earlier history, often larger than the head read, and is
+    never what the person typed. Only sub-agent records were seen to open with
+    one, and main() reads no task from those (_is_subagent), so this guards
+    _read_task itself, for a rollout that might."""
+    lines, kept, seen = [], 0, 0
+    with open(transcript_path, "rb") as fh:
+        while kept < HEAD_BYTES and seen < SCAN_BYTES:
+            line = fh.readline(512)
+            if not line:
+                break
+            seen += len(line)
+            skip, more, parts = bool(COMPACTED.search(line)), line, [line]
+            while not more.endswith(b"\n") and seen < SCAN_BYTES:
+                more = fh.readline(65_536)
+                if not more:
+                    break
+                seen += len(more)
+                if not skip:
+                    parts.append(more)   # joined once: adding each to the line copies it every time
+            if not skip:
+                line = b"".join(parts)
+                kept += len(line)
+                lines.append(line.decode("utf-8", errors="replace"))
+    return lines
+
+
 def _is_subagent(transcript_path):
     """A sub-agent's record opens with the parent's history and brief, never what the person typed."""
     try:
@@ -97,8 +129,7 @@ def _read_task(transcript_path):
     if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
         return ""
     try:
-        with open(transcript_path, "rb") as fh:
-            lines = fh.read(262_144).decode("utf-8", errors="replace").splitlines()
+        lines = _head_lines(transcript_path)
     except OSError:
         return ""
     fallback = ""

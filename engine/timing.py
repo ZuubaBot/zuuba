@@ -134,7 +134,12 @@ def cmd_release(ctx, args):
         def change(data):
             # Only the recent ones are kept: the count is per day.
             data["releases"] = ((data.get("releases") or []) + [now.isoformat(timespec="minutes")])[-20:]
-        data = shared.update(ctx, change)
+        try:
+            data = shared.update(ctx, change)
+        except refs.Unconfirmed as e:
+            out(ctx.answer({"ok": False, "recorded": None, "error": "the release may have been recorded (%s): check "
+                                                                     "zuuba release check before recording it again" % e}))
+            return
         out(ctx.answer({"ok": True, "recorded": True, "releases_today": releases_today(data, now)}))
         return
     _sha, data = refs.read(ctx.checkout, refs.SHARED)

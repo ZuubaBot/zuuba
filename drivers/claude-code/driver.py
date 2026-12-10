@@ -68,7 +68,6 @@ DEFAULT_JOBS = {
     "review": {"model": "opus", "effort": "xhigh"},
     "procedure": {"model": "sonnet", "effort": "high"},
     "log_reading": {"model": "haiku", "effort": "medium"},
-    "relay": {"model": "sonnet", "effort": "medium"},
     "research": {"model": "opus", "effort": "high"},
 }
 

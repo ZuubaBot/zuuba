@@ -13,6 +13,10 @@ import urllib.parse
 import uuid
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import manager_inbox
 
 from test_drivers_multi import with_all_tools
 from test_failover import access
@@ -650,3 +654,42 @@ class Probe(unittest.TestCase):
         codex = json.loads(Path(box.dir, "codex.log").read_text().splitlines()[-1])
         for flag in ("--ephemeral", "--skip-git-repo-check", 'model_reasoning_effort="low"'):
             self.assertIn(flag, codex)
+
+    def codex_probe(self, *rows, code=0):
+        """The Codex probe, in-process, reading `rows` as the tool's JSON stream."""
+        import context
+        driver = context.load_driver("codex", "ai_tool")
+        done = subprocess.CompletedProcess([], code, stdout="".join(json.dumps(r) + "\n" for r in rows), stderr="")
+        with patch.object(driver, "binary", return_value="codex"), \
+                patch.object(driver.shutil, "which", return_value="/usr/local/bin/codex"), \
+                patch.object(driver.subprocess, "run", return_value=done):
+            return driver.probe("gpt-6.2-sol")
+
+    def test_the_codex_probe_fails_only_on_a_failed_turn_and_tells_a_limit_from_other_failures(self):
+        said = lambda text: {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+        limit = "You've hit your usage limit. Try again later."
+        # Refused for its limit, as a failed turn or as its only answer: limited.
+        for rows in (({"type": "error", "message": limit}, {"type": "turn.failed", "error": {"message": limit}}),
+                     (said(limit), {"type": "turn.completed"})):
+            got = self.codex_probe(*rows, code=1 if rows[-1]["type"] == "turn.failed" else 0)
+            self.assertEqual((got["ok"], got["quota"], got["error"]), (False, True, limit), rows)
+        # A failed turn for any other reason fails the probe, not as a limit.
+        got = self.codex_probe({"type": "turn.failed", "error": {"message": "stream disconnected"}})
+        self.assertEqual((got["ok"], got["quota"], got["error"]), (False, False, "stream disconnected"))
+        # An error event the turn recovers from does not.
+        got = self.codex_probe({"type": "error", "message": "Reconnecting... 1/5"}, said("OK"), {"type": "turn.completed"})
+        self.assertEqual((got["ok"], got["error"]), (True, None))
+
+    def test_a_probe_that_raises_or_answers_nonsense_counts_as_one_failed_probe(self):
+        now = dt.datetime.fromisoformat(T0)
+        for answer in (RuntimeError("the tool crashed"), "OK"):
+            probe = Mock(side_effect=answer) if isinstance(answer, Exception) else Mock(return_value=answer)
+            ctx = SimpleNamespace(profile={"ai_tool": {"driver": "codex"}},
+                                  driver=lambda _name, probe=probe: SimpleNamespace(probe=probe))
+            saved = []
+            with patch.object(manager_inbox.providers, "settings_for", return_value={"model": "m1"}):
+                status = manager_inbox.retry_primary(ctx, {"owner": "42"}, {}, lambda state, **_k: saved.append(state)
+                                                     or True, now)
+            self.assertEqual(status, "probe failed", answer)
+            self.assertEqual(saved[-1]["probe_failures"], 1)
+            self.assertEqual(stamp(saved[-1]["retry_at"]), stamp(plus(manager_inbox.PROBE_FAILED_MIN)))

@@ -34,6 +34,8 @@ Adding `"$schema"` to a profile, pointing at `schema.json`, makes most editors c
 
 Add the setting to `schema.json` with a description, show it in `example.json`, and add it to `defaults.json` only if it has an answer that suits any project. The tests refuse a setting with no description, an example that does not show every setting, and a schema keyword the checker does not enforce.
 
+A setting kept only so that old profiles stay valid is marked `"deprecated": true` in `schema.json`, keeps a description saying what replaced it, and is left out of `example.json` and of the jobs each driver proposes (`DEFAULT_JOBS`), so no new profile gets it.
+
 ```
 python3 -m unittest discover -s profile -p 'test_*.py'
 ```

@@ -511,6 +511,53 @@ class ThinToolHooks(unittest.TestCase):
         self.assertEqual((p4.returncode, p4.stdout), (0, ""))
 
 
+class CodexRolloutTask(unittest.TestCase):
+    """The task the Codex hook sends with a question, read from the rollout's own rows, in-process."""
+
+    def task_of(self, rows):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "codex_answer_hook", os.path.join(k.ROOT, "drivers", "codex", "hooks", "answer_hook.py"))
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        path = os.path.join(k.tmp(self, "zuuba-rollout-"), "rollout.jsonl")
+        Path(path).write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+        return hook._read_task(path)
+
+    @staticmethod
+    def said(role, text):
+        return {"timestamp": T0, "type": "response_item",
+                "payload": {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}}
+
+    def test_a_rollout_that_opens_with_a_large_compacted_history_still_gives_its_task(self):
+        # An earlier history compacted into one row far larger than the head read (up to about 1.4 MB seen),
+        # then the thread's own rows. Only sub-agent records were seen to open so, and the hook reads no task
+        # from those (#22): this holds _read_task itself to it.
+        task = "Check the migration against the schema and report what differs"
+        earlier = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "An earlier task"}]}
+        rows = [
+            {"timestamp": T0, "type": "session_meta", "payload": {"id": "t2", "source": "cli"}},
+            {"timestamp": T0, "ordinal": 1, "type": "compacted", "payload": {
+                "message": "", "window_id": "w1", "replacement_history": [earlier] + [
+                    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "x" * 1000}]}
+                    for _ in range(1500)]}},
+            {"timestamp": T0, "type": "world_state", "payload": {}},
+            {"timestamp": T0, "type": "turn_context", "payload": {}},
+            {"timestamp": T0, "type": "event_msg", "payload": {"type": "token_count"}},
+            {"timestamp": T0, "type": "event_msg", "payload": {"type": "thread_settings_applied"}},
+            self.said("developer", "Instructions for this thread."),
+            self.said("user", "<environment_context>cwd</environment_context>"),
+            self.said("user", task),
+        ]
+        self.assertEqual(self.task_of(rows), task)
+
+    def test_what_the_tool_puts_in_the_users_place_is_never_taken_for_the_task(self):
+        task = "Fix the login redirect"
+        rows = [{"type": "event_msg", "payload": {"type": "user_message", "message": text}}
+                for text in ("<environment_context>cwd</environment_context>", "# AGENTS.md instructions", task)]
+        self.assertEqual(self.task_of(rows), task)
+
+
 class LoopGuardAndEscalationLiveWait(unittest.TestCase):
     def test_duplicate_skip_and_loop_cap_escalates_on_fourth_answer(self):
         w = World(self, **{"reach.digests.progress": []})
@@ -1338,7 +1385,7 @@ class SealedOwnerReplies(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def ctx(self, name, secret=b"s" * 32):
-        return SimpleNamespace(name=name, checkout="/nowhere", slug="demo", chat_dir="", listen_until=None,
+        return SimpleNamespace(name=name, checkout="/nowhere", slug="demo", chat_dir="", watch_until=None,
                                chat=SimpleNamespace(owner=lambda d: self.OWNER, shared_key=lambda d: secret),
                                path=lambda f: os.path.join(self.home, f))
 
@@ -1485,11 +1532,24 @@ class SealedOwnerReplies(unittest.TestCase):
 
     def test_a_push_that_exits_1_then_cannot_check_its_landing_may_have_landed(self):
         raised = self.push_then_check_cannot_start("exit 1").get("raised", "")
-        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+        self.assertTrue(raised.startswith("Unconfirmed"), raised)                          # never NotSent
 
     def test_a_push_that_timed_out_then_cannot_check_its_landing_may_have_landed(self):
         raised = self.push_then_check_cannot_start("timeout").get("raised", "")
-        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+        self.assertTrue(raised.startswith("Unconfirmed"), raised)                          # never NotSent
+
+    def test_a_push_that_exits_1_then_gets_no_answer_on_its_landing_may_have_landed(self):
+        def call(args, timeout, env=None):
+            if "ls-remote" in args:
+                raise RuntimeError("cannot reach origin: no answer within 5 s")
+            return subprocess.CompletedProcess(args, 1, "", "connection reset")
+        with patch.object(refs, "_origin", call):
+            got = self.outcome(lambda: refs.push_value("/nowhere", refs.INBOX_PREFIX + "macb", None, "abc", 5))
+        self.assertIn("Unconfirmed", got.get("raised", "") if isinstance(got, dict) else repr(got))   # never "moved"
+        self.assertTrue(self.queue())
+        self.write_error = (refs.Unconfirmed("the push failed and origin could not be asked"), True)
+        got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
+        self.assertEqual([r["text"] for r in got], [self.TEXT])                             # may have landed: delivered
 
     def test_only_a_push_that_never_started_counts_as_not_sent(self):
         with patch.object(refs, "_origin", side_effect=OSError(11, "Resource temporarily unavailable")):
@@ -1544,11 +1604,11 @@ class SealedOwnerReplies(unittest.TestCase):
         self.assertTrue(self.given)
         for timeout in self.given:
             self.assertLessEqual(timeout, 15)
-        self.assertIsNone(target.listen_until)                                              # as it was before the hold
+        self.assertIsNone(target.watch_until)                                              # as it was before the hold
 
     def test_every_call_to_origin_for_the_inbox_is_held_to_the_time_left(self):
         holder, target = self.ctx("maca"), self.ctx("macb")
-        holder.listen_until = target.listen_until = time.monotonic() + 40
+        holder.watch_until = target.watch_until = time.monotonic() + 40
         self.assertTrue(delegate._queue_remote_reply(holder, "macb", self.EID, self.OWNER, self.TEXT))
         self.assertEqual(len(delegate._pull_remote_reply(target)), 1)
         self.assertEqual(len(self.given), 4)
@@ -1556,12 +1616,12 @@ class SealedOwnerReplies(unittest.TestCase):
             self.assertIsInstance(timeout, int)
             self.assertLessEqual(timeout, 35)
         self.given.clear()
-        holder.listen_until = target.listen_until = time.monotonic() + 8                  # too little left to start one
+        holder.watch_until = target.watch_until = time.monotonic() + 8                  # too little left to start one
         with self.assertRaisesRegex(RuntimeError, "send it again in a minute"):
             delegate._queue_remote_reply(holder, "macb", self.EID, self.OWNER, self.TEXT)
         self.assertEqual(delegate._pull_remote_reply(target), [])
         self.assertEqual(self.given, [])
-        holder.listen_until = None                                                        # the watch's own pass
+        holder.watch_until = None                                                        # run by hand: no deadline
         self.assertTrue(delegate._queue_remote_reply(holder, "macb", self.EID, self.OWNER, self.TEXT))
         self.assertEqual(self.given, [refs.NET_TIMEOUT_S, refs.NET_TIMEOUT_S])
 
