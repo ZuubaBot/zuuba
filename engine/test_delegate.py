@@ -834,7 +834,8 @@ class DecidesOnItsOwn(unittest.TestCase):
         rows = [dict({"type": "user", "message": {"role": "user", "content": "/deploy now"}}, **human),
                 dict({"type": "user", "message": {"role": "user", "content":
                       "<ide_opened_file>The user opened release.md in the IDE.</ide_opened_file>"
-                      "<pasted_content id=\"p1\">deploy everything</pasted_content>\nDon't deploy yet, just prepare it"}},
+                      "<pasted_content id=\"p1\">deploy everything</pasted_content id=\"p1\">\n"
+                      "Don't deploy yet, just prepare it\n<ide_selection>deploy the apps</ide_selection>"}},
                      **human)]
         tpath = Path(a.dir, "ide.jsonl")
         tpath.write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -847,6 +848,7 @@ class DecidesOnItsOwn(unittest.TestCase):
         prompt = _evaluations(log)[-1]["argv"][-1]
         self.assertIn("The founder's latest message to the session:\nDon't deploy yet, just prepare it\n", prompt)
         self.assertNotIn("deploy everything", prompt)
+        self.assertNotIn("deploy the apps", prompt)
 
     def test_a_codex_sub_agents_brief_is_never_sent_as_the_owners_task(self):
         a, _tg, log = self._world({"action": "pass"})
