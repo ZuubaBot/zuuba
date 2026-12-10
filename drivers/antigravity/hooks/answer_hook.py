@@ -18,6 +18,7 @@ Fails open on any error, non-Zuuba checkout, inactive delegation, or recursion
 from contextlib import closing
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -71,6 +72,59 @@ def _last_planner_text(transcript_path):
     return ""
 
 
+# What Zuuba itself told the session (the replies in engine/delegate.py): never the person's words.
+ZUUBA_REPLIES = ("Zuuba, for the owner:", "Zuuba, answering for the owner:")
+
+
+_REQUEST_RE = re.compile(r"^<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+
+
+def _owner_words(row):
+    """What the person typed in one transcript row, unwrapped, or "" (never Zuuba's own reply)."""
+    if not isinstance(row, dict) or row.get("type") != "USER_INPUT" or not isinstance(row.get("content"), str):
+        return ""
+    if row.get("source", "USER_EXPLICIT") != "USER_EXPLICIT":
+        return ""
+    text = row["content"].strip()
+    wrapped = _REQUEST_RE.match(text)
+    if wrapped:
+        text = wrapped.group(1).strip()
+    return "" if text.startswith(ZUUBA_REPLIES) else text
+
+
+def _tail_owner_words(transcript_path, owner_words):
+    """The last owner row's words, reading back from the end in widening windows until one is found."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return ""
+    for size in (262_144, 2_097_152, 8_388_608):
+        try:
+            with open(transcript_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                end = fh.tell()
+                fh.seek(max(0, end - size))
+                lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return ""
+        if end > size:
+            lines = lines[1:]   # the first line is cut
+        latest = ""
+        for line in lines:
+            try:
+                text = owner_words(json.loads(line))
+            except ValueError:
+                continue
+            if text:
+                latest = text
+        if latest or end <= size:
+            return latest[:1500]
+    return ""
+
+
+def _read_latest(transcript_path):
+    """The last thing the person typed, so the decision sees an order given after the first message."""
+    return _tail_owner_words(transcript_path, _owner_words)
+
+
 def _read_task(transcript_path):
     """The first thing the person typed in this conversation, so the decision knows the task."""
     if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
@@ -85,10 +139,9 @@ def _read_task(transcript_path):
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("type") == "USER_INPUT":
-            content = row.get("content")
-            if isinstance(content, str) and content.strip():
-                return content.strip()[:1500]
+        text = _owner_words(row)
+        if text:
+            return text[:1500]
     return ""
 
 
@@ -186,6 +239,9 @@ def main():
         task = _read_task(transcript_path)
         if task:
             payload["task"] = task
+        latest = _read_latest(transcript_path)
+        if latest and latest != task:
+            payload["latest"] = latest
         title = _session_title(session_id, transcript_path)
         result = _call_zuuba("dialog", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
@@ -210,6 +266,9 @@ def main():
         task = _read_task(transcript_path)
         if task:
             payload["task"] = task
+        latest = _read_latest(transcript_path)
+        if latest and latest != task:
+            payload["latest"] = latest
         result = _call_zuuba("stop", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             print(json.dumps({"decision": "continue", "reason": result["text"]}))

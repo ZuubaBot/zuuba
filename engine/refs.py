@@ -7,12 +7,13 @@ compare-and-swap. Two machines can never both win.
 
 Nothing here touches a working tree or a branch.
 
-Orders and their results (orders.py) are written with swap() instead: the new
-value is a commit with no parent, and origin takes it only while the ref still
-holds the value it was read at. That is a compare-and-swap too, and the ref
-keeps no history. What orders.py writes there is sealed (seal.py), ciphertext
-only: a code host may keep a replaced commit fetchable by its id, and the seal
-is what keeps that unreadable.
+Orders and their results (orders.py), and the owner's replies to another
+machine (delegate.py), are written with swap() instead: the new value is a
+commit with no parent, and origin takes it only while the ref still holds the
+value it was read at. That is a compare-and-swap too, and the ref keeps no
+history. What is written there is sealed (seal.py), ciphertext only: a code
+host may keep a replaced commit fetchable by its id, and the seal is what
+keeps that unreadable.
 """
 
 import json
@@ -137,17 +138,7 @@ def check_in(root, name, data, rows=None):
     return p.returncode == 0
 
 
-def read_inbox(root, name):
-    """(sha, dict) for one machine's ephemeral owner-reply inbox ref."""
-    return read(root, INBOX_PREFIX + name)
-
-
-def write_inbox(root, name, parent, data):
-    """Compare-and-swap update to one machine's ephemeral owner-reply inbox ref."""
-    return write(root, INBOX_PREFIX + name, parent, data)
-
-
-# --- refs that keep no history: orders and results ---------------------------------
+# --- refs that keep no history: orders, results and owner replies ---------------------
 
 PEEK_TIMEOUT_S = 20     # the longest one look at a ref may take
 NET_TIMEOUT_S = 60      # the longest any other call to origin for orders may take
@@ -199,17 +190,35 @@ def swap(root, ref, expected, data, timeout=None):
     seconds (NET_TIMEOUT_S when not given). False only when origin says the
     ref holds something else; Unconfirmed when the push may still land (it
     gave no answer, or origin could not be asked after it failed)."""
-    timeout = timeout or NET_TIMEOUT_S
-    env = git_env()
+    return push_value(root, ref, expected, make_value(root, data), timeout)
+
+
+def make_value(root, data):
+    """The commit with no parent that holds `data`, made here: nothing goes to
+    origin, so a RuntimeError from it means nothing was sent."""
     made = subprocess.run(["git", "-C", root, "commit-tree", EMPTY_TREE, "-F", "-"], input=json.dumps(data, sort_keys=True),
-                          env=env, capture_output=True, text=True)
+                          env=git_env(), capture_output=True, text=True)
     if made.returncode != 0:
         raise RuntimeError("git commit-tree failed: " + made.stderr.strip()[:200])
-    sha = made.stdout.strip()
+    return made.stdout.strip()
+
+
+class NotSent(RuntimeError):
+    """The push did not start, so nothing went to origin."""
+
+
+def push_value(root, ref, expected, sha, timeout=None):
+    """The push half of swap(), for a commit from make_value(). Raises NotSent
+    when the push itself cannot start, and Unconfirmed when it may still land
+    (it gave no answer, or origin could not be asked after it failed)."""
+    timeout = timeout or NET_TIMEOUT_S
+    env = git_env()
     push = ["git", "-C", root, "push", "-q", "--force-with-lease=%s:%s" % (ref, expected or ""), "origin",
             "%s:%s" % (sha, ref)]
     try:
         p = _origin(push, timeout, env=env)
+    except OSError as why:
+        raise NotSent("git push could not start: %s" % why)
     except RuntimeError as error:
         # Only git was stopped: its helper may still hand the push to origin.
         if landed(root, ref, sha, min(timeout, PEEK_TIMEOUT_S)):
@@ -243,3 +252,13 @@ def read_results(root, name, timeout=None):
 def write_results(root, name, expected, data, timeout=None):
     """Compare-and-swap update to one machine's results ref."""
     return swap(root, RESULTS_PREFIX + name, expected, data, timeout)
+
+
+def read_inbox(root, name, timeout=None):
+    """(sha, dict) for one machine's owner-reply inbox ref, as sealed by delegate.py."""
+    return read_swapped(root, INBOX_PREFIX + name, timeout)
+
+
+def write_inbox(root, name, expected, sha, timeout=None):
+    """Compare-and-swap of one machine's owner-reply inbox ref to `sha`, made by make_value()."""
+    return push_value(root, INBOX_PREFIX + name, expected, sha, timeout)
