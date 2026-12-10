@@ -19,7 +19,7 @@ Decided 2026-12-08. Extends `0046-cross-machine-session-visibility.md`.
    - Escalated questions get a compact ID (`q<digit><chars>`), are recorded locally in `escalations.json` (`0600`), and sent to the paired owner on chat with `answer <id> <text>` (or bare `answer <text>` when one escalation is open).
    - Only compact routing metadata (`id`, `provider`, `title`, `created_at` — never question text, paths, or transcripts) is added to `open_escalations` on `refs/zuuba/checkin/<machine>`.
    - While away, `zuuba answer` waits up to 150s polling both local replies and `refs/zuuba/inbox/<machine>`, returning immediately in `auto` mode if the owner touches the keyboard (`idle_seconds < 5`).
-   - When the owner replies to an escalation on another machine, the lease holder queues the owner-signed reply on `refs/zuuba/inbox/<target>` and the target machine's waiting hook or watcher consumes it, delivers it (via live hook, desktop control, or CLI resume — or honestly reports when a desktop session's wait window has closed), prunes the inbox ref, and confirms delivery.
+   - When the owner replies to an escalation on another machine, the lease holder queues the owner's reply, sealed (decision 0053), on `refs/zuuba/inbox/<target>` and the target machine's waiting hook or watcher consumes it, delivers it (via live hook, desktop control, or CLI resume — or honestly reports when a desktop session's wait window has closed), prunes the inbox ref, and confirms delivery.
 
 ## Why
 
