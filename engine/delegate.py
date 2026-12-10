@@ -684,8 +684,9 @@ def _read_inbox(ctx, k, machine):
 
 def _write_inbox(ctx, k, machine, expected, replies):
     """Compare-and-swap, sealed for this inbox: True when origin took it, False
-    when the inbox moved. Raises RuntimeError before anything is sent when too
-    little time is left, and MayHaveLanded when the push itself failed."""
+    when origin says the inbox moved. Raises RuntimeError before anything is
+    sent (too little time left, or the push never started), and MayHaveLanded
+    for whatever goes wrong once the push began (refs.Unconfirmed among it)."""
     timeout = _inbox_net(ctx)
     doc = seal.seal(k, _inbox_ref(machine), {"replies": replies[-MAX_INBOX_REPLIES:]})
     sha = refs.make_value(ctx.checkout, doc)   # made here: a failure so far means nothing was sent
@@ -693,7 +694,7 @@ def _write_inbox(ctx, k, machine, expected, replies):
         return refs.write_inbox(ctx.checkout, _ref_safe(machine), expected, sha, timeout)
     except refs.NotSent:   # the push did not start: nothing was sent
         raise
-    except Exception as why:   # the push began; killed at its limit it can still land, its helper outlives git
+    except Exception as why:   # the push began (refs.Unconfirmed among it): its helper outlives git, so it can still land
         raise MayHaveLanded(str(why)[:200] or type(why).__name__)
 
 
@@ -1144,15 +1145,15 @@ def owner_present(ctx):
 
 def _wait_for_owner_reply(ctx, eid, mode, wait_seconds):
     """_hold_for_owner_reply, with every look at the inbox on the code host held
-    to the hold's own end (as a watch's are to its `listen_until`), so the tool
+    to the hold's own end (as a watch's are to its `watch_until`), so the tool
     never kills the hook in the middle of taking a reply off the ref."""
-    held = getattr(ctx, "listen_until", None)
+    held = getattr(ctx, "watch_until", None)
     end = time.monotonic() + max(0, wait_seconds)
-    ctx.listen_until = end if held is None else min(held, end)
+    ctx.watch_until = end if held is None else min(held, end)
     try:
         return _hold_for_owner_reply(ctx, eid, mode, wait_seconds)
     finally:
-        ctx.listen_until = held
+        ctx.watch_until = held
 
 
 def _hold_for_owner_reply(ctx, eid, mode, wait_seconds):

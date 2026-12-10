@@ -19,6 +19,7 @@ state folder (testkit.World); ZUUBA_TEST_NOW moves the clock.
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -278,6 +279,56 @@ class Watch(unittest.TestCase):
         self.assertEqual(late.json["action"], "fenced", late)
         self.assertEqual(a.names(), [])
 
+    def renewal_lands_unconfirmed(self, box):
+        """`box`'s next lease push reaches origin, then git exits 128 (the connection dropped) and the look at
+        whether it landed cannot start (EAGAIN). The env to run that watch with."""
+        flag, site = os.path.join(box.dir, "pushed.flag"), k.tmp(self, "zuuba-site-")
+        with open(os.path.join(site, "sitecustomize.py"), "w") as fh:
+            fh.write("\n".join([
+                "import os, subprocess",
+                "_run = subprocess.run",
+                "def run(args, *a, **kw):",
+                "    flag = os.environ.get('STUB_LS_FLAG')",
+                "    if flag and isinstance(args, list) and 'ls-remote' in args and os.path.exists(flag):",
+                "        os.remove(flag)",
+                "        raise OSError(11, 'Resource temporarily unavailable')",
+                "    return _run(args, *a, **kw)",
+                "subprocess.run = run", ""]))
+        k.write_stub(os.path.join(box.bin, "git"), "\n".join([
+            "#!/bin/sh", '"%s" "$@"; rc=$?' % shutil.which("git"),
+            'case "$*" in *push*refs/zuuba/lease*) [ -n "$STUB_LS_FLAG" ] && { touch "$STUB_LS_FLAG"; exit 128; };; esac',
+            "exit $rc", ""]))
+        return {"STUB_LS_FLAG": flag, "PYTHONPATH": site}
+
+    def test_a_renewal_that_may_have_landed_is_never_called_lost_so_the_fence_still_holds(self):
+        w = World(self)
+        a, b = w.machine("maca"), w.machine("macb")
+        a.at(T0)
+        b.at(plus(1))
+        self.assertEqual(a.names(), [MANAGER])
+        r = a.run("watch", ZUUBA_TEST_NOW=plus(5), **self.renewal_lands_unconfirmed(a))
+        self.assertNotEqual((r.json or {}).get("action"), "lost", r)
+        self.assertTrue(a.state()["last_holder_me"])
+        git(a.repo, "remote", "set-url", "origin", os.path.join(w.root, "gone.git"))   # then maca loses the code host
+        late = a.at(plus(21))
+        self.assertEqual(late.json["action"], "fenced", late)                  # never two managers
+        self.assertEqual(a.names(), [])
+
+    def test_a_first_renewal_after_a_handoff_that_may_have_landed_still_arms_the_fence(self):
+        w = World(self)
+        a, b = w.machine("maca"), w.machine("macb")
+        a.at(T0)
+        b.at(plus(1))
+        self.assertTrue(a.at(plus(2), "lease", "handoff", "--to", "macb").json["handed_off"])
+        a.at(plus(3))                                                         # maca stops its manager
+        first = b.run("watch", ZUUBA_TEST_NOW=plus(4), **self.renewal_lands_unconfirmed(b))
+        self.assertEqual(b.names(), [MANAGER], first)                         # started before the renewal
+        self.assertTrue(b.state()["last_holder_me"])
+        git(b.repo, "remote", "set-url", "origin", os.path.join(w.root, "gone.git"))   # then macb loses the code host
+        late = b.at(plus(16))                                                 # from its last confirmed look, +1
+        self.assertEqual(late.json["action"], "fenced", late)
+        self.assertEqual(b.names(), [])                                       # before maca may take over (+19)
+
     def test_a_standby_that_cannot_reach_origin_never_fences_anything(self):
         w = World(self)
         a, b = w.machine("maca"), w.machine("macb")
@@ -418,6 +469,58 @@ class Install(unittest.TestCase):
         self.assertEqual(r.json["action"], "twin", r)
         self.assertEqual(w.lease()["holder_install"], renewed_by)              # the twin renewed nothing
         self.assertEqual(manager_starts(twin), [])
+        self.assertIn("notified", r.json)                                     # the owner is told by the twin...
+        holder = a.at(plus(3)).json
+        self.assertEqual((holder["action"], holder.get("twin")), ("renew", True), holder)
+        self.assertNotIn("notified", holder)                                  # ...and not again by the holder
+
+    def test_two_machines_standing_by_under_one_name_are_reported_to_the_owner_once(self):
+        w = World(self)
+        a, b = w.machine("maca"), w.machine("macb")
+        a.at(T0)                                                              # maca is in charge
+        twin = w.machine("twin", install=False)
+        twin.run("install", "--name", "macb", ZUUBA_TEST_NOW=T0)
+        self.assertNotIn("twin", b.at(plus(1)).json)
+        self.assertNotIn("twin", twin.at(plus(2)).json)                      # no check-in of its own yet to compare
+        told = b.at(plus(3)).json                                             # the twin checked in since macb did
+        self.assertEqual((told["action"], told.get("twin")), ("stand-by", True), told)
+        self.assertIn("notified", told)
+        # macb rewrites its check-in between passes (an escalation opened, a reply delivered): the mark stays.
+        refresh = ("import sys; sys.path.insert(0, %r); import context, delegate; "
+                   "delegate._refresh_checkin(context.Context())" % k.ENGINE)
+        p = subprocess.run([sys.executable, "-c", refresh], cwd=b.repo, env=dict(b.env, ZUUBA_TEST_NOW=plus(3.5)),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(w.ref("refs/zuuba/checkin/macb").get("twin_told"))
+        other = twin.at(plus(4)).json
+        self.assertTrue(other.get("twin"))                                    # the twin sees it the other way round...
+        self.assertNotIn("notified", other)                                   # ...and stays quiet: macb said so
+        again = b.at(plus(5)).json
+        self.assertTrue(again.get("twin"))
+        self.assertNotIn("notified", again)                                   # told once
+        # The twin goes away for longer than the takeover time, then comes back: told again.
+        a.at(plus(18))
+        a.at(plus(33))                                                        # maca stays in charge
+        self.assertNotIn("twin", b.at(plus(21)).json)
+        self.assertNotIn("twin", b.at(plus(36)).json)
+        back = twin.at(plus(40)).json
+        self.assertEqual((back["action"], back.get("twin")), ("stand-by", True), back)
+        self.assertIn("notified", back)
+
+    def test_a_name_freed_by_a_rename_and_taken_by_another_rename_is_no_twin(self):
+        w = World(self)
+        a, b, c = w.machine("maca"), w.machine("macb"), w.machine("macc")
+        a.at(T0)
+        b.at(plus(1))
+        c.at(plus(2))
+        self.assertEqual(c.at(plus(3), "rename", "desk-2").status, 0)
+        renamed = b.at(plus(4), "rename", "macc")                             # macc's check-in is still fresh
+        self.assertEqual(renamed.status, 0, renamed)
+        b.at(plus(5)), c.at(plus(6)), b.at(plus(7))
+        for box in (b, c):                                                     # the renames' own passes included
+            with open(os.path.join(box.home, "watch.log")) as fh:
+                passes = [json.loads(line) for line in fh if line.strip()]
+            self.assertFalse([p for p in passes if "twin" in p or "notified" in p], passes)
 
 
 class Restart(unittest.TestCase):

@@ -51,6 +51,11 @@ def _send_to_peer(ctx, host, command):
                 f"No command was sent.")
     try:
         posted = orders.post(ctx, host, "desktop", {"text": command_text(command)})
+    except orders.MaybeSent as unsure:
+        # The push may still land: "session progress" says what that machine answered, if it was.
+        orders.remember_control(ctx, host, unsure.oid, title, action)
+        return (f'"{title}" is open on {host}. The code host did not confirm the command in time, so it may have been '
+                f'sent: "session progress" shows {host}\'s answer if it was. Check there before sending it again.')
     except RuntimeError as error:
         return f'"{title}" is open on {host}, but the code host could not be reached ({error}). No command was sent.'
     if not posted.get("ok"):
@@ -143,6 +148,8 @@ def reply(ctx, command, *, progress_only=False, forward=True):
         places = ([ctx.name] if rows else []) + sorted({peer["machine"] for peer, _s in remote_rows})
         return (f"That title matches multiple open sessions (on {', '.join(places)}). Give one a unique title "
                 f"first. No command was sent.")
+    if forward and peers_unavailable and not rows:
+        return "The other machines could not be checked just now, so no command was sent. Send it again in a minute."
     if remote_rows:
         host = remote_rows[0][0]["machine"]
         if not forward:

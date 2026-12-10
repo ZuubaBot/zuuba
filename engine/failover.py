@@ -71,6 +71,45 @@ def checked_in(ctx, now, install_id):
     return sorted(newest.values(), key=lambda h: h["age_s"])
 
 
+def twin_checked_in(row, mine, last, now, stale_s):
+    """Has another install checked in under this machine's name since this
+    one last did under it? `row`: the check-in on that name; `last`: this
+    install's last check-in, {"ref", "at"}, whatever its name was then (the
+    caller passes only one made under this name, so a rename starts afresh).
+    Both installs overwrite one check-in, so each sees the other's."""
+    if not row or not mine or not (last or {}).get("at") or row.get("install_id") in (None, mine):
+        return False
+    theirs, ours = lease_age_s({"renewed_at": row.get("at")}, now), lease_age_s({"renewed_at": last["at"]}, now)
+    return theirs < ours and theirs < stale_s
+
+
+TWIN_TEXT = ("Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name of its own "
+             "in the profile, then run install on it under that name.")
+
+
+def twin_watch(ctx, cfg, rows, name, mine, twin_seen, lease, now):
+    """Tell the owner once of two installs under one name, whichever sees it
+    first, and say so in this machine's check-in ("twin_told"), so the other
+    install, reading it, stays quiet. A name not seen twinned for the takeover
+    time is told again if it happens again. Returns (notified or None, told)."""
+    told = cfg.get("twin") if isinstance(cfg.get("twin"), dict) else {}
+    if told.get("name") != name or lease_age_s({"renewed_at": told.get("seen_at")}, now) >= ctx.stale_s:
+        told = {}
+    notified = None
+    if twin_seen:
+        row = next((r for r in rows or [] if r.get("ref") == name), None)
+        theirs = row if row and row.get("install_id") not in (None, mine) else {}
+        if not told and not theirs.get("twin_told"):
+            notified = notify(ctx, TWIN_TEXT % ctx.name, lease, kind="Blocked")
+        told = {"name": name, "seen_at": now.isoformat()}
+    cfg.pop("twin_notified", None)   # the flag before, which never let a second twin be told
+    if told:
+        cfg["twin"] = told
+    else:
+        cfg.pop("twin", None)
+    return notified, bool(told)
+
+
 def owner_id(ctx, lease):
     """Who the manager answers to on the chat channel: whoever this machine is
     paired with, else whoever the lease says (a machine that never paired)."""
@@ -137,6 +176,18 @@ ACTIVE_INBOX_STATUSES = (
 STANDING_BY = ("stand-by", "stop")
 
 
+PASS_MARGIN_S = 15   # a pass ends this long before the takeover time, counted from the next scheduled watch
+
+
+def pass_deadline(ctx, started_at):
+    """When a watch pass must be done, its orders and waits included: half the
+    takeover time, so a stand-by's check-in never goes stale during one, and
+    never so late that the holder's next renewal, a scheduled watch after the
+    pass, comes past the takeover time."""
+    watch_s = ctx.profile["machines"]["watch_minutes"] * 60
+    return started_at + min(ctx.stale_s / 2, ctx.stale_s - watch_s - PASS_MARGIN_S)
+
+
 def listen_deadline(ctx, started_at):
     """When listening between scheduled watches ends: well before the next one is due."""
     seconds = min(ctx.stale_s, ctx.profile["machines"]["watch_minutes"] * 60)
@@ -178,6 +229,8 @@ def cmd_watch(ctx, args):
         log_watch(ctx, dict(result, at=now_utc().isoformat()))
         out(ctx.answer(result))
         return
+    # The pass has a budget of its own, however short the watch (pass_deadline).
+    ctx.watch_until = pass_deadline(ctx, started_at)
     try:
         result = watch_once(ctx, args.dry_run)
         if result.get("inbox") == "restore primary":
@@ -185,9 +238,8 @@ def cmd_watch(ctx, args):
         out(ctx.answer(result))
     finally:
         lock.close()
-    # The pass above takes every order, however short the watch; from here on,
-    # nothing this watch waits on (an order, another machine's answer) runs past the next one.
-    ctx.listen_until = listen_deadline(ctx, started_at)
+    # From here on, nothing this watch waits on (an order, another machine's answer) runs past the next one.
+    ctx.watch_until = listen_deadline(ctx, started_at)
     # A machine that stands by keeps listening for orders until the next watch.
     listener = None
     if getattr(args, "listen", False) and not args.dry_run and result.get("action") in STANDING_BY:
@@ -312,6 +364,7 @@ def watch_once(ctx, dry_run=False):
     owner = owner_id(ctx, lease)
     base = {"owner_chat_id": owner} if owner else {}
     holder_me = False
+    lease_confirmed = True   # False when this pass could not confirm what the lease holds
     tell_backup = False   # a backup outage began this pass and the owner has not been told of it
     max_fail = env_int("ZUUBA_START_FAILURES", 3)
     if action in ("renew", "start+renew"):
@@ -350,7 +403,15 @@ def watch_once(ctx, dry_run=False):
                     fresh["manager_outage"], tell_backup = manager_inbox.begin_outage(lease, now)
             if mine:
                 fresh["holder_install"] = mine
-            if not refs.write(root, refs.LEASE, sha, fresh):
+            try:
+                renewed = refs.write(root, refs.LEASE, sha, fresh)
+            except refs.Unconfirmed as e:
+                # It may have won: this machine stays the holder for the offline fence, but this pass is
+                # no confirmed look at the lease, so the fence's clock keeps the last one that was.
+                renewed, lease_confirmed = True, False
+                result.update(ok=False, error="the renewal may not have reached the code host (%s); the next watch "
+                                              "reads the lease again" % e)
+            if not renewed:
                 result.update(action="lost", note="the lease moved while renewing; the next watch reads it again")
                 holder_me = False
             else:
@@ -403,11 +464,6 @@ def watch_once(ctx, dry_run=False):
         result["relay"] = workers.ensure_relay(ctx, want=False)
     elif action == "twin" and not dry_run:
         result["stopped"] = workers.stop_manager(ctx)
-        if not cfg.get("twin_notified"):
-            cfg["twin_notified"] = True
-            result["notified"] = notify(
-                ctx, "Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name "
-                     "of its own in the profile, then run install on it under that name." % me, lease, kind="Blocked")
     if not dry_run and action in STANDING_BY:
         # The machine in charge reaches this one through orders on the code
         # host, carried out here by the watcher itself.
@@ -453,9 +509,35 @@ def watch_once(ctx, dry_run=False):
         except (OSError, RuntimeError):
             checkin_data["sessions_unavailable"] = [{"provider": "all", "source": "inventory"}]
     # A dry run changes nothing anywhere, this machine's check-in included.
-    result["checked_in"] = False if dry_run else refs.check_in(root, ref_safe(me), checkin_data)
+    result["checked_in"] = False
+    if not dry_run:
+        name = ref_safe(me)
+        try:
+            rows = refs.fetch_checkins(root)
+        except RuntimeError:
+            rows = None
+        last = cfg.get("last_checkin") if isinstance(cfg.get("last_checkin"), dict) else {}
+        row = next((r for r in rows or [] if r.get("ref") == name), None)
+        # A machine that stands by under this name too, which the lease never shows.
+        seen = rows is not None and twin_checked_in(row, mine, last if last.get("ref") == name else None, now, stale_s)
+        if seen:
+            result["twin"] = True
+        notified, told = twin_watch(ctx, cfg, rows, name, mine, seen or action == "twin", lease, now)
+        if notified is not None:
+            result["notified"] = notified
+        if told:
+            checkin_data["twin_told"] = True
+        # Stamped as it is pushed, not when the pass began: a long pass must not age it. No test pins
+        # this: the tests' clock (ZUUBA_TEST_NOW) is fixed for a whole pass, so both stamps are equal.
+        checkin_data["at"] = now_utc().isoformat()
+        result["checked_in"] = rows is not None and refs.check_in(root, name, checkin_data, rows)
+        if result["checked_in"]:
+            cfg["last_checkin"] = {"ref": name, "at": checkin_data["at"]}
+        cfg.pop("last_checkin_at", None)
     # What this machine last confirmed, for the offline fence above.
-    cfg.update(last_lease_ok=now.isoformat(), last_holder_me=holder_me)
+    cfg["last_holder_me"] = holder_me
+    if lease_confirmed:
+        cfg["last_lease_ok"] = now.isoformat()
     if not dry_run:
         ctx.save_state(cfg)
     log_watch(ctx, dict(result, at=now.isoformat()))
@@ -521,6 +603,7 @@ def restart(ctx):
                 # Never start beside a session that may still read the chat channel.
                 raise RuntimeError("could not stop %s %s (by name or id): it is still listed; started nothing"
                                    % (label(ctx, s["name"]), workers.short_id(s)))
+        ctx.watch_until = pass_deadline(ctx, time.monotonic())
         result = watch_once(ctx)
     finally:
         lock.close()
@@ -619,6 +702,7 @@ def cmd_rename(ctx, args):
         if held and not refs.write(root, refs.LEASE, sha, dict(lease, holder=new, renewed_at=now_utc().isoformat())):
             fail("the lease moved while renaming; renamed nothing, try again")
         set_machine(ctx, new)
+        ctx.watch_until = pass_deadline(ctx, time.monotonic())
         result = watch_once(ctx)
     finally:
         lock.close()
@@ -628,6 +712,9 @@ def cmd_rename(ctx, args):
 
 
 # --- the lease, by hand ---------------------------------------------------------------
+
+UNCONFIRMED_LEASE = "the change may have reached the lease (%s): check zuuba lease status before retrying"
+
 
 def cmd_lease(ctx, args):
     root, me, stale_s = ctx.checkout, ctx.name, ctx.stale_s
@@ -654,7 +741,12 @@ def cmd_lease(ctx, args):
         if args.action == "resume":
             # Resume here: this machine takes the lease, its next watch starts the manager.
             claim.update(holder=me, term=int(lease.get("term") or 0) + 1, holder_install=mine)
-        if not refs.write(root, refs.LEASE, sha, claim):
+        try:
+            took = refs.write(root, refs.LEASE, sha, claim)
+        except refs.Unconfirmed as e:
+            out(ctx.answer({"ok": False, "error": UNCONFIRMED_LEASE % e}))
+            return
+        if not took:
             out(ctx.answer({"ok": False, "error": "the lease moved; read it again"}))
             return
         out(ctx.answer({"ok": True, "paused": claim["paused"], "holder": claim["holder"]}))
@@ -677,7 +769,12 @@ def cmd_lease(ctx, args):
         return
     claim = dict(lease, holder=args.to, term=int(lease.get("term") or 0) + 1,
                  renewed_at=now.isoformat(), taken_from=me, holder_install=None)
-    if not refs.write(root, refs.LEASE, sha, claim):
+    try:
+        took = refs.write(root, refs.LEASE, sha, claim)
+    except refs.Unconfirmed as e:
+        out(ctx.answer({"ok": False, "handed_off": None, "error": UNCONFIRMED_LEASE % e}))
+        return
+    if not took:
         out(ctx.answer({"ok": False, "handed_off": False, "error": "the lease moved; read it again"}))
         return
     out(ctx.answer({"ok": True, "handed_off": True, "to": args.to, "term": claim["term"],
