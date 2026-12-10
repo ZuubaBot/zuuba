@@ -257,9 +257,10 @@ def cmd_pending(ctx, args):
         key, text = drv.final_message(sid)
         if not text or seen.get(sid) == key:
             continue
-        quota_hit = bool(drv.is_quota_error(text))
+        quota_hit = providers.quota_in_final(drv, sid, text)
         if quota_hit and not args.peek:
-            providers.record_cooldown(ctx, s.get("driver") or ctx.profile["ai_tool"]["driver"], text[:200])
+            providers.record_cooldown(ctx, s.get("driver") or ctx.profile["ai_tool"]["driver"],
+                                      "worker reached its usage limit")
         ask = {"kind": "finished", "text": text[-3000:]}
         if quota_hit:
             ask["quota_exhausted"] = True

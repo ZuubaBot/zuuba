@@ -226,12 +226,13 @@ def _alert_text(heading, name, body, limit, controls=""):
     return session_message(heading, name, "\n\n".join(sections))
 
 
-def _record_worker_quota(ctx, provider, source, name, driver, text):
-    """Cooldown a provider only for managed worker sessions, using a static
+def _record_worker_quota(ctx, provider, source, name, driver, text, session_id=None):
+    """Cooldown a provider only for managed worker sessions whose turn really
+    ended on the provider's limit (never words in a report), using a static
     reason so private transcript text is never written to shared git refs."""
     if source != "sessions" or not name or not ctx.worker_re.match(name) or not driver or not text:
         return
-    if driver.is_quota_error(text):
+    if providers.quota_in_final(driver, session_id, text):
         providers.record_cooldown(ctx, provider, "worker reached its usage limit")
 
 
@@ -397,7 +398,8 @@ def check(ctx, owner):
                         tracked[key] = rec
                         continue
                     label = {"failed": "failed", "interrupted": "stopped", "stopped": "stopped"}.get(status, label)
-                _record_worker_quota(ctx, provider, source, exact_name, driver, ftext)
+                _record_worker_quota(ctx, provider, source, exact_name, driver, ftext,
+                                     session_id=row.get("session_id"))
                 text = _alert_text(label.capitalize(), name, ftext, 450)
                 queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
                 rec["last_activity_at"] = now_iso
@@ -433,7 +435,8 @@ def check(ctx, owner):
             label = {"failed": "failed", "interrupted": "stopped", "stopped": "stopped"}.get(status, "finished")
             done_key = done_key or ("gone:" + _hash(summary or rec.get("last_summary") or label))
             if done_key != rec.get("notified_done"):
-                _record_worker_quota(ctx, provider, source, rec.get("exact_name") or rec.get("name"), driver, summary)
+                _record_worker_quota(ctx, provider, source, rec.get("exact_name") or rec.get("name"), driver, summary,
+                                     session_id=rec.get("session_id"))
                 text = _alert_text(label.capitalize(), rec.get("name") or "Session",
                                    summary or rec.get("last_summary"), 450)
                 queue_alert("done:%s:%s" % (key, done_key), text, key, "notified_done", done_key)
@@ -476,7 +479,7 @@ def check(ctx, owner):
         if not ftext:
             continue
         done_key = fkey or _hash(ftext)
-        _record_worker_quota(ctx, provider, "sessions", wname, driver, ftext)
+        _record_worker_quota(ctx, provider, "sessions", wname, driver, ftext, session_id=sid)
         tracked[key] = {
             "provider": provider,
             "source": "sessions",

@@ -1,4 +1,5 @@
 """Exercises a quota handoff through watch, with an isolated bot and AI tools."""
+import datetime as dt
 import fcntl
 import http.server
 import json
@@ -15,8 +16,19 @@ from pathlib import Path
 
 from test_drivers_multi import with_all_tools
 from test_failover import access
-from test_up import stand_ins
-from testkit import T0, World, plus, session, write_stub
+from test_up import call, stand_ins
+from testkit import ENGINE, ROOT, T0, Box, World, plus, session, stamp, tmp, write_stub
+
+LIMIT = "reached its usage limit"
+BACK = "The primary AI tool is back."
+
+
+def spent(sid, millions):
+    """One response worth `millions` of input-equivalent tokens, now."""
+    return {"type": "assistant", "sessionId": sid, "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "requestId": "r-" + sid, "message": {"id": "m-" + sid, "model": "m1", "usage": {
+                "input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+                "output_tokens": int(millions * 200_000)}}}
 
 
 class FallbackChat(unittest.TestCase):
@@ -61,9 +73,220 @@ class FallbackChat(unittest.TestCase):
         self.assertEqual(self.box.at(T0).json["action"], "take")
         self.sid = self.box.sessions()[0]["sessionId"]
 
-    def quota(self):
-        self.box.transcript(self.sid, [{"type": "assistant", "error": "rate_limit", "isApiErrorMessage": True,
-                                        "message": {"content": [{"type": "text", "text": "Usage limit reached."}]}}])
+    def quota(self, sid=None, resets_in_hours=None):
+        row = {"type": "assistant", "error": "rate_limit", "isApiErrorMessage": True,
+               "message": {"content": [{"type": "text", "text": "Usage limit reached."}]}}
+        if resets_in_hours:
+            reset = dt.datetime.fromisoformat(T0) + dt.timedelta(hours=resets_in_hours)
+            row["quotaLimits"] = {"status": "rejected", "resetsAt": int(reset.timestamp())}
+        self.box.transcript(sid or self.sid, [row])
+
+    def manager_sid(self):
+        return next(r["sessionId"] for r in self.box.sessions() if r["name"] == "zuuba-demo")
+
+    def probe(self, how):
+        Path(self.box.env["STUB_DIR"], "probe").write_text(how)
+
+    def probes(self):
+        return [c for c in self.box.calls() if "-p" in c]
+
+    def told(self, text):
+        return sum(text in m.get("text", "") for m in self.messages)
+
+    def retry_at(self):
+        return stamp(self.world.lease()["manager_inbox"]["retry_at"])
+
+    def wake_prompts(self):
+        log = Path(self.box.env["STUB_DIR"], "codex.log")
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [args[-1] for args in calls if "exec" in args and "manager on a scheduled wake" in args[-1]]
+
+    def test_the_first_probe_comes_15_minutes_in_and_an_answer_restores_the_primary_telling_the_owner_once(self):
+        self.world.push_profile(**{"ai_tool.cooldown_minutes": 60})
+        self.box.at(T0)                                   # this pass fetches the profile the next one runs on
+        self.quota()
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
+        self.assertEqual(self.retry_at(), stamp(plus(16)))   # not the 60-minute cooldown
+        self.assertIn("claude-code", self.box.at(plus(2), "provider", "status").json["cooldowns"])
+        self.assertEqual(self.box.at(plus(15)).json["inbox"], "waiting")
+        self.assertEqual(self.probes(), [])
+        run = self.box.at(plus(16))
+        self.assertEqual(run.json["inbox"], "restore primary", run)
+        probe, = self.probes()
+        self.assertIn("--no-session-persistence", probe)
+        self.assertEqual(probe[probe.index("--tools") + 1], "")
+        self.assertEqual((probe[probe.index("--model") + 1], probe[probe.index("--effort") + 1]), ("opus", "low"))
+        self.assertNotIn("claude-code", self.box.at(plus(16), "provider", "status").json["cooldowns"])
+        self.assertEqual(self.box.names(), ["zuuba-demo"])
+        self.assertEqual((self.told(LIMIT), self.told(BACK)), (1, 1))
+
+    def test_a_probe_refused_as_limited_moves_the_retry_restarts_nothing_and_tells_nobody(self):
+        reset = dt.datetime.fromisoformat(plus(16)) + dt.timedelta(hours=3)
+        self.probe("quota %d" % reset.timestamp())
+        self.quota()
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
+        run = self.box.at(plus(16))
+        self.assertEqual(run.json["inbox"], "primary limited", run)
+        self.assertEqual(self.retry_at(), reset.timestamp() + 60)          # the stated reset
+        cooled = self.box.at(plus(17), "provider", "status").json["cooldowns"]["claude-code"]
+        self.assertGreaterEqual(stamp(cooled["until"]), reset.timestamp() + 60)
+        self.assertEqual(self.box.at(plus(17)).json["inbox"], "waiting")
+        self.probe("quota")                                                # no reset stated: 15 minutes
+        later = (reset + dt.timedelta(seconds=61)).isoformat()
+        self.assertEqual(self.box.at(later).json["inbox"], "primary limited")
+        self.assertEqual(self.retry_at(), stamp(later) + 15 * 60)
+        self.probe("down")                                                 # another failure: 5 minutes
+        after = (dt.datetime.fromisoformat(later) + dt.timedelta(minutes=15)).isoformat()
+        self.assertEqual(self.box.at(after).json["inbox"], "probe failed")
+        self.assertEqual(self.retry_at(), stamp(after) + 5 * 60)
+        self.assertEqual(len(self.probes()), 3)
+        starts = lambda: len([c for c in self.box.calls() if "--bg" in c and "/zuuba run" in c])
+        self.assertEqual(starts(), 1)                                      # only the first, before the limit
+        self.assertEqual((self.told(LIMIT), self.told(BACK)), (1, 0))
+        # A probe that keeps failing may be what is broken: the third in a row hands back the old way.
+        at = lambda minutes: (dt.datetime.fromisoformat(after) + dt.timedelta(minutes=minutes)).isoformat()
+        self.assertEqual(self.box.at(at(5)).json["inbox"], "probe failed")
+        self.assertEqual(self.box.at(at(10)).json["inbox"], "restore primary")
+        self.assertEqual((starts(), self.told(BACK)), (2, 0))             # unconfirmed, so nobody is told
+
+    def test_a_relapse_is_told_and_backs_off_instead_of_flip_flopping(self):
+        self.world.push_profile(**{"ai_tool.cooldown_minutes": 60})
+        self.box.at(T0)                                   # this pass fetches the profile the next one runs on
+        self.quota()
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
+        self.assertEqual(self.box.at(plus(16)).json["inbox"], "restore primary")
+        self.assertEqual((self.told(LIMIT), self.told(BACK)), (1, 1))
+        self.quota(self.manager_sid())                    # the restarted manager hits the limit again
+        self.assertEqual(self.box.at(plus(20)).json["inbox"], "waiting")
+        # Told again: the native reader may have taken a message before it stopped.
+        self.assertEqual(self.told(LIMIT), 2)
+        # The probe answered last time and the manager still failed: hold for the cooldown.
+        self.assertEqual(self.box.at(plus(35)).json["inbox"], "primary limited")
+        self.assertEqual(self.retry_at(), stamp(plus(80)))
+        self.assertEqual(self.box.at(plus(79)).json["inbox"], "waiting")
+        self.assertEqual(self.box.at(plus(80)).json["inbox"], "restore primary")
+        self.assertEqual((self.told(LIMIT), self.told(BACK)), (2, 2))
+        self.quota(self.manager_sid())                    # a second relapse waits twice as long
+        self.assertEqual(self.box.at(plus(85)).json["inbox"], "waiting")
+        self.assertEqual(self.box.at(plus(100)).json["inbox"], "primary limited")
+        self.assertEqual(self.retry_at(), stamp(plus(205)))
+        starts = [c for c in self.box.calls() if "--bg" in c and "/zuuba run" in c]
+        self.assertEqual(len(starts), 3)                  # the first, and one per confirmed return
+
+    def test_a_failing_probe_never_hands_back_before_the_cooldown_would_have(self):
+        self.world.push_profile(**{"ai_tool.cooldown_minutes": 60})
+        self.box.at(T0)                                   # this pass fetches the profile the next one runs on
+        self.probe("down")
+        self.quota()
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")        # cooldown ends at +61
+        self.assertEqual(self.box.at(plus(16)).json["inbox"], "probe failed")
+        self.assertEqual(self.box.at(plus(21)).json["inbox"], "probe failed")
+        self.assertEqual(self.box.at(plus(26)).json["inbox"], "probe failed")  # third: still before the cooldown
+        self.assertEqual(self.retry_at(), stamp(plus(61)))
+        self.assertEqual(self.box.at(plus(61)).json["inbox"], "restore primary")
+        starts = [c for c in self.box.calls() if "--bg" in c and "/zuuba run" in c]
+        self.assertEqual(len(starts), 2)
+
+    def test_the_backup_wakes_on_schedule_resumes_its_conversation_and_reports_only_what_needs_the_owner(self):
+        self.quota(resets_in_hours=12)
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
+        self.assertEqual(self.box.at(plus(21)).json["inbox"], "waiting")          # no worker live: hourly
+        self.box.set_sessions(self.box.sessions() + [session("demo-w-7-fix", cwd=self.box.repo)])
+        self.assertEqual(self.box.at(plus(22)).json["inbox"], "wake dispatched")  # a live worker: every 20 min
+        self.assertEqual(self.box.at(plus(23)).json["inbox"], "wake reported")
+        prompt, = self.wake_prompts()
+        for words in ("hats/zuuba/SKILL.md", "do not read it again", "Do not arrange your own next wake",
+                      "zuuba clock", "exactly NO_REPORT", "demo-w-7-fix"):
+            self.assertIn(words, prompt)
+        report = next(m for m in self.messages if "Codex verdict" in m.get("text", ""))
+        self.assertNotIn("reply_parameters", report)                              # a report, not a reply
+        first = json.loads(Path(self.box.home, "manager-inbox-receipt.json").read_text())["wake"]
+        self.assertEqual(first, int(stamp(plus(22))))     # an id that never repeats, across outages too
+        self.assertEqual(self.box.at(plus(42)).json["inbox"], "waiting")          # 20 min from the END of the last
+        binary = Path(self.box.bin, "codex")
+        binary.write_text(binary.read_text().replace('"Codex verdict: MERGE"', '"Nothing needs you.\\nNO_REPORT"'))
+        self.assertEqual(self.box.at(plus(43)).json["inbox"], "wake dispatched")
+        self.assertEqual(self.box.at(plus(44)).json["inbox"], "wake quiet")
+        self.assertEqual(self.told("NO_REPORT") + self.told("Nothing needs you"), 0)
+        self.assertIn('"resume", "codex-thread-0001"', Path(self.box.env["STUB_DIR"], "codex.log").read_text())
+        self.assertEqual(len(self.wake_prompts()), 2)
+
+    def test_a_second_outage_reports_its_own_wakes_in_a_fresh_conversation(self):
+        reports = lambda: sum("Codex verdict" in m.get("text", "") for m in self.messages)
+        self.quota(resets_in_hours=12)
+        self.box.at(plus(1))
+        self.box.set_sessions(self.box.sessions() + [session("demo-w-7-fix", cwd=self.box.repo)])
+        self.assertEqual(self.box.at(plus(22)).json["inbox"], "wake dispatched")
+        self.assertEqual(self.box.at(plus(23)).json["inbox"], "wake reported")
+        self.assertEqual(self.box.at(plus(12 * 60 + 2)).json["inbox"], "restore primary")
+        thread = Path(self.box.home, "manager-inbox-thread.json")
+        self.assertEqual(json.loads(thread.read_text()), {})   # the outage's conversation ends with it
+        self.quota(self.manager_sid(), resets_in_hours=30)
+        self.box.at(plus(12 * 60 + 5))
+        self.assertEqual(self.box.at(plus(12 * 60 + 26)).json["inbox"], "wake dispatched")
+        self.assertEqual(self.box.at(plus(12 * 60 + 27)).json["inbox"], "wake reported")
+        self.assertEqual(reports(), 2)                    # never taken for the first outage's wake
+        log = Path(self.box.env["STUB_DIR"], "codex.log").read_text().splitlines()
+        execs = [json.loads(line) for line in log if '"exec"' in line]
+        self.assertNotIn("resume", execs[-1])             # a fresh conversation, not the first outage's
+
+    def test_an_owner_message_goes_before_a_wake_that_is_due(self):
+        self.quota(resets_in_hours=12)
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
+        self.update(5, "owner order during the outage")
+        self.assertEqual(self.box.at(plus(61)).json["inbox"], "dispatched")
+        self.assertEqual(self.box.at(plus(62)).json["inbox"], "replied")
+        self.assertEqual(self.wake_prompts(), [])
+        self.assertEqual(self.box.at(plus(63)).json["inbox"], "wake dispatched")
+
+    def test_no_wake_once_the_days_budget_is_spent(self):
+        self.quota(resets_in_hours=12)
+        self.box.set_sessions(self.box.sessions() + [session("demo-w-7-big", sessionId="big", cwd=self.box.repo)])
+        self.box.transcript("big", [spent("big", 280)])                           # the day's budget is 250
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
+        self.assertEqual(self.box.at(plus(21)).json["inbox"], "wake held")
+        self.assertEqual(self.box.at(plus(22)).json["inbox"], "waiting")          # the next one is a full interval away
+        self.assertEqual(self.wake_prompts(), [])
+
+    def test_idle_passes_read_the_lease_from_origin_at_most_once_per_window_and_a_claim_reads_it_fresh(self):
+        self.quota(resets_in_hours=12)
+        self.assertEqual(self.box.at(plus(1)).json["inbox"], "waiting")
+        code = "\n".join([
+            "import json, sys, time",
+            "sys.path.insert(0, sys.argv[1])",
+            "import context, manager_inbox, refs",
+            "reads, real = [], refs.read",
+            "refs.read = lambda root, ref: reads.append(ref) or real(root, ref)",
+            "ctx = context.Context()",
+            "def tick(age=30):",
+            "    status = manager_inbox.service(ctx, age)",
+            "    print(json.dumps([status, len(reads)]), flush=True)",
+            "    return status",
+            "for _ in range(5):",
+            "    tick()",
+            "sys.stdin.readline()",                                    # the owner sends a message
+            "tick()",
+            "while tick() in ('working', 'dispatched'):",
+            "    time.sleep(0.1)",
+            "sha, lease = real(ctx.checkout, refs.LEASE)",
+            "refs.write(ctx.checkout, refs.LEASE, sha, dict(lease, paused=True))",
+            "tick()",
+            "time.sleep(0.6)",
+            "tick(0.5)"])
+        env = dict(self.box.env, ZUUBA_TEST_NOW=plus(2))
+        with subprocess.Popen([sys.executable, "-c", code, ENGINE], cwd=self.box.repo, env=env, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            idle = [json.loads(child.stdout.readline()) for _ in range(5)]
+            self.update(80, "an order while listening")
+            rest, err = child.communicate("\n", timeout=120)
+        self.assertEqual(child.returncode, 0, err)
+        self.assertEqual(idle, [["waiting", 1]] * 5)                              # one read for five idle passes
+        rest = [json.loads(line) for line in rest.splitlines()]
+        self.assertEqual(rest[0][0], "dispatched")
+        self.assertGreater(rest[0][1], 1)                                          # fresh before the claim
+        self.assertEqual(rest[-3][0], "replied")
+        self.assertEqual(rest[-2], ["waiting", rest[-3][1]])                       # the pause, not yet seen
+        self.assertEqual(rest[-1], ["inactive", rest[-3][1] + 1])                  # seen once the window passed
 
     def update(self, n, text, sender=42, kind="private", reply_to_message_id=None):
         msg = {"message_id": n + 100, "chat": {"type": kind, "id": 42},
@@ -404,3 +627,26 @@ class FallbackChat(unittest.TestCase):
         self.assertEqual(self.box.at(plus(5)).json["inbox"], "replied")
         self.assertIn("Deploy And OTA", self.messages[-1]["text"])
         self.assertNotIn('"exec"', codex_log.read_text() if codex_log.exists() else "")
+
+
+class Probe(unittest.TestCase):
+    def test_each_probe_is_one_unsaved_low_effort_turn_that_tells_a_limit_and_its_reset_from_other_failures(self):
+        box = with_all_tools(stand_ins(Box(tmp(self, "zuuba-probe-"), ROOT, "maca")))
+        self.assertEqual(call(box, "claude-code", "probe", "opus"),
+                         {"ok": True, "quota": False, "error": None, "resets_at": None})
+        args = box.calls()[-1]
+        self.assertEqual(args[:1], ["-p"])
+        self.assertIn("--no-session-persistence", args)
+        self.assertIn("--strict-mcp-config", args)        # none of the user's MCP servers load
+        self.assertEqual((args[args.index("--model") + 1], args[args.index("--effort") + 1]), ("opus", "low"))
+        Path(box.dir, "probe").write_text("quota 1800000000")
+        limited = call(box, "claude-code", "probe", "opus")
+        self.assertEqual((limited["ok"], limited["quota"]), (False, True))
+        self.assertEqual(limited["resets_at"], dt.datetime.fromtimestamp(1800000000, dt.timezone.utc).isoformat())
+        Path(box.dir, "probe").write_text("down")
+        down = call(box, "claude-code", "probe", "opus")
+        self.assertEqual((down["ok"], down["quota"], down["resets_at"]), (False, False, None))
+        self.assertTrue(call(box, "codex", "probe", "gpt-6.2-astra")["ok"])
+        codex = json.loads(Path(box.dir, "codex.log").read_text().splitlines()[-1])
+        for flag in ("--ephemeral", "--skip-git-repo-check", 'model_reasoning_effort="low"'):
+            self.assertIn(flag, codex)

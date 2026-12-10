@@ -7,3 +7,5 @@ The watcher takes text messages from the paired owner's enabled private chat. It
 The lease records delivery identifiers and turn ownership. Claiming a request before launch lets another watcher recover a finished turn or report an uncertain outcome without repeating the order. Message text, responses, and channel credentials stay off the shared ref. Acknowledged reply parts are skipped on retry. Telegram cannot confirm whether it accepted a send whose connection dropped before the receipt arrived, so an ambiguous network failure can repeat a reply part.
 
 When the primary cooldown ends, the watcher finishes pending work and confirms the inbox is drained before restoring the native reader. Running the usual Zuuba update installs the watcher that checks between scheduled renewals while the backup is active. The fallback handles incoming chat turns during the outage; the native manager resumes its normal scheduled work when it returns.
+
+Changed by `0050-backup-probe-and-wake.md`: a probe decides when the primary is back, and the backup also runs scheduled wakes.

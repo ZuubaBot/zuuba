@@ -30,4 +30,4 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ---
 
-Checked against Codex's documentation (models, commands, hooks, changelog to 0.174.0, pricing) on 2026-12-07, and earlier that day against `codex-cli 0.173.0-alpha.4.1` and `~/.codex/models_cache.json`. Not tried against a live `codex` since: none is installed on the machine checked.
+Checked on 2026-12-09 in the help of an installed `codex-cli 0.173.0-alpha.4.1`: `codex exec --ephemeral` (the probe's turn is not saved) and `--skip-git-repo-check`. Checked against Codex's documentation (models, commands, hooks, changelog to 0.174.0, pricing) on 2026-12-07, and earlier that day against `codex-cli 0.173.0-alpha.4.1` and `~/.codex/models_cache.json`. Not tried against a live `codex` since: none is installed on the machine checked.

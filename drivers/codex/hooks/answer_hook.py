@@ -22,7 +22,7 @@ import sys
 ZUUBA = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin", "zuuba")
 
 
-def _extract_content_text(content):
+def _extract_content_text(content, kinds=("output_text", "text")):
     if isinstance(content, str):
         return content.strip()
     if isinstance(content, list):
@@ -30,10 +30,15 @@ def _extract_content_text(content):
         for block in content:
             if not isinstance(block, dict):
                 continue
-            if block.get("type") in ("output_text", "text") and isinstance(block.get("text"), str):
+            if block.get("type") in kinds and isinstance(block.get("text"), str):
                 parts.append(block["text"])
         return "\n".join(parts).strip()
     return ""
+
+
+def _injected(text):
+    """What the tool itself puts in the user's place: environment and instruction files."""
+    return text.lstrip().startswith(("<", "# AGENTS.md"))
 
 
 def _last_assistant_text(transcript_path):
@@ -73,6 +78,36 @@ def _last_assistant_text(transcript_path):
                 if text:
                     last_text = text
     return last_text
+
+
+def _read_task(transcript_path):
+    """The first thing the person typed in this conversation, so the decision knows the task."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return ""
+    try:
+        with open(transcript_path, "rb") as fh:
+            lines = fh.read(262_144).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    fallback = ""
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        payload = row.get("payload") if isinstance(row, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("type") == "user_message" and isinstance(payload.get("message"), str):
+            text = payload["message"].strip()
+            if text and not _injected(text):
+                return text[:1500]
+        if not fallback and payload.get("type") == "message" and payload.get("role") == "user":
+            # The rollout records what the person typed as `input_text` blocks.
+            text = _extract_content_text(payload.get("content"), ("input_text", "text"))
+            if text and not _injected(text):
+                fallback = text[:1500]
+    return fallback
 
 
 def _call_zuuba(event_kind, session_id, title, cwd, payload):
@@ -136,6 +171,9 @@ def main():
         payload = {"questions": questions} if isinstance(questions, list) and questions else {
             "text": json.dumps(tool_input, ensure_ascii=False)
         }
+        task = _read_task(event.get("transcript_path") or "")
+        if task:
+            payload["task"] = task
         result = _call_zuuba("dialog", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             reason = result["text"] + " Proceed using this answer without asking the user again."
@@ -151,7 +189,11 @@ def main():
             text = _last_assistant_text(event.get("transcript_path") or "")
         if not text or not text.strip():
             return
-        result = _call_zuuba("stop", session_id, title, cwd, {"text": text.strip()})
+        payload = {"text": text.strip()}
+        task = _read_task(event.get("transcript_path") or "")
+        if task:
+            payload["task"] = task
+        result = _call_zuuba("stop", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             print(json.dumps({"decision": "block", "reason": result["text"]}))
 
