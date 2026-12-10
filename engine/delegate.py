@@ -968,25 +968,32 @@ def handle_owner_reply(ctx, eid, text, owner=None):
     }
 
 
-def _inbox_holds(ctx, machine, eid):
-    """(sha, data, held): whether `machine`'s reply inbox still holds the answer to `eid`."""
-    sha, data = refs.read_inbox(ctx.checkout, _ref_safe(machine))
-    replies = data.get("replies") if isinstance(data, dict) and isinstance(data.get("replies"), list) else []
-    return sha, data, any(isinstance(item, dict) and item.get("id") == eid for item in replies)
+def _inbox_holds(ctx, k, machine, eid):
+    """(sha, replies, held): whether `machine`'s inbox still holds the answer to
+    `eid`. One that does not open holds none. Raises RuntimeError."""
+    sha, replies, _opened = _read_inbox(ctx, k, machine)
+    return sha, replies, any(item.get("id") == eid for item in replies)
 
 
 def _wait_for_pickup(ctx, machine, eid, wait_seconds):
     """Whether `machine` took the answer off its inbox within `wait_seconds`."""
+    k = orders.key(ctx)
     deadline = time.monotonic() + max(0, wait_seconds)
-    while True:
+    while k:
         try:
-            if not _inbox_holds(ctx, machine, eid)[2]:
+            if not _inbox_holds(ctx, k, machine, eid)[2]:
                 return True
         except RuntimeError:
             return False
         if time.monotonic() >= deadline:
             return False
         time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+    return False
+
+
+def _past(at, now, seconds):
+    when = _parse_iso(at)
+    return when is None or (now - when).total_seconds() >= seconds
 
 
 def _sent_replies_path(ctx):
@@ -1008,7 +1015,8 @@ def check_sent_replies(ctx):
     still untaken past REPLY_GIVE_UP_SECONDS is withdrawn, so it can never land
     late, and the owner hears it was not delivered. Returns how many were told."""
     sent = read_json(_sent_replies_path(ctx))
-    if not isinstance(sent, dict) or not sent:
+    k = orders.key(ctx)
+    if not isinstance(sent, dict) or not sent or not k:
         return 0
     owner = _owner_id(ctx)
     now, keep, told = now_utc(), {}, 0
@@ -1017,20 +1025,26 @@ def check_sent_replies(ctx):
             continue
         machine = str(rec["machine"])
         try:
-            sha, data, held = _inbox_holds(ctx, machine, eid)
+            sha, replies, held = _inbox_holds(ctx, k, machine, eid)
         except RuntimeError:
             keep[eid] = rec
             continue
-        if not held:
-            continue
-        at = _parse_iso(rec.get("at"))
-        if at and (now - at).total_seconds() < REPLY_GIVE_UP_SECONDS:
+        if held and not _past(rec.get("at"), now, REPLY_GIVE_UP_SECONDS):
             keep[eid] = rec
             continue
-        replies = [item for item in data.get("replies") or [] if not (isinstance(item, dict) and item.get("id") == eid)]
-        if not refs.write_inbox(ctx.checkout, _ref_safe(machine), sha, {"replies": replies}):
-            keep[eid] = rec   # it moved: look again on the next pass
-            continue
+        if not held and not rec.get("withdrawing"):
+            continue   # taken: the other machine reports the delivery
+        if held:
+            try:
+                if not _write_inbox(ctx, k, machine, sha, [r for r in replies if r.get("id") != eid]):
+                    keep[eid] = rec   # it moved: look again on the next pass
+                    continue
+            except MayHaveLanded:
+                keep[eid] = dict(rec, withdrawing=True)   # the next pass sees whether it went
+                continue
+            except RuntimeError:
+                keep[eid] = rec
+                continue
         if owner:
             ctx.chat.send(session_message(
                 "Blocked", rec.get("title") or ctx.manager,

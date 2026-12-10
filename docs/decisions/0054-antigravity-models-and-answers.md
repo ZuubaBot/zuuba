@@ -1,6 +1,6 @@
-# 0053: Antigravity runs on model families, and an answer it cannot take says so at once
+# 0054: Antigravity runs on model families, and an answer it cannot take says so at once
 
-Decided 2026-12-10. Amends `0042-multi-tool-drivers.md` (its Antigravity models) and the delivery of owner answers in `0049`.
+Decided 2026-12-10. Amends `0042-multi-tool-drivers.md` (its Antigravity models) the delivery of owner answers in `0049`, and builds on the sealed inbox of `0053`.
 
 ## Decision
 

@@ -7,7 +7,6 @@ import sys
 import threading
 import tempfile
 import time
-import types
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -189,7 +188,7 @@ class DelegateStateAndGuards(unittest.TestCase):
 class OpenEscalationForASession(unittest.TestCase):
     def test_finds_only_this_machines_open_question_for_that_session(self):
         home = k.tmp(self, "zuuba-esc-")
-        ctx = types.SimpleNamespace(path=lambda *parts: os.path.join(home, *parts))
+        ctx = SimpleNamespace(path=lambda *parts: os.path.join(home, *parts))
         now = delegate.now_utc()
         rec = {"provider": "antigravity", "session_id": "s-1", "title": "Spec", "status": "open",
                "created_at": now.isoformat(), "expires_at": (now + delegate.dt.timedelta(hours=1)).isoformat()}
@@ -1164,9 +1163,8 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         return w, a, b, tg, r["escalation_id"]
 
     def _inbox(self, w, machine):
-        raw = subprocess.run(["git", "-C", w.origin, "log", "-1", "--format=%B", "refs/zuuba/inbox/" + machine],
-                             capture_output=True, text=True, check=True).stdout
-        return json.loads(raw)["replies"]
+        ref = "refs/zuuba/inbox/" + machine
+        return seal.unseal(project_key("123:fake"), ref, w.ref(ref))["replies"]
 
     def test_an_answer_the_other_machine_never_takes_is_reported_not_delivered(self):
         w, a, _b, tg, eid = self._escalated_on_macb()
