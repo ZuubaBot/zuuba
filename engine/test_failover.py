@@ -199,6 +199,30 @@ class Watch(unittest.TestCase):
                             k.ENGINE], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "inf", r.stderr)
 
+    def test_a_backup_outage_is_told_and_one_that_returns_soon_after_the_primary_came_back_is_a_counted_relapse(self):
+        code = "\n".join([
+            "import json, sys, datetime as d",
+            "sys.path.insert(0, sys.argv[1])",
+            "import manager_inbox",
+            "now = d.datetime.fromisoformat(sys.argv[2])",
+            "ago = lambda h: (now - d.timedelta(hours=h)).isoformat()",
+            "leases = [None, {}, {'manager_outage': {'since': ago(5), 'back_at': None}},",
+            "          {'manager_outage': {'since': ago(5), 'back_at': ago(1), 'back_told': True}},",
+            "          {'manager_outage': {'since': ago(5), 'back_at': ago(1), 'back_told': True, 'relapses': 1}},",
+            "          {'manager_outage': {'since': ago(5), 'back_at': ago(3), 'back_told': True}}]",
+            "print(json.dumps([manager_inbox.begin_outage(lease, now) for lease in leases]))"])
+        r = subprocess.run([sys.executable, "-c", code, k.ENGINE, T0], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        fresh = {"since": T0, "back_at": None}
+        five = (k.dt.datetime.fromisoformat(T0) - k.dt.timedelta(hours=5)).isoformat()
+        self.assertEqual(json.loads(r.stdout), [
+            [fresh, True], [fresh, True],
+            [{"since": five, "back_at": None}, False],
+            # An hour after it came back: a relapse, told again and counted, so the next return waits longer.
+            [{"since": five, "back_at": None, "back_told": False, "relapses": 1, "relapsed_at": T0}, True],
+            [{"since": five, "back_at": None, "back_told": False, "relapses": 2, "relapsed_at": T0}, True],
+            [fresh, True]])                                                 # three hours after: a new outage
+
     def test_one_watch_at_a_time_per_machine(self):
         w = World(self)
         a = w.machine("maca")

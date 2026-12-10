@@ -85,6 +85,16 @@ if args[:1] == ["stop"]:
                 r["linger"] = int(os.environ["STUB_STOP_LINGER"])
         json.dump(rows, open(agents, "w")); sys.exit(0)
     json.dump([r for r in rows if not hit(r)], open(agents, "w")); sys.exit(0)
+if "-p" in args:
+    # One printed turn (a probe). The file "probe" says how it goes: absent, it answers;
+    # "quota [epoch]", refused as limited (resetting then); anything else, it fails another way.
+    how = open(os.path.join(d, "probe")).read().split() if os.path.exists(os.path.join(d, "probe")) else []
+    if not how:
+        print(json.dumps({"type": "result", "is_error": False, "result": "OK"})); sys.exit(0)
+    if how[0] == "quota":
+        said = "You've hit your limit" + ("|" + how[1] if len(how) > 1 else "")
+        print(json.dumps({"type": "result", "is_error": True, "result": said})); sys.exit(1)
+    print("could not reach the service", file=sys.stderr); sys.exit(1)
 if "--bg" in args and os.environ.get("STUB_BG_FAIL") and "/zuuba run" in args:
     print("boom", file=sys.stderr); sys.exit(1)
 if "--bg" in args:
