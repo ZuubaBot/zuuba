@@ -8,6 +8,7 @@ import threading
 import tempfile
 import time
 import unittest
+import unittest.mock
 import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
@@ -183,6 +184,157 @@ class DelegateStateAndGuards(unittest.TestCase):
         # `delegate off` disables even when very idle.
         a.run("delegate", "off")
         self.assertFalse(a.run("delegate", "status").json["active_here"])
+
+
+class OpenEscalationForASession(unittest.TestCase):
+    def test_finds_only_this_machines_open_question_for_that_session(self):
+        home = k.tmp(self, "zuuba-esc-")
+        ctx = SimpleNamespace(path=lambda *parts: os.path.join(home, *parts))
+        now = delegate.now_utc()
+        rec = {"provider": "antigravity", "session_id": "s-1", "title": "Spec", "status": "open",
+               "created_at": now.isoformat(), "expires_at": (now + delegate.dt.timedelta(hours=1)).isoformat()}
+        delegate._save_escalations(ctx, {"q2ab": dict(rec, id="q2ab"),
+                                         "q3cd": dict(rec, id="q3cd", session_id="s-2", status="closed")})
+        self.assertEqual(delegate.open_escalation_for(ctx, "antigravity", "s-1"), "q2ab")
+        self.assertIsNone(delegate.open_escalation_for(ctx, "codex", "s-1"))
+        self.assertIsNone(delegate.open_escalation_for(ctx, "antigravity", "s-2"))
+        self.assertEqual(delegate.open_escalation_for(ctx, "antigravity", "", "Spec"), "q2ab")
+        # Past the hook's limit nothing holds it any more: a send goes to the session as itself.
+        asked = (now - delegate.dt.timedelta(seconds=delegate.HOOK_LIMIT_SECONDS + 60)).isoformat()
+        delegate._save_escalations(ctx, {"q2ab": dict(rec, id="q2ab", created_at=asked)})
+        self.assertIsNone(delegate.open_escalation_for(ctx, "antigravity", "s-1"))
+
+
+class AnAnswerThatCannotGetIn(unittest.TestCase):
+    def setUp(self):
+        self.home = k.tmp(self, "zuuba-deliver-")
+        self.drv = unittest.mock.Mock()
+        self.drv.desktop_actions.return_value = []
+        self.drv.desktop_unavailable.return_value = "it is showing a question. Answer it in the app there."
+        self.drv.can_resume_session.return_value = False
+        self.drv.sessions.return_value = []
+        self.drv.resume.return_value = {"ok": True}
+        self.ctx = SimpleNamespace(name="maca", checkout=self.home, driver=lambda _name: self.drv,
+                                   path=lambda *parts: os.path.join(self.home, *parts))
+        row = {"name": "Spec", "session_id": "s-1", "state": "waiting"}
+        for target, value in ((delegate.session_inventory, "observations"), (delegate.workers, "load_registry")):
+            p = patch.object(target, value, return_value=([("antigravity", self.drv, "desktop", row)], [])
+                             if value == "observations" else {})
+            p.start()
+            self.addCleanup(p.stop)
+        self.esc = {"provider": "antigravity", "session_id": "s-1", "title": "Spec", "cwd": self.home}
+
+    def test_a_session_the_tool_cannot_reach_says_why(self):
+        ok, msg = delegate._deliver_to_existing_session(self.ctx, self.esc, "Approve")
+        self.assertFalse(ok)
+        self.assertEqual(msg, "Could not deliver to **Spec** on maca: it is showing a question. Answer it in the app there.")
+        self.drv.resume.assert_not_called()
+
+    def test_one_it_can_resume_is_resumed_instead(self):
+        self.drv.can_resume_session.return_value = True
+        ok, msg = delegate._deliver_to_existing_session(self.ctx, self.esc, "Approve")
+        self.assertTrue(ok, msg)
+        self.assertIn("Resumed", msg)
+
+
+class FollowingAnAnswerSentToAnotherMachine(unittest.TestCase):
+    """The watcher's follow-up of an answer another machine has not taken."""
+
+    def setUp(self):
+        self.home = k.tmp(self, "zuuba-sent-")
+        self.chat = unittest.mock.Mock()
+        self.ctx = SimpleNamespace(name="maca", checkout=self.home, chat=self.chat, chat_dir=self.home, manager="demo",
+                                   path=lambda *parts: os.path.join(self.home, *parts))
+        for name, value in (("_owner_id", "1"),):
+            p = patch.object(delegate, name, return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = patch.object(delegate.orders, "key", return_value=b"k" * 32)
+        p.start()
+        self.addCleanup(p.stop)
+        old = (delegate.now_utc() - delegate.dt.timedelta(minutes=11)).isoformat()
+        self.rec = {"machine": "macb", "title": "Spec", "at": old}
+        delegate._write_private_json(delegate._sent_replies_path(self.ctx), {"q2ab": self.rec})
+
+    def sent(self):
+        return delegate._read_sent(self.ctx)
+
+    def follow(self, held=True, write=True, holds=None):
+        holds = holds or (lambda *_a: ("sha", [{"id": "q2ab"}] if held else [], held))
+        writer = write if callable(write) else (lambda *_a: write)
+        with patch.object(delegate, "_inbox_holds", side_effect=holds), \
+                patch.object(delegate, "_write_inbox", side_effect=writer):
+            return delegate.check_sent_replies(self.ctx)
+
+    def test_an_inbox_that_moved_or_cannot_be_reached_is_looked_at_again(self):
+        self.assertEqual(self.follow(write=False), 0)
+        self.assertEqual(self.sent(), {"q2ab": self.rec})
+
+        def unreachable(*_a):
+            raise RuntimeError("origin did not answer")
+        self.assertEqual(self.follow(write=unreachable), 0)
+        self.assertEqual(self.follow(holds=unreachable), 0)
+        self.assertEqual(self.sent(), {"q2ab": self.rec})
+        self.chat.send.assert_not_called()
+
+    def test_a_withdrawal_that_may_have_landed_is_confirmed_before_the_owner_is_told(self):
+        def unconfirmed(*_a):
+            raise delegate.MayHaveLanded("push timed out")
+        self.assertEqual(self.follow(write=unconfirmed), 0)
+        self.assertTrue(self.sent()["q2ab"]["withdrawing"])
+        self.chat.send.assert_not_called()
+        self.assertEqual(self.follow(held=False), 1)
+        self.assertIn("did not confirm taking it", self.chat.send.call_args[0][0])
+        self.assertEqual(self.sent(), {})
+
+    def unconfirmed(self, minutes):
+        at = (delegate.now_utc() - delegate.dt.timedelta(minutes=minutes)).isoformat()
+        delegate._write_private_json(delegate._sent_replies_path(self.ctx),
+                                     {"q2ab": dict(self.rec, at=at, unconfirmed=True)})
+
+    def peers(self, open_ids):
+        rows = [] if open_ids is None else [{"machine": "macb", "open_escalations": [{"id": i} for i in open_ids]}]
+        return patch.object(delegate.session_inventory, "peer_snapshots", return_value=(rows, False))
+
+    def test_a_send_whose_push_was_not_confirmed_is_recorded_as_such(self):
+        target = {"id": "q2ab", "machine": "macb", "title": "Spec", "local": False, "sealed_replies": True}
+        with patch.object(delegate, "_all_open_escalations", return_value=[target]), \
+                patch.object(delegate, "_queue_remote_reply", side_effect=delegate.MayHaveLanded("push timed out")):
+            reply = delegate.handle_owner_reply(self.ctx, "q2ab", "Approve")
+        self.assertFalse(reply["ok"])
+        self.assertIn("Zuuba withdraws it and tells you", reply["reply"])
+        self.assertTrue(self.sent()["q2ab"]["unconfirmed"])
+
+    def test_an_unconfirmed_send_that_is_not_there_is_never_read_as_taken(self):
+        self.unconfirmed(minutes=2)
+        with self.peers(["q2ab"]):
+            self.assertEqual(self.follow(held=False), 0)   # it may still land: kept, nothing said
+        self.assertIn("q2ab", self.sent())
+        self.chat.send.assert_not_called()
+        self.unconfirmed(minutes=11)
+        with self.peers(["q2ab"]):
+            self.assertEqual(self.follow(held=False), 1)
+        self.assertIn("its question is still open, so it never arrived", self.chat.send.call_args[0][0])
+        self.assertEqual(self.sent(), {})
+
+    def test_an_unconfirmed_send_answered_there_or_with_no_word_from_there(self):
+        self.unconfirmed(minutes=11)
+        with self.peers([]):   # closed there: that machine reports what it did
+            self.assertEqual(self.follow(held=False), 0)
+        self.assertEqual(self.sent(), {})
+        self.chat.send.assert_not_called()
+        self.unconfirmed(minutes=11)
+        with self.peers(None):
+            self.assertEqual(self.follow(held=False), 1)
+        self.assertIn("whether it was taken cannot be told", self.chat.send.call_args[0][0])
+
+    def test_an_answer_remembered_during_a_pass_is_kept(self):
+        def holds(*_a):
+            delegate._remember_sent_reply(self.ctx, "macc", "q3cd", "Other")   # the owner's command, meanwhile
+            return "sha", [{"id": "q2ab"}], True
+        self.assertEqual(self.follow(holds=holds), 1)
+        self.assertEqual(list(self.sent()), ["q3cd"])
+        self.assertIn("macb never took it", self.chat.send.call_args[0][0])
 
 
 class DriverEvaluateAndFailover(unittest.TestCase):
@@ -1153,8 +1305,9 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         self.assertEqual(a.at(plus(4)).json.get("inbox"), "desktop reply pending")
         r_ans = a.at(plus(5)).json
         self.assertEqual(r_ans.get("inbox"), "replied", r_ans)
-        self.assertTrue(any(m.get("text", "").startswith("<b>Queued - Billing fix</b>") and "Queued your answer for" in m["text"]
-                            and "on macb" in m.get("text", "") for m in tg.messages), tg.messages)
+        # maca waits for macb to take it (its holding hook looks every 10 s) and says so, never a bare "queued".
+        self.assertTrue(any(m.get("text", "").startswith("<b>Answered - Billing fix</b>") and "macb took your answer" in m["text"]
+                            for m in tg.messages), tg.messages)
 
         # macb's waiting hook picks up the remote reply (either directly or via watch) and finishes!
         b.at(plus(6))
@@ -1175,6 +1328,56 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
                                  capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(len(parents), 1, parents)                                          # no history kept
         self.assertEqual(a.at(plus(6), "delegate", "status").json["open_escalations"], [])
+
+    def _escalated_on_macb(self):
+        w = World(self)
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        b = with_all_tools(stand_ins(w.machine("macb")))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        tg.attach(b)
+        a.run("delegate", "on")
+        b.at(T0)
+        _make_eval_stub(os.path.join(b.bin, "claude"),
+                        {"action": "escalate", "summary": "Approve the vendor spec?", "options": ["Approve", "Revise"],
+                         "recommendation": "Approve"}, tool_kind="claude")
+        r = b.at(plus(1), "answer", "--provider", "antigravity", "--event", "dialog", "--session-id", "macb-q-1",
+                 "--title", "Vendor spec", "--text", "Approve the vendor spec?", "--wait-seconds", "0").json
+        self.assertTrue(r.get("escalated"), r)
+        return w, a, b, tg, r["escalation_id"]
+
+    def _inbox(self, w, machine):
+        ref = "refs/zuuba/inbox/" + machine
+        return seal.unseal(project_key("123:fake"), ref, w.ref(ref))["replies"]
+
+    def test_an_answer_the_other_machine_never_takes_is_reported_not_delivered(self):
+        w, a, _b, tg, eid = self._escalated_on_macb()
+        ans = a.run("delegate", "answer", eid, "Approve", ZUUBA_ORDER_WAIT_S="1", ZUUBA_TEST_NOW=plus(2))
+        self.assertEqual(ans.status, 1, ans)
+        self.assertFalse(ans.json["ok"])
+        self.assertIn("Not delivered yet: macb has not taken your answer for **Vendor spec**", ans.json["reply"])
+        a.at(plus(6))   # inside the give-up time: still offered, nothing said
+        self.assertEqual([r["id"] for r in self._inbox(w, "macb")], [eid])
+        self.assertFalse(any("not delivered" in m.get("text", "") for m in tg.messages), tg.messages)
+        a.at(plus(13))  # past it: withdrawn, and the owner is told
+        self.assertEqual(self._inbox(w, "macb"), [])
+        told = [m["text"] for m in tg.messages if m.get("text", "").startswith("<b>Blocked - Vendor spec</b>")]
+        self.assertEqual(len(told), 1, tg.messages)
+        self.assertIn("macb never took it", told[0])
+        a.at(plus(14))
+        self.assertEqual(len([m for m in tg.messages if "never took it" in m.get("text", "")]), 1)
+
+    def test_an_answer_for_a_question_already_closed_there_is_reported_not_dropped(self):
+        _w, a, b, tg, eid = self._escalated_on_macb()
+        ans = a.run("delegate", "answer", eid, "Approve", ZUUBA_ORDER_WAIT_S="1", ZUUBA_TEST_NOW=plus(2)).json
+        self.assertTrue(ans.get("queued"), ans)
+        b.run("delegate", "answer", eid, "Revise it", ZUUBA_TEST_NOW=plus(3))   # answered at macb first: closed
+        b.at(plus(4))
+        told = [m["text"] for m in tg.messages
+                if m.get("text", "").startswith("<b>Blocked - Vendor spec</b>") and "already closed" in m["text"]]
+        self.assertEqual(len(told), 1, tg.messages)
+        a.at(plus(15))  # macb took it, so maca has nothing more to say
+        self.assertFalse(any("never took it" in m.get("text", "") for m in tg.messages), tg.messages)
 
 
 class SealedOwnerReplies(unittest.TestCase):

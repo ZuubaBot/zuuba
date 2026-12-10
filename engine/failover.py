@@ -496,6 +496,9 @@ def watch_once(ctx, dry_run=False):
             delivered = delegate.service_remote_inbox(ctx)
             if delivered:
                 result["replies_delivered"] = delivered
+            undelivered = delegate.check_sent_replies(ctx)
+            if undelivered:
+                result["replies_undelivered"] = undelivered
         except (OSError, RuntimeError):
             pass
     # Every machine whose watcher runs checks in, so a handoff can only name a

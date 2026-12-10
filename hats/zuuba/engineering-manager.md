@@ -105,6 +105,7 @@ Each waiting session comes with an `ask`, and its `kind` says what to do:
 | `question_dialog` | A question with choices. Answerable, by the rules above. |
 | `last_message` | The last thing it said. Answerable if it is a question. |
 | `permission_prompt` | The session wants to run something and only the user can allow it. Message the user the tool and the command. Meanwhile suggest the worker a route that needs no permission, if there is one. |
+| `failed` | The AI tool refused or broke off a worker's run, with its error. A run refused at its start did no work; one broken off later may have done part of it, so read its worktree before anything else. Fix the cause (a model or effort the tool refuses, a sign-in) and resume it or spawn it again; on a usage limit `quota_exhausted` is set and that driver is cooling down, so spawn it again, which picks the fallback driver. Reported once for each run. |
 | `finished` | The session's final report. A question in it is answered as above; a next step inside its task is carried on as above; a worker's follow-ups go to the senior engineer's hat. Reported once: act on it or log it now. |
 
 Once you have acted on a `finished` item from another machine, `zuuba remote <machine> ack <session_id>=<key>`.

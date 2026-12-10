@@ -46,29 +46,56 @@ OUR_HOOK = re.compile(r"drivers/[^/]+/hooks/|project_hook\.py")
 
 INSTRUCTION_FILES = ("GEMINI.md", "AGENTS.md")
 
-# Tier aliases accepted across Antigravity CLI, ConversationService, and subagents.
-MODELS = ("pro", "flash", "flash_lite")
-# `agy --effort` takes these, depending on the model: most stop at `high`;
-# Gemini 4 Neon and Hydrogen add `xhigh`. Orchestrator takes none. Read from
-# the CLI reference and models page on 2026-12-07. `max` is left out by the
-# founder's decision of 2026-12-08: Zuuba never offers it.
+# The model families `agy --model` takes, each with its effort passed as
+# `--effort` (or named in a full id such as `gemini-4-neon-high`, which takes no
+# `--effort`). Read from `agy models` and the models page on 2026-12-10: Neon is
+# the most capable; Hydrogen is the fast everyday model on every plan; Carbon is
+# a paid planner. Orchestrator models take no effort at all.
+MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen")
+# `agy --effort` takes these, depending on the model: Neon and Hydrogen add
+# `xhigh`, Carbon stops at `high`. `max` is left out by the founder's decision
+# of 2026-12-08: Zuuba never offers it.
 EFFORTS = ("low", "medium", "high", "xhigh")
+MODEL_EFFORTS = {"gemini-4-neon": EFFORTS, "gemini-4-hydrogen": EFFORTS,
+                 "gemini-4-carbon": ("low", "medium", "high")}
+# Tier names Zuuba once used for Antigravity, which `agy` refuses as unknown
+# models. A profile that still names one keeps working.
+MODEL_ALIASES = {"pro": "gemini-4-neon", "flash": "gemini-4-hydrogen", "flash_lite": "gemini-4-hydrogen"}
+_EFFORT_ORDER = ("none", "low", "medium", "high", "xhigh", "max")
+_EFFORT_SUFFIX = re.compile(r"-(?:%s)$" % "|".join(_EFFORT_ORDER))
 
 # Token-optimized defaults following decision 0040:
-# - One model builds (`pro`); hard work raises effort (`high`).
-# - Fast tier (`flash`) runs deterministic procedures.
-# - The relay row is unused since decision 0051, kept so profiles naming it stay valid.
-# - Lightest tier (`flash_lite`) runs log reading at medium effort.
+# - One model builds (Neon); hard work raises effort (`high`).
+# - The fast model (Hydrogen) runs deterministic procedures and log reading.
 DEFAULT_JOBS = {
-    "manager": {"model": "pro", "effort": "medium"},
-    "plan": {"model": "pro", "effort": "high"},
-    "build": {"model": "pro", "effort": "medium"},
-    "build_hard": {"model": "pro", "effort": "high"},
-    "review": {"model": "pro", "effort": "high"},
-    "procedure": {"model": "flash", "effort": "medium"},
-    "log_reading": {"model": "flash_lite", "effort": "medium"},
-    "research": {"model": "pro", "effort": "medium"},
+    "manager": {"model": "gemini-4-neon", "effort": "medium"},
+    "plan": {"model": "gemini-4-neon", "effort": "high"},
+    "build": {"model": "gemini-4-neon", "effort": "medium"},
+    "build_hard": {"model": "gemini-4-neon", "effort": "high"},
+    "review": {"model": "gemini-4-neon", "effort": "high"},
+    "procedure": {"model": "gemini-4-hydrogen", "effort": "medium"},
+    "log_reading": {"model": "gemini-4-hydrogen", "effort": "low"},
+    "research": {"model": "gemini-4-neon", "effort": "medium"},
 }
+
+
+def model_args(model, effort=None):
+    """The `--model`/`--effort` arguments `agy` accepts for a job's model and effort.
+
+    A legacy tier name becomes its model family. An effort a family does not
+    take falls to the highest one it does. A full id that already names its
+    effort, or an Orchestrator model, gets no `--effort` (agy refuses both)."""
+    model = MODEL_ALIASES.get(model, model)
+    args = ["--model", model] if model else []
+    if not effort or effort not in _EFFORT_ORDER:
+        return args
+    if model and (_EFFORT_SUFFIX.search(model) or "orchestrator" in model.lower()):
+        return args
+    takes = MODEL_EFFORTS.get(model)
+    if takes and effort not in takes:
+        lower = [e for e in takes if _EFFORT_ORDER.index(e) <= _EFFORT_ORDER.index(effort)]
+        effort = lower[-1] if lower else takes[0]
+    return args + ["--effort", effort]
 
 PLAYBOOK_PROMPTS = {"manager": "/zuuba run", "relay": "/zuuba relay"}
 
@@ -82,6 +109,9 @@ SOURCES = {
     "changelog": "https://antigravity.google/docs/changelog.md",
     "pricing": "https://aistudio.google.com/docs/pricing",
 }
+
+# How long a start or resume waits for agy to name the conversation or refuse.
+START_WAIT_S = 15
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ZUUBA_ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -265,6 +295,28 @@ def _session_id_from_log(log_path):
             if row.get(key):
                 return str(row[key])
     return None
+
+
+def _failure(log_path):
+    """Why an agy run failed, from its stream log: the error of a result that
+    was not a success. None while it runs, after a success, or with no log."""
+    if not log_path:
+        return None
+    for row in reversed(_read_jsonl(log_path, tail_bytes=64_000)):
+        result = row.get("result") if row.get("event") == "result" else None
+        if isinstance(result, dict):
+            if result.get("status") in (None, "SUCCESS"):
+                return None
+            return str(result.get("error") or result.get("status"))[:400]
+    return None
+
+
+def _log_text(log_path):
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()[:400]
+    except OSError:
+        return ""
 
 
 def _transcript_path(session_id):
@@ -652,6 +704,28 @@ def desktop_actions(session):
     return ["send", "stop"] if _desktop_request(session)["ok"] else []
 
 
+def desktop_unavailable(session, action):
+    """Why `action` cannot reach this desktop session now, in the owner's words.
+
+    Antigravity has no way in to a question dialog that is showing (ask_question
+    blocks its turn, and no hook runs until it returns) or to a conversation
+    whose turn has ended: only the app itself or Antigravity Remote Control can
+    answer those. Read from the hooks and Remote Control pages on 2026-12-10."""
+    state = session.get("state")
+    if state == "waiting":
+        return ("it is showing a question, and Antigravity gives no way to answer one from outside the app. "
+                "Answer it in Antigravity there, or through Antigravity Remote Control.")
+    if state != "working":
+        return ("its turn has ended, and Antigravity gives no way to message an idle conversation from outside "
+                "the app. Reply in Antigravity there, or through Antigravity Remote Control.")
+    if action not in ("send", "stop"):
+        return "Antigravity offers only send and stop for a desktop session."
+    request = _desktop_request(session)
+    if request["ok"]:
+        return None
+    return request["detail"] + " Reply in Antigravity there, or through Antigravity Remote Control."
+
+
 def desktop_control(session, action, message):
     if action not in ("send", "stop") or (action == "send" and
             (not isinstance(message, str) or not message.strip() or len(message) > 4000)):
@@ -694,6 +768,10 @@ def sessions():
                 state = "idle"
         else:
             state = "working" if _pid_alive(pid) else "idle"
+        # A run agy refused or broke off is over, not a finished turn: say why.
+        error = _failure(entry.get("log")) if state == "idle" and mode == "cli" else None
+        if error:
+            state = "ended"
         found.append({
             "name": str(entry.get("name") or name),
             "session_id": sid,
@@ -704,6 +782,8 @@ def sessions():
             "started_at": entry.get("started_at"),
             "pid": pid if (mode == "cli" and _pid_alive(pid)) else None,
             "kind": entry.get("kind") or "bg",
+            "error": error,
+            "run": os.path.basename(entry.get("log") or "") if error else None,
         })
     if changed:
         _save_registry(reg)
@@ -725,10 +805,8 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
         short = provisional[:8]
         safe = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
         log_path = os.path.join(_state_dir(), "%s-%s.jsonl" % (safe, short))
-        cmd = [binary(), "-p", prompt, "--output-format", "stream-json", "--model", model,
-               "--dangerously-skip-permissions"]
-        if effort:
-            cmd += ["--effort", effort]
+        cmd = [binary(), "-p", prompt, "--output-format", "stream-json", "--dangerously-skip-permissions"]
+        cmd += model_args(model, effort)
         if cwd:
             cmd += ["--add-dir", os.path.realpath(cwd)]
         try:
@@ -743,8 +821,10 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
             return {"ok": False, "unstarted": True, "error": "agy failed: %s" % e, "output": "", "short_id": None}
         log_fh.close()
 
+        # agy takes about two seconds to name the conversation or refuse the
+        # model; wait for one or the other so a refusal fails the start itself.
         real_id = None
-        deadline = time.monotonic() + 1.5
+        deadline = time.monotonic() + START_WAIT_S
         while time.monotonic() < deadline:
             real_id = _session_id_from_log(log_path)
             if real_id:
@@ -754,10 +834,7 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
             time.sleep(0.05)
 
         if proc.poll() not in (None, 0) and not real_id:
-            try:
-                err_text = open(log_path, encoding="utf-8", errors="replace").read().strip()[:400]
-            except OSError:
-                err_text = "exit %d" % proc.returncode
+            err_text = _failure(log_path) or _log_text(log_path) or "exit %d" % proc.returncode
             return {"ok": False, "unstarted": is_quota_error(err_text), "error": "agy failed: " + err_text, "output": err_text[:300], "short_id": None}
 
         sid = real_id or provisional
@@ -784,7 +861,7 @@ def start(name, prompt, cwd, model, effort=None, channel=None, advisor=None):
     if _has_ls():
         body = {
             "title": name,
-            "model": model,
+            "model": MODEL_ALIASES.get(model, model),
             "tags": ["zuuba"],
             "prompt": [{"text": prompt}],
         }
@@ -848,10 +925,7 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
     log_path = os.path.join(_state_dir(), "%s-%s-resume-%d.jsonl" % (safe, session_id[:8], int(time.time())))
     cmd = [binary(), "--resume", session_id, "-p", message, "--output-format", "stream-json",
            "--dangerously-skip-permissions"]
-    if model:
-        cmd += ["--model", model]
-    if effort:
-        cmd += ["--effort", effort]
+    cmd += model_args(model, effort)
     if cwd:
         cmd += ["--add-dir", os.path.realpath(cwd)]
     try:
@@ -866,12 +940,11 @@ def resume(session_id, name, message, cwd, model=None, effort=None, advisor=None
         return {"ok": False, "unstarted": True, "error": "agy --resume failed: %s" % e}
     log_fh.close()
 
-    time.sleep(0.1)
+    deadline = time.monotonic() + START_WAIT_S
+    while time.monotonic() < deadline and proc.poll() is None and not _session_id_from_log(log_path):
+        time.sleep(0.05)
     if proc.poll() not in (None, 0):
-        try:
-            err_text = open(log_path, encoding="utf-8", errors="replace").read().strip()[:400]
-        except OSError:
-            err_text = "exit %d" % proc.returncode
+        err_text = _failure(log_path) or _log_text(log_path) or "exit %d" % proc.returncode
         return {"ok": False, "error": "agy --resume failed: " + err_text}
 
     reg = _load_registry()
@@ -915,10 +988,7 @@ def evaluate(prompt, cwd, model=None, effort=None, timeout=45):
     if not _has_cli():
         return {"ok": False, "text": None, "error": "Antigravity CLI (`agy`) is not installed", "quota": False}
     cmd = [binary(), "-p", prompt, "--output-format", "json", "--disable-slash-commands"]
-    if model:
-        cmd += ["--model", model]
-    if effort:
-        cmd += ["--effort", effort]
+    cmd += model_args(model, effort)
     if cwd:
         cmd += ["--add-dir", os.path.realpath(cwd)]
     env = dict(os.environ, ZUUBA_IN_EVAL="1")

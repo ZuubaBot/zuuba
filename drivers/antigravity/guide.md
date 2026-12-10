@@ -9,7 +9,8 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 - **Stop a worker:** `zuuba stop <name>`, never `kill` by hand, so the engine marks it ended.
 - **Show the user how to inspect a session:** `agy --resume <name>`.
 - **Show open sessions:** `zuuba sessions` includes this project's directly opened conversations and the App's Running list, including work continuing in the background under a parent conversation. The driver matches live provider activity to workspace metadata in the conversation index.
-- **Desktop progress and control:** A progress request reads the latest user-visible update or question in the selected conversation's current turn. The installed Zuuba plugin can queue an owner's instruction or stop for the next model invocation once that conversation has checked in through its control hook. A queued request expires after five minutes and is discarded when the turn ends, its user prompt changes or its workspaces change. Background processes already running may continue after the model stops. Idle conversations must be resumed in Antigravity. [Antigravity hooks](https://antigravity.google/docs/hooks/#preinvocation)
+- **Desktop progress and control:** A progress request reads the latest user-visible update or question in the selected conversation's current turn. The installed Zuuba plugin can queue an owner's instruction or stop for the next model invocation once that conversation has checked in through its control hook. A queued request expires after five minutes and is discarded when the turn ends, its user prompt changes or its workspaces change. Background processes already running may continue after the model stops. [Antigravity hooks](https://antigravity.google/docs/hooks/#preinvocation)
+- **No way in to a showing question or an idle conversation:** `ask_question` blocks its turn and no hook runs until it returns, and the CLI cannot resume a conversation of the app's own store. A question is answered from outside only while Zuuba's question hook holds it under delegation (the owner's `answer <id>`, or a session send naming that session, reaches it); otherwise the owner answers in Antigravity itself or through [Antigravity Remote Control](https://antigravity.google/docs/remote-control). A send or an answer that cannot get in says so at once, with that reason.
 - **Pending answers:** `zuuba pending` reads open `ask_question` calls or the final response from `transcript.jsonl`.
 
 ## In-session tools (helpers, timers and questions)
@@ -29,9 +30,9 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ## Models and effort
 
-- Supported model tiers: `pro`, `flash`, `flash_lite`. These short names do not appear in Antigravity's documentation, which passes full model ids to `--model` (`agy models` lists them); they are to be checked against `agy models` before Antigravity runs real work.
-- Supported efforts: `low`, `medium`, `high`, and `xhigh` on the models that take it (Gemini 4 Neon and Hydrogen; Orchestrator takes none). Zuuba never offers `max`. The driver passes the job's effort as `agy --effort`; left out, Antigravity takes `medium`.
-- Keep `log_reading` on `flash_lite` and deterministic procedures on `flash` to minimize token spend; reserve `pro` for planning, building, and review.
+- Models: `gemini-4-neon` (the most capable; building, planning, review), `gemini-4-hydrogen` (fast, on every plan; procedures and log reading) and `gemini-4-carbon`. `agy models` lists every id the account may use, including full ids with the effort in them (`gemini-4-neon-high`) and Orchestrator models. The old tier names `pro`, `flash` and `flash_lite`, which `agy` refuses, are read as `gemini-4-neon`, `gemini-4-hydrogen` and `gemini-4-hydrogen`.
+- Efforts: `low`, `medium`, `high`, and `xhigh` on Neon and Hydrogen (Carbon stops at `high`; an effort a model does not take falls to the highest it does). The driver passes the job's effort as `agy --effort`, except with a full id that names its effort or an Orchestrator model, which `agy` refuses with one. Zuuba never offers `max`.
+- A worker `agy` refuses at start fails the spawn with `agy`'s own words; one it refuses or breaks off later shows as ended, and `zuuba pending` reports it once as `failed`.
 
 ## Limits
 
@@ -39,4 +40,4 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 
 ---
 
-Checked against Antigravity's models, CLI reference, hooks, plugins and changelog pages and the Gemini pricing page on 2026-12-07: `--effort`, `--resume`, the PreToolUse `decision` (required; the guard answers `allow`, which leaves the user's own permission rules in force), the SessionStart entry's shape, and the arguments of `invoke_subagent()`. Earlier that day: the plugin, hooks, Conversations API and `transcript.jsonl` schema. Not tried against a live `agy`: none is installed on the machine checked.
+Checked against Antigravity's models, CLI reference, hooks, plugins and changelog pages and the Gemini pricing page on 2026-12-07: `--effort`, `--resume`, the PreToolUse `decision` (required; the guard answers `allow`, which leaves the user's own permission rules in force), the SessionStart entry's shape, and the arguments of `invoke_subagent()`. Earlier that day: the plugin, hooks, Conversations API and `transcript.jsonl` schema. On 2026-12-10 the model ids, the efforts each takes, the refusal of the old tier names and the time `agy` takes to name a conversation (about two seconds) were tried against `agy` 1.5.28.
