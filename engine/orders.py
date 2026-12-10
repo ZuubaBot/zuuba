@@ -97,10 +97,10 @@ def _private_write(path, data):
 
 
 def time_left(ctx):
-    """Seconds before this watch must be done, or None when nothing is waiting
-    on it. cmd_watch sets `listen_until` once its own pass is over, for the
-    listening between passes: that pass itself takes every order."""
-    until = getattr(ctx, "listen_until", None)
+    """Seconds before this watch must be done, or None outside a watch (a
+    command run by hand). A watch pass sets `watch_until` to its own budget
+    (failover.pass_deadline), then to the end of the listening between passes."""
+    until = getattr(ctx, "watch_until", None)
     return None if until is None else until - time.monotonic()
 
 
@@ -186,11 +186,27 @@ def _install_of(ctx, machine):
 
 # --- the machine in charge: posting, and reading the answer ---------------------------
 
+class MaybeSent(RuntimeError):
+    """The order's push gave no answer origin could confirm: it may have been
+    taken. `oid` is its id, for reading its answer later."""
+
+    def __init__(self, machine, oid, error):
+        super().__init__("the order %s for %s may have been sent: the code host did not confirm it (%s); zuuba remote "
+                         "%s result %s says whether it was" % (oid, machine, error, machine, oid))
+        self.machine, self.oid = machine, oid
+
+
 def post(ctx, machine, op, args):
     """Post one order for `machine`: {"ok": True, "id"} or {"ok": False,
-    "error"}. Raises RuntimeError when origin can't be reached."""
+    "error"}. Raises MaybeSent when the push may have landed unconfirmed, and
+    RuntimeError, when nothing was sent, if origin can't be reached."""
     if op not in OPS:
         return {"ok": False, "error": "%s is not an order a machine takes (%s)" % (op, ", ".join(OPS))}
+    left = time_left(ctx)
+    if left is not None and left < MIN_ORDER_S:
+        # Every call to origin would get too little time: a push cut short may still land.
+        return {"ok": False, "error": "this machine's watcher is about to start its next pass, so there is no time to "
+                                      "send it now: send it again in a minute"}
     k = key(ctx)
     if not k:
         return {"ok": False, "error": no_key(ctx)}
@@ -215,7 +231,11 @@ def post(ctx, machine, op, args):
         if len(waiting) >= MAX_ORDERS:
             return {"ok": False, "error": "%d orders already wait on %s and none has been taken: its watcher is not "
                                           "running (zuuba up there starts it)" % (len(waiting), machine)}
-        if _write_orders(ctx, k, machine, sha, {"orders": waiting + [order]}):
+        try:
+            took = _write_orders(ctx, k, machine, sha, {"orders": waiting + [order]})
+        except refs.Unconfirmed as error:
+            raise MaybeSent(machine, order["id"], error)
+        if took:
             return {"ok": True, "id": order["id"], "machine": machine, "op": op}
     return {"ok": False, "error": "the orders for %s kept changing while posting; try again" % machine}
 

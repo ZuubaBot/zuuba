@@ -85,12 +85,19 @@ def write(root, ref, parent, data):
     return landed(root, ref, sha)
 
 
-def landed(root, ref, sha, timeout=None):
+def _holds(root, ref, sha, timeout=None):
+    """Does origin's `ref` hold `sha`? None when origin gave no answer."""
     try:
         q = _origin(["git", "-C", root, "ls-remote", "origin", ref], timeout)
     except RuntimeError:
-        return False
-    return q.returncode == 0 and q.stdout.split()[:1] == [sha]
+        return None
+    if q.returncode != 0:
+        return None
+    return q.stdout.split()[:1] == [sha]
+
+
+def landed(root, ref, sha, timeout=None):
+    return _holds(root, ref, sha, timeout) is True
 
 
 def fetch_checkins(root, timeout=None):
@@ -114,12 +121,14 @@ def fetch_checkins(root, timeout=None):
     return rows
 
 
-def check_in(root, name, data):
-    """Best effort: True when origin took this machine's check-in."""
-    try:
-        rows = fetch_checkins(root)
-    except RuntimeError:
-        return False
+def check_in(root, name, data, rows=None):
+    """Best effort: True when origin took this machine's check-in. `rows`:
+    the check-ins just fetched, when the caller has them."""
+    if rows is None:
+        try:
+            rows = fetch_checkins(root)
+        except RuntimeError:
+            return False
     parent = next((r["sha"] for r in rows if r["ref"] == name), None)
     env = git_env()
     args = ["git", "-C", root, "commit-tree", EMPTY_TREE, "-m", json.dumps(data, sort_keys=True)]
@@ -142,6 +151,11 @@ def write_inbox(root, name, parent, data):
 
 PEEK_TIMEOUT_S = 20     # the longest one look at a ref may take
 NET_TIMEOUT_S = 60      # the longest any other call to origin for orders may take
+
+
+class Unconfirmed(RuntimeError):
+    """A push that may have landed: it gave no answer in time, or failed, and
+    origin could not then be asked what the ref holds."""
 
 
 def peek(root, ref, timeout=None):
@@ -182,8 +196,9 @@ def swap(root, ref, expected, data, timeout=None):
     False when the ref no longer holds `expected` (None: when it has come to
     exist). The value goes to git on standard input, so its size is never
     limited by the length of a command line. The push gets at most `timeout`
-    seconds (NET_TIMEOUT_S when not given): when it gives no answer and did
-    not land, RuntimeError, never False, since the ref may not have moved."""
+    seconds (NET_TIMEOUT_S when not given). False only when origin says the
+    ref holds something else; Unconfirmed when the push may still land (it
+    gave no answer, or origin could not be asked after it failed)."""
     timeout = timeout or NET_TIMEOUT_S
     env = git_env()
     made = subprocess.run(["git", "-C", root, "commit-tree", EMPTY_TREE, "-F", "-"], input=json.dumps(data, sort_keys=True),
@@ -195,11 +210,19 @@ def swap(root, ref, expected, data, timeout=None):
             "%s:%s" % (sha, ref)]
     try:
         p = _origin(push, timeout, env=env)
-    except RuntimeError:
+    except RuntimeError as error:
+        # Only git was stopped: its helper may still hand the push to origin.
         if landed(root, ref, sha, min(timeout, PEEK_TIMEOUT_S)):
             return True
-        raise
-    return p.returncode == 0 or landed(root, ref, sha, min(timeout, PEEK_TIMEOUT_S))
+        raise Unconfirmed(str(error))
+    if p.returncode == 0:
+        return True
+    # A push can land and still exit non-zero: ask origin before calling it lost.
+    held = _holds(root, ref, sha, min(timeout, PEEK_TIMEOUT_S))
+    if held is None:
+        raise Unconfirmed("the push failed and origin could not be asked whether it landed: "
+                          + p.stderr.strip()[:200])
+    return held
 
 
 def read_orders(root, name, timeout=None):

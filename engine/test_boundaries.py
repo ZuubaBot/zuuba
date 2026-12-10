@@ -98,6 +98,9 @@ class Boundaries(unittest.TestCase):
                 self.assertIn("`%s(" % function, readme, "drivers/README.md does not explain %s" % function)
 
     def test_the_jobs_an_ai_tool_driver_proposes_are_a_valid_answer(self):
+        schema = context.profile_check.load_json(context.profile_check.PROFILE_SCHEMA)
+        jobs = schema["properties"]["ai_tool"]["properties"]["jobs"]["properties"]
+        deprecated = {name for name, sub in jobs.items() if sub.get("deprecated")}
         for tool in ("claude-code", "codex", "antigravity"):
             driver = context.load_driver(tool, "ai_tool")
             p = k.profile(**{"ai_tool.driver": tool, "ai_tool.jobs": driver.DEFAULT_JOBS})
@@ -105,6 +108,9 @@ class Boundaries(unittest.TestCase):
             needed = {"manager", "build", "procedure", "log_reading"}
             self.assertLessEqual(needed, set(driver.DEFAULT_JOBS), tool)
             self.assertLessEqual(set(driver.DEFAULT_JOBS), needed | set(context.JOB_FALLBACK), tool)
+            # A job kept only so old profiles stay valid is never proposed for a new one.
+            self.assertIn("relay", deprecated)
+            self.assertFalse(deprecated & set(driver.DEFAULT_JOBS), tool)
             # One model builds, whatever the size, until a project says otherwise: that is what was proven.
             # A hard task may get more effort on it; a cheaper model for small tasks is the user's choice.
             self.assertNotIn("build_small", driver.DEFAULT_JOBS, tool)

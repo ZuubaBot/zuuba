@@ -46,6 +46,7 @@ import failover  # noqa: E402
 import orders  # noqa: E402
 import refs  # noqa: E402
 import seal  # noqa: E402
+import session_inventory  # noqa: E402
 import testkit as k  # noqa: E402
 from testkit import T0, World, git, plus  # noqa: E402
 
@@ -455,13 +456,13 @@ class Listening(unittest.TestCase):
         self.assertTrue(all(free for what, free in seen if what == "look"))
 
     def test_nothing_runs_or_waits_past_the_time_the_watch_has_left(self):
-        ctx = SimpleNamespace(name="macb", checkout="/nowhere", home="/nowhere", listen_until=time.monotonic() + 3)
+        ctx = SimpleNamespace(name="macb", checkout="/nowhere", home="/nowhere", watch_until=time.monotonic() + 3)
         with patch.object(orders, "key", return_value=b"k" * 32), patch.object(orders.refs, "peek") as peek:
             start = time.monotonic()
             self.assertIsNone(orders.wait_result(ctx, "macb", "o1", 45))
             self.assertLess(time.monotonic() - start, 1)
             peek.assert_not_called()
-        ctx.listen_until = time.monotonic() + 60
+        ctx.watch_until = time.monotonic() + 60
         with patch.object(orders.subprocess, "run", side_effect=orders.subprocess.TimeoutExpired("zuuba", 1)) as run:
             self.assertRegex(orders._engine(ctx, "load")["error"], "no answer within")
             self.assertLessEqual(run.call_args.kwargs["timeout"], 55)
@@ -510,7 +511,7 @@ class Listening(unittest.TestCase):
 
     def test_between_passes_every_call_to_origin_is_held_to_the_time_left(self):
         ctx = self.ctx()
-        ctx.__dict__.update(stale_s=900, state=lambda: {"install_id": "i-b"}, listen_until=time.monotonic() + 40)
+        ctx.__dict__.update(stale_s=900, state=lambda: {"install_id": "i-b"}, watch_until=time.monotonic() + 40)
         key = b"k" * 32
         lease = {"holder": "macb", "holder_install": "i-b", "term": 3}
         theirs = {"id": "o1", "op": "load", "args": {}, "from": "macb", "install": "i-b", "term": 3,
@@ -534,12 +535,15 @@ class Listening(unittest.TestCase):
             self.assertTrue(orders.post(ctx, "macc", "load", {})["ok"])
             self.assertIsNone(orders.wait_result(ctx, "macc", "o9", 0.3))
             orders.Listener(ctx).moved()
+            given[:] = [g for g in given if g[0] != "fetch_checkins"]
+            session_inventory.peer_snapshots(ctx)   # what a session command reads first
+            self.assertIn("fetch_checkins", {name for name, _ in given})
         self.assertEqual({name for name, _ in given}, {"peek", "read", "read_orders", "read_results", "write_orders",
                                                        "write_results", "fetch_checkins"})
         for name, timeout in given:
             self.assertIsInstance(timeout, int, name)
             self.assertLessEqual(timeout, 35, name)
-        ctx.listen_until = None                     # the watch's own pass: each call's own limit, not the time left
+        ctx.watch_until = None                     # the watch's own pass: each call's own limit, not the time left
         self.assertEqual((orders._net(ctx), orders._net(ctx, refs.PEEK_TIMEOUT_S)),
                          (refs.NET_TIMEOUT_S, refs.PEEK_TIMEOUT_S))
 
@@ -564,6 +568,35 @@ class Listening(unittest.TestCase):
             'macb never answered your send for "Ship it": no answer was found, so check that session there.'])
         with open(ctx.path("orders-sent.json")) as fh:
             self.assertEqual(list(json.load(fh)), ["onew1"])                         # each said once
+
+    def test_a_session_command_whose_answers_could_not_be_read_is_kept_however_old(self):
+        ctx = self.ctx()
+        old = {"machine": "macb", "title": "Ship it", "action": "send",
+               "at": (orders.now_utc() - dt.timedelta(minutes=30)).isoformat()}
+        orders._private_write(ctx.path("orders-sent.json"), {"oold1": old})
+        with patch.object(orders, "key", return_value=b"k" * 32), \
+                patch.object(orders, "read_results", side_effect=RuntimeError("cannot reach origin")):
+            self.assertEqual(orders.confirmed_controls(ctx), [])
+        with open(ctx.path("orders-sent.json")) as fh:
+            self.assertEqual(list(json.load(fh)), ["oold1"])                         # said once it can be read
+
+    def test_a_watch_pass_has_a_budget_of_its_own_within_the_takeover_time(self):
+        seen = []
+
+        def watch_once(ctx, dry_run=False):
+            seen.append(orders.time_left(ctx))
+            return {"ok": True, "action": "renew"}
+        # Half the takeover time; less when that would bring the holder's next renewal near it.
+        for watch_min, takeover_min, budget in ((5, 15, 450), (5, 10, 285), (1, 2, 45)):
+            ctx = self.ctx()
+            ctx.__dict__.update(stale_s=takeover_min * 60, profile={"machines": {"watch_minutes": watch_min}},
+                                answer=lambda r: r)
+            with patch.object(failover, "watch_once", side_effect=watch_once), patch.object(failover, "out"), \
+                    patch.object(failover.delegate, "has_open_escalations", return_value=False):
+                failover.cmd_watch(ctx, SimpleNamespace(dry_run=False, listen=False))
+            self.assertIsNotNone(seen[-1], (watch_min, takeover_min))
+            self.assertAlmostEqual(seen[-1], budget, delta=2)
+        self.assertGreater(45, orders.MIN_ORDER_S)   # the shortest budget still takes an order
 
     def test_a_message_or_session_command_over_8_kb_is_refused_where_it_is_posted(self):
         ctx, cap = SimpleNamespace(slug="demo"), orders.MAX_TEXT
@@ -599,19 +632,30 @@ class Origin(unittest.TestCase):
         sha = refs.peek(a.repo, ORDERS)
         stub = k.tmp(self, "zuuba-git-")
         k.write_stub(os.path.join(stub, "git"), "\n".join([
-            "#!/bin/sh",   # hangs on the git command named in STUB_HANG, like an origin that never answers
+            "#!/bin/sh",   # hangs on the git commands named in STUB_HANG, like an origin that never answers,
             'for a in "$@"; do case " $STUB_HANG " in *" $a "*) exec sleep 10;; esac; done',
+            'for a in "$@"; do case " $STUB_FAIL " in *" $a "*) exit 1;; esac; done',   # and fails those in STUB_FAIL
             'exec "%s" "$@"' % shutil.which("git"), ""]))
+        with_stub = dict(PATH=stub + os.pathsep + os.environ["PATH"], STUB_HANG="", STUB_FAIL="")
         for hang, call in (("ls-remote", lambda: refs.peek(a.repo, ORDERS, 1)),
                            ("ls-remote", lambda: refs.read(a.repo, refs.LEASE, 1)),
                            ("fetch", lambda: refs.read(a.repo, refs.LEASE, 1)),
+                           ("ls-remote", lambda: refs.read_swapped(a.repo, ORDERS, 1)),   # its own look first
                            ("fetch", lambda: refs.read_swapped(a.repo, ORDERS, 1)),
-                           ("push", lambda: refs.swap(a.repo, ORDERS, sha, {"x": 2}, 1))):
-            with patch.dict(os.environ, PATH=stub + os.pathsep + os.environ["PATH"], STUB_HANG=hang):
+                           ("push", lambda: refs.swap(a.repo, ORDERS, sha, {"x": 2}, 1)),
+                           ("push ls-remote", lambda: refs.swap(a.repo, ORDERS, sha, {"x": 2}, 1))):   # and its check
+            with patch.dict(os.environ, with_stub, STUB_HANG=hang):
                 start = time.monotonic()
                 with self.assertRaisesRegex(RuntimeError, "no answer within 1 s"):
                     call()
                 self.assertLess(time.monotonic() - start, 5, hang)
+        # A push with no answer, or one that failed when origin then could not be asked, may still land.
+        for hang, failing in (("push", ""), ("ls-remote", "push")):
+            with patch.dict(os.environ, with_stub, STUB_HANG=hang, STUB_FAIL=failing):
+                with self.assertRaises(refs.Unconfirmed):
+                    refs.swap(a.repo, ORDERS, sha, {"x": 2}, 1)
+        with patch.dict(os.environ, with_stub, STUB_FAIL="push"):   # origin answers: the ref did not move
+            self.assertFalse(refs.swap(a.repo, ORDERS, sha, {"x": 2}, 1))
         self.assertEqual(w.ref(ORDERS), {"x": 1})
 
 

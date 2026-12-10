@@ -394,6 +394,53 @@ class ThinToolHooks(unittest.TestCase):
         self.assertEqual((p4.returncode, p4.stdout), (0, ""))
 
 
+class CodexRolloutTask(unittest.TestCase):
+    """The task the Codex hook sends with a question, read from the rollout's own rows, in-process."""
+
+    def task_of(self, rows):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "codex_answer_hook", os.path.join(k.ROOT, "drivers", "codex", "hooks", "answer_hook.py"))
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        path = os.path.join(k.tmp(self, "zuuba-rollout-"), "rollout.jsonl")
+        Path(path).write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+        return hook._read_task(path)
+
+    @staticmethod
+    def said(role, text):
+        return {"timestamp": T0, "type": "response_item",
+                "payload": {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}}
+
+    def test_a_sub_agent_thread_that_opens_with_a_large_compacted_history_still_gives_its_task(self):
+        # A real sub-agent rollout's shape: its meta, the earlier history compacted into one row far
+        # larger than the head read (up to about 1.4 MB), then the thread's own rows.
+        task = "Check the migration against the schema and report what differs"
+        earlier = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "An earlier task"}]}
+        rows = [
+            {"timestamp": T0, "type": "session_meta", "payload": {
+                "id": "t2", "source": {"subagent": {"parent_thread_id": "t1"}}, "subagent_history_start_ordinal": 5}},
+            {"timestamp": T0, "ordinal": 1, "type": "compacted", "payload": {
+                "message": "", "window_id": "w1", "replacement_history": [earlier] + [
+                    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "x" * 1000}]}
+                    for _ in range(1500)]}},
+            {"timestamp": T0, "type": "world_state", "payload": {}},
+            {"timestamp": T0, "type": "turn_context", "payload": {}},
+            {"timestamp": T0, "type": "event_msg", "payload": {"type": "token_count"}},
+            {"timestamp": T0, "type": "event_msg", "payload": {"type": "thread_settings_applied"}},
+            self.said("developer", "Instructions for this thread."),
+            self.said("user", "<environment_context>cwd</environment_context>"),
+            self.said("user", task),
+        ]
+        self.assertEqual(self.task_of(rows), task)
+
+    def test_what_the_tool_puts_in_the_users_place_is_never_taken_for_the_task(self):
+        task = "Fix the login redirect"
+        rows = [{"type": "event_msg", "payload": {"type": "user_message", "message": text}}
+                for text in ("<environment_context>cwd</environment_context>", "# AGENTS.md instructions", task)]
+        self.assertEqual(self.task_of(rows), task)
+
+
 class LoopGuardAndEscalationLiveWait(unittest.TestCase):
     def test_duplicate_skip_and_loop_cap_escalates_on_fourth_answer(self):
         w = World(self, **{"reach.digests.progress": []})

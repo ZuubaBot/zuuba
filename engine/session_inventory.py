@@ -3,6 +3,7 @@
 import datetime as dt
 
 import capacity
+import orders
 import refs
 import workers
 from base import now_utc, out
@@ -143,13 +144,13 @@ def peer_snapshots(ctx):
     """Read recent check-in session metadata from other machines.
 
     Returns (peers, unavailable): `peers` is sorted newest-first; `unavailable` is True
-    when origin could not be queried.
+    when origin could not be queried, within the time a watch has left when one runs.
     """
     checkout = getattr(ctx, "checkout", None)
     if not checkout:
         return [], False
     try:
-        rows = refs.fetch_checkins(checkout)
+        rows = refs.fetch_checkins(checkout, orders._net(ctx))
     except RuntimeError:
         return [], True
     now = now_utc()

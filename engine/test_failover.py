@@ -419,6 +419,22 @@ class Install(unittest.TestCase):
         self.assertEqual(w.lease()["holder_install"], renewed_by)              # the twin renewed nothing
         self.assertEqual(manager_starts(twin), [])
 
+    def test_two_machines_standing_by_under_one_name_are_reported_to_the_owner_once(self):
+        w = World(self)
+        a, b = w.machine("maca"), w.machine("macb")
+        a.at(T0)                                                              # maca is in charge
+        twin = w.machine("twin", install=False)
+        twin.run("install", "--name", "macb", ZUUBA_TEST_NOW=T0)
+        self.assertNotIn("twin", b.at(plus(1)).json)
+        self.assertNotIn("twin", twin.at(plus(2)).json)                      # no check-in of its own yet to compare
+        told = b.at(plus(3)).json                                             # the twin checked in since macb did
+        self.assertEqual((told["action"], told.get("twin")), ("stand-by", True), told)
+        self.assertIn("notified", told)
+        self.assertTrue(twin.at(plus(4)).json.get("twin"))                   # and the other way round
+        again = b.at(plus(5)).json
+        self.assertTrue(again.get("twin"))
+        self.assertNotIn("notified", again)                                   # told once
+
 
 class Restart(unittest.TestCase):
     def test_with_no_manager_running_it_starts_one_keeps_the_lease_and_says_so_in_one_line(self):

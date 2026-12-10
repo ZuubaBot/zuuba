@@ -71,6 +71,16 @@ def checked_in(ctx, now, install_id):
     return sorted(newest.values(), key=lambda h: h["age_s"])
 
 
+def twin_checked_in(rows, ref, mine, last_at, now, stale_s):
+    """Has another install checked in under this machine's name since this
+    one last did? Both overwrite one check-in, so each sees the other's."""
+    row = next((r for r in rows if r.get("ref") == ref), None)
+    if not row or not mine or not last_at or row.get("install_id") in (None, mine):
+        return False
+    theirs, ours = lease_age_s({"renewed_at": row.get("at")}, now), lease_age_s({"renewed_at": last_at}, now)
+    return theirs < ours and theirs < stale_s
+
+
 def owner_id(ctx, lease):
     """Who the manager answers to on the chat channel: whoever this machine is
     paired with, else whoever the lease says (a machine that never paired)."""
@@ -137,6 +147,18 @@ ACTIVE_INBOX_STATUSES = (
 STANDING_BY = ("stand-by", "stop")
 
 
+PASS_MARGIN_S = 15   # a pass ends this long before the takeover time, counted from the next scheduled watch
+
+
+def pass_deadline(ctx, started_at):
+    """When a watch pass must be done, its orders and waits included: half the
+    takeover time, so a stand-by's check-in never goes stale during one, and
+    never so late that the holder's next renewal, a scheduled watch after the
+    pass, comes past the takeover time."""
+    watch_s = ctx.profile["machines"]["watch_minutes"] * 60
+    return started_at + min(ctx.stale_s / 2, ctx.stale_s - watch_s - PASS_MARGIN_S)
+
+
 def listen_deadline(ctx, started_at):
     """When listening between scheduled watches ends: well before the next one is due."""
     seconds = min(ctx.stale_s, ctx.profile["machines"]["watch_minutes"] * 60)
@@ -178,6 +200,8 @@ def cmd_watch(ctx, args):
         log_watch(ctx, dict(result, at=now_utc().isoformat()))
         out(ctx.answer(result))
         return
+    # The pass takes every order however short the watch, within a budget of its own.
+    ctx.watch_until = pass_deadline(ctx, started_at)
     try:
         result = watch_once(ctx, args.dry_run)
         if result.get("inbox") == "restore primary":
@@ -185,9 +209,8 @@ def cmd_watch(ctx, args):
         out(ctx.answer(result))
     finally:
         lock.close()
-    # The pass above takes every order, however short the watch; from here on,
-    # nothing this watch waits on (an order, another machine's answer) runs past the next one.
-    ctx.listen_until = listen_deadline(ctx, started_at)
+    # From here on, nothing this watch waits on (an order, another machine's answer) runs past the next one.
+    ctx.watch_until = listen_deadline(ctx, started_at)
     # A machine that stands by keeps listening for orders until the next watch.
     listener = None
     if getattr(args, "listen", False) and not args.dry_run and result.get("action") in STANDING_BY:
@@ -403,11 +426,6 @@ def watch_once(ctx, dry_run=False):
         result["relay"] = workers.ensure_relay(ctx, want=False)
     elif action == "twin" and not dry_run:
         result["stopped"] = workers.stop_manager(ctx)
-        if not cfg.get("twin_notified"):
-            cfg["twin_notified"] = True
-            result["notified"] = notify(
-                ctx, "Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name "
-                     "of its own in the profile, then run install on it under that name." % me, lease, kind="Blocked")
     if not dry_run and action in STANDING_BY:
         # The machine in charge reaches this one through orders on the code
         # host, carried out here by the watcher itself.
@@ -453,7 +471,22 @@ def watch_once(ctx, dry_run=False):
         except (OSError, RuntimeError):
             checkin_data["sessions_unavailable"] = [{"provider": "all", "source": "inventory"}]
     # A dry run changes nothing anywhere, this machine's check-in included.
-    result["checked_in"] = False if dry_run else refs.check_in(root, ref_safe(me), checkin_data)
+    result["checked_in"] = False
+    if not dry_run:
+        try:
+            rows = refs.fetch_checkins(root)
+        except RuntimeError:
+            rows = None
+        if rows is not None and twin_checked_in(rows, ref_safe(me), mine, cfg.get("last_checkin_at"), now, stale_s):
+            result["twin"] = True   # a machine that stands by under this name too, which the lease never shows
+        result["checked_in"] = rows is not None and refs.check_in(root, ref_safe(me), checkin_data, rows)
+        if result["checked_in"]:
+            cfg["last_checkin_at"] = now.isoformat()
+    if (result["action"] == "twin" or result.get("twin")) and not dry_run and not cfg.get("twin_notified"):
+        cfg["twin_notified"] = True
+        result["notified"] = notify(
+            ctx, "Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name "
+                 "of its own in the profile, then run install on it under that name." % me, lease, kind="Blocked")
     # What this machine last confirmed, for the offline fence above.
     cfg.update(last_lease_ok=now.isoformat(), last_holder_me=holder_me)
     if not dry_run:
@@ -521,6 +554,7 @@ def restart(ctx):
                 # Never start beside a session that may still read the chat channel.
                 raise RuntimeError("could not stop %s %s (by name or id): it is still listed; started nothing"
                                    % (label(ctx, s["name"]), workers.short_id(s)))
+        ctx.watch_until = pass_deadline(ctx, time.monotonic())
         result = watch_once(ctx)
     finally:
         lock.close()

@@ -66,7 +66,6 @@ DEFAULT_JOBS = {
     "review": {"model": "gpt-6.2-astra", "effort": "high"},
     "procedure": {"model": "gpt-6.2-sol", "effort": "medium"},
     "log_reading": {"model": "gpt-6-luna", "effort": "medium"},
-    "relay": {"model": "gpt-6-luna", "effort": "low"},
     "research": {"model": "gpt-6.2-sol", "effort": "high"},
 }
 

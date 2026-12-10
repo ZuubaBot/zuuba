@@ -1,6 +1,8 @@
 """A direct owner order can act only on its exact, unambiguous desktop title,
 here or, through an order its watcher carries out, on another checked-in machine."""
+import json
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -151,6 +153,58 @@ class OwnerCommand(unittest.TestCase):
             offline_prog = self.request("session progress")
             self.assertIn("No matching open desktop", offline_prog)
             self.assertIn("Could not check other machines.", offline_prog)
+
+    def remote(self):
+        """Remote bug is open on peer-a only; this machine holds the lease and may send it there."""
+        self.observations.return_value = ([], [])
+        self.ctx.__dict__.update(stale_s=900, state=lambda: {"install_id": "i-host"})
+        peers = [{"machine": "peer-a", "age_s": 5, "unavailable": [],
+                  "sessions": [{"name": "Remote bug", "provider": "tool", "state": "working", "source": "desktop"}]}]
+        lease = {"holder": "host", "holder_install": "i-host", "term": 2}
+        checkins = [{"host": "peer-a", "install_id": "i-peer", "at": desktop_commands.orders.now_utc().isoformat()}]
+        return [patch.object(desktop_commands.session_inventory, "peer_snapshots", return_value=(peers, False)),
+                patch.multiple(desktop_commands.orders.refs, read=Mock(return_value=("l1", lease)),
+                               fetch_checkins=Mock(return_value=checkins),
+                               read_orders=Mock(return_value=(None, None)), write_orders=Mock())]
+
+    def sent(self):
+        try:
+            with open(self.ctx.path("orders-sent.json")) as fh:
+                return [(r["machine"], r["title"], r["action"]) for r in json.load(fh).values()]
+        except FileNotFoundError:
+            return []
+
+    def test_a_command_whose_push_the_code_host_did_not_confirm_is_said_to_be_possibly_sent(self):
+        refs = desktop_commands.orders.refs
+        peers, origin = self.remote()
+        with peers, origin:
+            refs.write_orders.side_effect = refs.Unconfirmed("cannot reach origin: no answer within 1 s")
+            said = self.request("session stop Remote bug")
+            self.assertIn("may have been sent", said)
+            self.assertNotIn("No command was sent", said)
+            self.assertEqual(self.sent(), [("peer-a", "Remote bug", "stop")])   # session progress settles it
+            # A call that fails before the push sends nothing, and says so.
+            refs.read_orders.side_effect = RuntimeError("cannot reach origin: no answer within 1 s")
+            self.assertIn("No command was sent", self.request("session stop Remote bug"))
+            self.assertEqual(len(self.sent()), 1)
+
+    def test_a_command_with_too_little_time_left_before_the_next_watch_is_not_sent(self):
+        refs = desktop_commands.orders.refs
+        peers, origin = self.remote()
+        with peers, origin:
+            self.ctx.watch_until = time.monotonic() + desktop_commands.orders.MIN_ORDER_S - 5
+            self.assertIn("send it again in a minute", self.request("session stop Remote bug"))
+            refs.read.assert_not_called()
+            refs.write_orders.assert_not_called()
+
+    def test_a_command_is_not_sent_when_the_other_machines_could_not_be_checked(self):
+        self.observations.return_value = ([], [])
+        with patch.object(desktop_commands.session_inventory, "peer_snapshots", return_value=([], True)), \
+                patch.object(desktop_commands.orders, "post") as post:
+            said = self.request("session stop Remote bug")
+        self.assertIn("could not be checked", said)
+        self.assertIn("no command was sent", said)
+        post.assert_not_called()
 
     def test_a_title_open_here_and_on_another_machine_is_refused_as_ambiguous(self):
         peers = [{"machine": "peer-a", "age_s": 5, "unavailable": [],

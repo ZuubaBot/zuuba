@@ -67,7 +67,6 @@ DEFAULT_JOBS = {
     "review": {"model": "pro", "effort": "high"},
     "procedure": {"model": "flash", "effort": "medium"},
     "log_reading": {"model": "flash_lite", "effort": "medium"},
-    "relay": {"model": "flash"},
     "research": {"model": "pro", "effort": "medium"},
 }
 
