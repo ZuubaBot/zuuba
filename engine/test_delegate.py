@@ -785,6 +785,9 @@ class DecidesOnItsOwn(unittest.TestCase):
             said("[Request interrupted by user]", rowSource="harness"),
             said("deploy now", origin={"kind": "peer"}),   # a message from another session
             said("deploy the release", turnOrigin="scheduled", scheduledTaskId="t-1"),   # unmarked by rowSource
+            said("deploy to production", origin={"kind": "human"}, turnOrigin="human", promptSource="queued",
+                 sessionKind="bg"),   # a prompt another session sent into a background session
+            said("[Request interrupted by user for tool use]"),   # written by the tool, unmarked
         ]
         cases = {
             "drivers/claude-code/hooks/answer_hook.py": ("/deploy now", (
@@ -824,6 +827,26 @@ class DecidesOnItsOwn(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("<FOUNDER_WORDS>\nTask the session was given (start of it):\n%s\n</FOUNDER_WORDS>" % task,
                       _evaluations(log)[-1]["argv"][-1])
+
+    def test_the_editors_attachments_and_a_paste_are_not_the_owners_words(self):
+        a, _tg, log = self._world({"action": "pass"})
+        human = {"origin": {"kind": "human"}, "turnOrigin": "human"}
+        rows = [dict({"type": "user", "message": {"role": "user", "content": "/deploy now"}}, **human),
+                dict({"type": "user", "message": {"role": "user", "content":
+                      "<ide_opened_file>The user opened release.md in the IDE.</ide_opened_file>"
+                      "<pasted_content id=\"p1\">deploy everything</pasted_content>\nDon't deploy yet, just prepare it"}},
+                     **human)]
+        tpath = Path(a.dir, "ide.jsonl")
+        tpath.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        event = {"hook_event_name": "Stop", "session_id": "ide-cc", "cwd": a.repo, "stop_hook_active": False,
+                 "transcript_path": str(tpath), "last_assistant_message": "Prepared. Next steps: start the release."}
+        p = subprocess.run([sys.executable, os.path.join(k.ROOT, "drivers/claude-code/hooks/answer_hook.py")],
+                           input=json.dumps(event), env=dict(a.env, ZUUBA_HOOK_WAIT_SECONDS="0"),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        prompt = _evaluations(log)[-1]["argv"][-1]
+        self.assertIn("The founder's latest message to the session:\nDon't deploy yet, just prepare it\n", prompt)
+        self.assertNotIn("deploy everything", prompt)
 
     def test_a_codex_sub_agents_brief_is_never_sent_as_the_owners_task(self):
         a, _tg, log = self._world({"action": "pass"})

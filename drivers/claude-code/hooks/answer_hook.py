@@ -66,6 +66,8 @@ def _read_transcript_tail(transcript_path):
 
 
 _COMMAND_RE = re.compile(r"<command-name>\s*(/?[^<\s]+)\s*</command-name>(?:\s*<command-args>(.*?)</command-args>)?", re.S)
+# The editor's attachments and a paste, ahead of what the person typed: neither is their words.
+_IDE_CONTEXT_RE = re.compile(r"^(?:\s*<(ide_[a-z_]+|pasted_content)\b[^>]*>.*?</\1>)+", re.S)
 # What Zuuba itself told the session (the replies in engine/delegate.py): never the person's words.
 ZUUBA_REPLIES = ("Zuuba, for the owner:", "Zuuba, answering for the owner:")
 
@@ -88,8 +90,13 @@ def _owner_words(row):
         return ""
     if origin is None and row.get("rowSource") is not None:
         return ""
+    if row.get("sessionKind") == "bg":   # a background session's prompts come from whoever started it, often a model
+        return ""
     msg = row.get("message")
     text = (_extract_message_text(msg.get("content")) if isinstance(msg, dict) else "").strip()
+    text = _IDE_CONTEXT_RE.sub("", text).strip()   # what the editor attached ahead of the person's own words
+    if text.startswith("[Request interrupted"):
+        return ""
     if text.startswith(("<command-message>", "<command-name>")):
         command = _COMMAND_RE.search(text)
         if command:
