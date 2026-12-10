@@ -1101,6 +1101,25 @@ class SealedOwnerReplies(unittest.TestCase):
         got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
         self.assertEqual([r["text"] for r in got], [self.TEXT])
 
+    def push_then_check_cannot_start(self, push_fails):
+        """What push_value raises when the push started and failed, then its landing check's ls-remote cannot start."""
+        def call(args, timeout, env=None):
+            if "ls-remote" in args:
+                raise OSError(11, "Resource temporarily unavailable")
+            if push_fails == "exit 1":
+                return subprocess.CompletedProcess(args, 1, "", "connection reset")
+            raise RuntimeError("cannot reach origin: no answer within 5 s")
+        with patch.object(refs, "_origin", call):
+            return self.outcome(lambda: refs.push_value("/nowhere", refs.INBOX_PREFIX + "macb", None, "abc", 5))
+
+    def test_a_push_that_exits_1_then_cannot_check_its_landing_may_have_landed(self):
+        raised = self.push_then_check_cannot_start("exit 1").get("raised", "")
+        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+
+    def test_a_push_that_timed_out_then_cannot_check_its_landing_may_have_landed(self):
+        raised = self.push_then_check_cannot_start("timeout").get("raised", "")
+        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+
     def test_only_a_push_that_never_started_counts_as_not_sent(self):
         with patch.object(refs, "_origin", side_effect=OSError(11, "Resource temporarily unavailable")):
             raised = self.outcome(lambda: refs.push_value("/nowhere", refs.INBOX_PREFIX + "macb", None, "abc", 5))
