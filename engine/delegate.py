@@ -624,8 +624,18 @@ def _deliver_to_existing_session(ctx, esc, text):
 # Sealed as orders are (orders.py, seal.py), with the same key and bound to the
 # ref, so a reply copied to another machine's inbox does not open there.
 
+class MayHaveLanded(RuntimeError):
+    """A write to an inbox whose push failed after it started: it may still land."""
+
+
 def _inbox_ref(machine):
     return refs.INBOX_PREFIX + _ref_safe(machine)
+
+
+def opens_sealed_replies(ctx):
+    """Whether this machine can open sealed owner replies: said on its check-in,
+    so the holder queues none for a machine that would never deliver it."""
+    return bool(orders.key(ctx))
 
 
 def _inbox_net(ctx):
@@ -652,28 +662,32 @@ def _inbox_unopened(ctx, ref, sha, why):
 
 
 def _read_inbox(ctx, k, machine):
-    """(sha, replies) on one machine's inbox. A document that does not open
-    (unsealed, another key, changed, or sealed for another inbox) holds no
-    replies: nothing in it is delivered, and the next reply queued replaces it.
-    Raises RuntimeError."""
+    """(sha, replies, opened) on one machine's inbox. A document that does not
+    open (unsealed, another key, changed, or sealed for another inbox) holds no
+    replies: nothing in it is delivered, and it is replaced. Raises RuntimeError."""
     ref = _inbox_ref(machine)
     sha, doc = refs.read_inbox(ctx.checkout, _ref_safe(machine), _inbox_net(ctx))
     if doc is None:
-        return sha, []
+        return sha, [], True
     try:
         data = seal.unseal(k, ref, doc)
     except seal.Unopened as why:
         _inbox_unopened(ctx, ref, sha, why)
-        return sha, []
+        return sha, [], False
     replies = data.get("replies")
-    return sha, [r for r in replies if isinstance(r, dict)] if isinstance(replies, list) else []
+    return sha, [r for r in replies if isinstance(r, dict)] if isinstance(replies, list) else [], True
 
 
 def _write_inbox(ctx, k, machine, expected, replies):
-    """Compare-and-swap, sealed for this inbox. Raises RuntimeError."""
-    return refs.write_inbox(ctx.checkout, _ref_safe(machine), expected,
-                            seal.seal(k, _inbox_ref(machine), {"replies": replies[-MAX_INBOX_REPLIES:]}),
-                            _inbox_net(ctx))
+    """Compare-and-swap, sealed for this inbox: True when origin took it, False
+    when the inbox moved. Raises RuntimeError before anything is sent when too
+    little time is left, and MayHaveLanded when the push itself failed."""
+    timeout = _inbox_net(ctx)
+    doc = seal.seal(k, _inbox_ref(machine), {"replies": replies[-MAX_INBOX_REPLIES:]})
+    try:
+        return refs.write_inbox(ctx.checkout, _ref_safe(machine), expected, doc, timeout)
+    except Exception as why:   # a push killed at its limit can still land: its helper outlives git
+        raise MayHaveLanded(str(why)[:200] or type(why).__name__)
 
 
 def _pull_remote_reply(ctx, eid=None):
@@ -687,7 +701,9 @@ def _pull_remote_reply(ctx, eid=None):
         return []
     paired = str(paired)
     try:
-        sha, raw_replies = _read_inbox(ctx, k, ctx.name)
+        sha, raw_replies, opened = _read_inbox(ctx, k, ctx.name)
+        if not opened:   # never left in place: before 0053 the inbox kept every plain reply in its history
+            _write_inbox(ctx, k, ctx.name, sha, [])
     except RuntimeError:
         return []
     if not raw_replies:
@@ -719,6 +735,8 @@ def _pull_remote_reply(ctx, eid=None):
         try:
             if not _write_inbox(ctx, k, ctx.name, sha, remaining):
                 return []
+        except MayHaveLanded:
+            return matched   # taken off, perhaps: deliver now, since each escalation is delivered once
         except RuntimeError:
             return []
     return matched
@@ -770,7 +788,7 @@ def _queue_remote_reply(ctx, target_machine, eid, owner, text):
     now = now_utc()
     entry = {"id": eid, "owner": str(owner), "text": text, "at": now.isoformat()}
     for _attempt in range(5):
-        sha, existing = _read_inbox(ctx, k, target_machine)
+        sha, existing, _opened = _read_inbox(ctx, k, target_machine)   # one that does not open is replaced
         kept = []
         for item in existing:
             if not isinstance(item, dict):
@@ -810,6 +828,7 @@ def _all_open_escalations(ctx):
                 "title": esc.get("title"),
                 "local": False,
                 "created_at": esc.get("created_at"),
+                "sealed_replies": bool(peer.get("sealed_replies")),
             })
     return found
 
@@ -854,8 +873,17 @@ def handle_owner_reply(ctx, eid, text, owner=None):
     eff_owner = str(owner or _owner_id(ctx) or "")
     if not eff_owner:
         return {"ok": False, "session_title": target["title"], "reply": "Cannot forward answer: no paired owner is recorded."}
+    if not target.get("sealed_replies"):
+        return {"ok": False, "session_title": target["title"], "reply": (
+            "Could not forward your answer: %s cannot open sealed replies (it runs an older Zuuba, or the chat "
+            "channel's secret is missing there): run zuuba up there" % target["machine"])}
     try:
         queued = _queue_remote_reply(ctx, target["machine"], eid, eff_owner, text)
+    except MayHaveLanded as e:
+        return {"ok": False, "session_title": target["title"], "reply": (
+            "Your answer for **%s** may have been sent to %s: the code host did not confirm it (%s). %s confirms "
+            "when it delivers; if nothing comes within a few minutes, send it again." % (
+                target["title"], target["machine"], e, target["machine"]))}
     except RuntimeError as e:
         return {"ok": False, "session_title": target["title"], "reply": "Could not forward answer to %s: %s" % (target["machine"], e)}
     if not queued:
@@ -1051,6 +1079,19 @@ def owner_present(ctx):
 
 
 def _wait_for_owner_reply(ctx, eid, mode, wait_seconds):
+    """_hold_for_owner_reply, with every look at the inbox on the code host held
+    to the hold's own end (as a watch's are to its `listen_until`), so the tool
+    never kills the hook in the middle of taking a reply off the ref."""
+    held = getattr(ctx, "listen_until", None)
+    end = time.monotonic() + max(0, wait_seconds)
+    ctx.listen_until = end if held is None else min(held, end)
+    try:
+        return _hold_for_owner_reply(ctx, eid, mode, wait_seconds)
+    finally:
+        ctx.listen_until = held
+
+
+def _hold_for_owner_reply(ctx, eid, mode, wait_seconds):
     """Hold the turn up to `wait_seconds` for an owner reply (local or cross-machine).
 
     Returns (text, notify_owner) or (None, False). Never holds while the owner is

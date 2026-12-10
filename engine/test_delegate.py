@@ -915,6 +915,9 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         self.assertEqual(sorted(inbox), ["sealed", "v"])
         self.assertNotIn("Approve after checking ledger", json.dumps(inbox))
         self.assertEqual(seal.unseal(project_key("123:fake"), "refs/zuuba/inbox/macb", inbox), {"replies": []})
+        parents = subprocess.run(["git", "--git-dir", w.origin, "rev-list", "--parents", "-n", "1", "refs/zuuba/inbox/macb"],
+                                 capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(len(parents), 1, parents)                                          # no history kept
         self.assertEqual(a.at(plus(6), "delegate", "status").json["open_escalations"], [])
 
 
@@ -925,7 +928,7 @@ class SealedOwnerReplies(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, self.home, True)
-        self.store, self.given, self.writes = {}, [], 0
+        self.store, self.given, self.writes, self.then_raise = {}, [], 0, False
 
         def read_inbox(root, name, timeout=None):
             self.given.append(timeout)
@@ -937,6 +940,8 @@ class SealedOwnerReplies(unittest.TestCase):
                 return False
             self.writes += 1
             self.store[name] = ("s%d" % self.writes, doc)
+            if self.then_raise:                              # landed, but the push was killed at its limit
+                raise RuntimeError("cannot reach origin: no answer within 5 s")
             return True
         for name, fake in (("read_inbox", read_inbox), ("write_inbox", write_inbox)):
             p = patch.object(refs, name, fake)
@@ -957,6 +962,20 @@ class SealedOwnerReplies(unittest.TestCase):
     def opened(self, name="macb"):
         k = seal.project_key(b"s" * 32, "demo")
         return seal.unseal(k, refs.INBOX_PREFIX + name, self.store[name][1])
+
+    def outcome(self, call):
+        """What `call` returned, or what it raised: a missing guard fails an assertion, not with an error."""
+        try:
+            return call()
+        except Exception as why:
+            return {"raised": repr(why)}
+
+    def forward(self, holder, sealed_replies=True):
+        target = {"id": self.EID, "machine": "macb", "title": "Billing fix", "local": False,
+                  "sealed_replies": sealed_replies}
+        with patch.object(delegate, "_all_open_escalations", lambda ctx: [target]), \
+                patch.object(delegate, "_load_escalations", lambda ctx: {}):                # open on macb, not here
+            return self.outcome(lambda: delegate.handle_owner_reply(holder, self.EID, self.TEXT, owner=self.OWNER))
 
     def dropped(self):
         path = os.path.join(self.home, "watch.log")
@@ -984,13 +1003,13 @@ class SealedOwnerReplies(unittest.TestCase):
             self.store["macb"] = ("bad%d" % n, doc)
             for _ in range(2):
                 self.assertEqual(delegate._pull_remote_reply(self.ctx("macb")), [])
-            self.assertEqual(self.store["macb"], ("bad%d" % n, doc))                      # left, not delivered
+            self.assertEqual(self.outcome(self.opened), {"replies": []})                  # replaced, not delivered
         logged = self.dropped()
         self.assertEqual([(e["unopened"], e["sha"]) for e in logged],
                          [(refs.INBOX_PREFIX + "macb", "bad0"), (refs.INBOX_PREFIX + "macb", "bad1")])
         self.assertIn("not sealed", logged[0]["note"])
         self.assertIn("changed", logged[1]["note"])
-        self.assertTrue(self.queue())                                                        # the next reply replaces it
+        self.assertTrue(self.queue())
         self.assertEqual([r["text"] for r in self.opened()["replies"]], [self.TEXT])
 
     def test_a_sealed_reply_moved_to_another_machines_inbox_does_not_open(self):
@@ -1000,20 +1019,46 @@ class SealedOwnerReplies(unittest.TestCase):
         self.assertIn("another ref", self.dropped()[0]["note"])
 
     def test_a_machine_without_the_chat_channel_secret_neither_queues_nor_delivers(self):
-        holder = self.ctx("maca", secret=None)
-        target = {"id": self.EID, "machine": "macb", "title": "Billing fix", "local": False}
-        with patch.object(delegate, "_all_open_escalations", lambda ctx: [target]), \
-                patch.object(delegate, "_load_escalations", lambda ctx: {}):                # open on macb, not here
-            res = delegate.handle_owner_reply(holder, self.EID, self.TEXT, owner=self.OWNER)
-        self.assertFalse(res["ok"])
-        self.assertIn("secret is missing on maca", res["reply"])
-        self.assertIn("run zuuba up there", res["reply"])
+        res = self.forward(self.ctx("maca", secret=None))
+        self.assertIn("secret is missing on maca", res.get("reply", res))
+        self.assertIn("run zuuba up there", res.get("reply", res))
         self.assertNotIn("macb", self.store)
         self.assertTrue(self.queue())
         calls = len(self.given)
-        self.assertEqual(delegate._pull_remote_reply(self.ctx("macb", secret=None)), [])
+        self.assertEqual(self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb", secret=None))), [])
         self.assertEqual(len(self.given), calls)                                            # not even a look
         self.assertEqual(len(self.opened()["replies"]), 1)                                  # still waiting for it
+
+    def test_no_answer_is_queued_for_a_machine_whose_check_in_does_not_say_it_opens_sealed_replies(self):
+        res = self.forward(self.ctx("maca"), sealed_replies=False)
+        self.assertIn("macb cannot open sealed replies", res.get("reply", res))
+        self.assertIn("run zuuba up there", res.get("reply", res))
+        self.assertNotIn("macb", self.store)
+        self.assertTrue(delegate.opens_sealed_replies(self.ctx("macb")))
+        self.assertFalse(delegate.opens_sealed_replies(self.ctx("macb", secret=None)))
+
+    def test_a_write_that_lands_and_then_fails_delivers_what_it_took_and_says_the_answer_may_have_been_sent(self):
+        self.then_raise = True
+        res = self.forward(self.ctx("maca"))
+        self.assertIn("may have been sent to macb", res.get("reply", res))
+        self.assertEqual([r["text"] for r in self.opened()["replies"]], [self.TEXT])
+        got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
+        self.assertEqual([r["text"] for r in got], [self.TEXT])                            # taken off, so delivered
+        self.assertEqual(self.opened(), {"replies": []})
+
+    def test_the_hooks_wait_holds_each_look_at_the_inbox_to_the_end_of_the_hold(self):
+        self.assertTrue(self.queue())
+        self.given.clear()
+        target = self.ctx("macb")
+        with patch.object(delegate, "owner_present", lambda ctx: False), \
+                patch.object(delegate, "_idle_seconds", lambda ctx: None), \
+                patch.object(delegate, "load_state", lambda ctx, fetch=False: {"mode": "on"}):
+            got = delegate._wait_for_owner_reply(target, self.EID, "on", 20)
+        self.assertEqual(got, (self.TEXT, True))
+        self.assertTrue(self.given)
+        for timeout in self.given:
+            self.assertLessEqual(timeout, 15)
+        self.assertIsNone(target.listen_until)                                              # as it was before the hold
 
     def test_every_call_to_origin_for_the_inbox_is_held_to_the_time_left(self):
         holder, target = self.ctx("maca"), self.ctx("macb")
