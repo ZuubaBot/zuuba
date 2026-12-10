@@ -149,9 +149,28 @@ Building has three sizes: small, standard and hard. A profile may give each its 
 - **A review is a `review` job whatever the session that asks for it runs on.**
 - **No other model.** A different one only when the user names it for one step, and that is not a standing order for the next change.
 
+## Spending tokens well
+
+Every step a session takes is paid for with everything in its context, so the cost is the size of the context times the number of steps. These hold for every session, the manager's and its workers' included.
+
+- **One task, one context.** When a change has landed, start the next unrelated task in a fresh or compacted session. A small fix must not ride on the context of finished work.
+- **A session that drives several slices** compacts after every two or three slices that land, or hands each slice to a worker so that the slice's tool output stays in the worker.
+- **Fewer, bigger steps.** Put related searches, reads and checks into one call; never a run of one-line searches on a heavy context.
+- **Big outputs stay in files.** A long run's output, a saved diff or a calibration result goes to a file; read back only the lines you need.
+- **Investigation is thrown away.** A script that explains a result is a scratch file run by the session that needs the answer, not a worker with tests and a change. Land tooling only when a named later task will reuse it.
+- **Plan each change within "How big a change may be", tests included.** Tests are about half of a slice, so plan about half the line limit of product code.
+- **Brief from an excerpt.** Each worker and reviewer gets only its own slice of the plan, written to a file it reads once; never the whole plan, never a list of line ranges into it. After the contract changes, write the excerpts again for the slices not yet built.
+- **Shared brief text is written once.** What every builder or reviewer needs lives in one file the brief points to, never typed again into each brief.
+- **A multi-slice build keeps a carry-forward:** review findings and decisions later slices must apply, each tagged with the slices it binds. A defect found on one change is tagged for every sibling not yet built (one client to the other, the server to its clients). Build state lives there, not in a conversation.
+- **One builder per slice.** Retire it when its slice lands; the next slice gets a fresh builder.
+- **Fix a whole review in one round,** then one re-review covers it.
+- **A clean verdict merges.** Its notes go into the next slice's brief. Take an extra round on a clean verdict only for what is costly once released: stored text, a change to stored data, a contract.
+- **Decide what is clear.** A question whose answer is the session's own recommendation, or a settled rule, costs a stalled session and a round trip; answer it and say so ("Deciding and asking").
+
 ## Proving a test
 
 - **A regression test is not one until you have seen it fail.** Take the fix out, watch the test fail, put the fix back, watch it pass, and say in the commit message that you did. Coverage that was never proven is worse than none, because it reads as protection.
+- **Prove it in one call:** swap in the broken code, run the test file and restore, in a single command, not three or four steps.
 - **Take the fix out by editing the source.** Never with a git command that puts a file back to its last commit: once the fix is committed, that changes nothing, and the test passes against nothing.
 - **Check that the test reaches the code under test.** A stand-in that returns a fixed value, a matcher that hits a neighbouring query, or a check on a record of calls instead of on what the user sees: each passes with the fix deleted.
 - **A fixture must not assume what production never does.** A fixture that sets a field no production path sets is a bug in the fixture, and its failures look like bugs in the product. Build fixtures the way production builds the data, or give the reason for each field you override in a comment.

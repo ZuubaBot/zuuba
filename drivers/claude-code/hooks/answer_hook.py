@@ -64,6 +64,29 @@ def _read_transcript_tail(transcript_path):
     return last_text, title
 
 
+def _read_task(transcript_path):
+    """The first thing the person asked the session, so the decision knows the task."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return ""
+    try:
+        with open(transcript_path, "rb") as fh:
+            lines = fh.read(262_144).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("type") != "user" or row.get("isMeta"):
+            continue
+        msg = row.get("message")
+        text = _extract_message_text(msg.get("content")) if isinstance(msg, dict) else ""
+        if text and not text.lstrip().startswith("<"):
+            return text[:1500]
+    return ""
+
+
 def _call_zuuba(event_kind, session_id, title, cwd, payload):
     cmd = [
         sys.executable, ZUUBA, "answer",
@@ -125,6 +148,9 @@ def main():
         payload = {"questions": questions} if isinstance(questions, list) and questions else {
             "text": json.dumps(tool_input, ensure_ascii=False)
         }
+        task = _read_task(transcript_path)
+        if task:
+            payload["task"] = task
         _text, title = _read_transcript_tail(transcript_path)
         title = str(event.get("session_name") or title or "")
         result = _call_zuuba("dialog", session_id, title, cwd, payload)
@@ -149,7 +175,11 @@ def main():
         if not text or not text.strip():
             return
         title = str(event.get("session_name") or title or "")
-        result = _call_zuuba("stop", session_id, title, cwd, {"text": text.strip()})
+        payload = {"text": text.strip()}
+        task = _read_task(transcript_path)
+        if task:
+            payload["task"] = task
+        result = _call_zuuba("stop", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             print(json.dumps({"decision": "block", "reason": result["text"]}))
 
