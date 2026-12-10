@@ -126,6 +126,8 @@ def watch_lock(ctx, wait_s=0.0):
 ACTIVE_INBOX_STATUSES = (
     "waiting", "filtered", "dispatched", "working", "replied",
     "notice pending", "desktop reply pending", "delivery failed",
+    "primary limited", "probe failed",
+    "wake dispatched", "wake reported", "wake quiet", "wake held", "wake failed",
 )
 
 
@@ -160,7 +162,9 @@ def cmd_watch(ctx, args):
             if lock is None:
                 return
             try:
-                status = service_inbox(ctx)
+                # Nothing to do reads the lease from origin at most every
+                # LEASE_CACHE_S; anything that may change something reads it fresh.
+                status = service_inbox(ctx, manager_inbox.LEASE_CACHE_S)
                 if status in ("inactive", "stale lease", "restore primary", "pairing changed", "unavailable",
                               "lease moved"):
                     if status in ("inactive", "stale lease", "lease moved"):
@@ -191,9 +195,9 @@ def cmd_watch(ctx, args):
                 lock.close()
 
 
-def service_inbox(ctx):
+def service_inbox(ctx, lease_max_age=0):
     try:
-        return manager_inbox.service(ctx)
+        return manager_inbox.service(ctx, lease_max_age)
     except (OSError, RuntimeError) as error:
         log_watch(ctx, {"at": now_utc().isoformat(), "inbox_error": str(error)[:200]})
         return "unavailable"
@@ -259,6 +263,7 @@ def watch_once(ctx, dry_run=False):
     owner = owner_id(ctx, lease)
     base = {"owner_chat_id": owner} if owner else {}
     holder_me = False
+    tell_backup = False   # a backup outage began this pass and the owner has not been told of it
     max_fail = env_int("ZUUBA_START_FAILURES", 3)
     if action in ("renew", "start+renew"):
         holder_me = True
@@ -292,6 +297,8 @@ def watch_once(ctx, dry_run=False):
             fresh = dict(lease, renewed_at=now.isoformat(), **base)
             if inbox:
                 fresh["manager_inbox"] = inbox
+                if not lease.get("manager_inbox"):
+                    fresh["manager_outage"], tell_backup = manager_inbox.begin_outage(lease, now)
             if mine:
                 fresh["holder_install"] = mine
             if not refs.write(root, refs.LEASE, sha, fresh):
@@ -305,6 +312,8 @@ def watch_once(ctx, dry_run=False):
                       "renewed_at": now.isoformat(), "taken_from": prev}, **base)
         if inbox:
             claim["manager_inbox"] = inbox
+        if (lease or {}).get("manager_outage"):
+            claim["manager_outage"] = lease["manager_outage"]
         if refs.write(root, refs.LEASE, sha, claim):
             holder_me = True
             result.update(term=claim["term"], holder=me)
@@ -318,11 +327,14 @@ def watch_once(ctx, dry_run=False):
                         inbox = manager_inbox.activation(ctx, None, owner, started.get("error"))
                         if inbox:
                             current_sha, current = refs.read(root, refs.LEASE)
+                            outage, tell = manager_inbox.begin_outage(claim, now)
                             if current != claim or not refs.write(root, refs.LEASE, current_sha,
-                                                                  dict(claim, manager_inbox=inbox)):
+                                                                  dict(claim, manager_inbox=inbox, manager_outage=outage)):
                                 inbox = None
                                 holder_me = False
                                 result["action"] = "lost"
+                            else:
+                                tell_backup = tell
                 cfg["start_failures"] = 0
                 if prev:
                     result["notified"] = notify(
@@ -349,7 +361,8 @@ def watch_once(ctx, dry_run=False):
     if not dry_run and holder_me and inbox:
         status = service_inbox(ctx)
         result["inbox"] = status
-        if not (lease or {}).get("manager_inbox"):
+        if tell_backup:
+            # Once per outage: a backup that starts again soon after the primary came back is the same outage.
             notify(ctx, "The primary manager reached its usage limit. Zuuba is switching this chat to a backup. "
                         "If your last message went unanswered, please send it again.", lease)
         if status in ACTIVE_INBOX_STATUSES:

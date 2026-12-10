@@ -26,6 +26,7 @@ import shutil
 import signal
 import sqlite3
 import subprocess
+import tempfile
 import time
 import uuid
 from contextlib import closing
@@ -809,6 +810,51 @@ def evaluate(prompt, cwd, model=None, effort=None, timeout=45):
     if is_quota_error(text) and len(text) < 300:
         return {"ok": False, "text": None, "error": text[:400], "quota": True}
     return {"ok": True, "text": text, "error": None, "quota": False}
+
+
+PROBE_PROMPT = "Reply with exactly OK."
+
+
+def probe(model=None, effort=None, timeout=60):
+    """Is Codex answering on `model` right now? One minimal read-only turn at
+    low effort, outside any repository, saving no rollout (`--ephemeral`).
+    {"ok", "quota", "error", "resets_at"}; Codex states no machine-readable reset time."""
+    if not shutil.which(binary()):
+        return {"ok": False, "quota": False, "error": "Codex CLI is not installed", "resets_at": None}
+    cmd = [binary(), "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only"]
+    if model:
+        cmd += ["-m", model]
+    cmd += ["-c", 'model_reasoning_effort="%s"' % (effort or "low"), "--", PROBE_PROMPT]
+    env = dict(os.environ, ZUUBA_IN_EVAL="1")
+    try:
+        p = subprocess.run(cmd, cwd=tempfile.gettempdir(), env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "quota": False, "error": str(e)[:400], "resets_at": None}
+    text, failed = "", None
+    for line in (p.stdout or "").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if row.get("type") == "item.completed":
+            item = row.get("item") or {}
+            if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                text = item["text"]
+        elif row.get("type") in ("turn.failed", "error"):
+            err = row.get("error") if row.get("type") == "turn.failed" else row
+            failed = (err.get("message") if isinstance(err, dict) else str(err)) or "turn failed"
+    if failed or p.returncode != 0:
+        err = (failed or (p.stderr or "").strip() or (p.stdout or "").strip() or ("exit %d" % p.returncode))[:400]
+    elif not text:
+        err = "empty probe response"
+    elif is_quota_error(text) and len(text) < 300:
+        err = text[:400]
+    else:
+        return {"ok": True, "quota": False, "error": None, "resets_at": None}
+    return {"ok": False, "quota": is_quota_error(err), "error": err, "resets_at": None}
 
 
 def playbook_prompt(role):

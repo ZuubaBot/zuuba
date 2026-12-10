@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 NAME = "claude-code"
 
@@ -222,6 +223,80 @@ def evaluate(prompt, cwd, model=None, effort=None, timeout=45):
     if is_quota_error(text) and len(text) < 300:
         return {"ok": False, "text": None, "error": text[:400], "quota": True}
     return {"ok": True, "text": text, "error": None, "quota": False}
+
+
+PROBE_PROMPT = "Reply with exactly OK."
+
+
+def _epoch_iso(value):
+    """An epoch in seconds or milliseconds as an ISO UTC time, else None."""
+    if isinstance(value, str) and value.isdigit():
+        value = int(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        return None
+    sec = value / 1000.0 if value > 10_000_000_000 else float(value)
+    try:
+        return dt.datetime.fromtimestamp(sec, dt.timezone.utc).isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _probe_reset(rows, text):
+    """When the refused probe says its limit resets: a rate-limit block in any
+    printed row, else a trailing `|<epoch>` on the error text."""
+    for row in rows:
+        params = row.get("apiErrorParams")
+        for source in (row.get("rate_limit_info"), row.get("quotaLimits"),
+                       params.get("rate_limit_info") if isinstance(params, dict) else None):
+            if isinstance(source, dict):
+                found = _epoch_iso(source.get("resetsAt"))
+                if found:
+                    return found
+    m = re.search(r"\|\s*(\d{10,13})\s*$", str(text or ""))
+    return _epoch_iso(int(m.group(1))) if m else None
+
+
+def probe(model=None, effort=None, timeout=60):
+    """Is the tool answering on `model` right now? One minimal, tool-free,
+    unsaved turn at low effort, outside any project, so it costs a few tokens
+    and a refusal costs none. {"ok", "quota", "error", "resets_at"}."""
+    cmd = [binary(), "-p", "--output-format", "json", "--no-session-persistence", "--tools", ""]
+    if model:
+        cmd += ["--model", model]
+    cmd += ["--effort", effort or "low", "--", PROBE_PROMPT]
+    env = dict(os.environ, ZUUBA_IN_EVAL="1")
+    try:
+        p = subprocess.run(cmd, cwd=tempfile.gettempdir(), env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "quota": False, "error": str(e)[:400], "resets_at": None}
+    raw_out, raw_err = (p.stdout or "").strip(), (p.stderr or "").strip()
+    rows = []
+    try:
+        whole = json.loads(raw_out) if raw_out else None
+    except ValueError:
+        whole = None
+    for chunk in ([whole] if whole is not None else raw_out.splitlines()):
+        try:
+            row = json.loads(chunk) if isinstance(chunk, str) else chunk
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    result = next((r for r in rows if "result" in r or "is_error" in r), None)
+    text = result.get("result") if result and isinstance(result.get("result"), str) else None
+    if p.returncode != 0 or (result and result.get("is_error")):
+        err = (text or raw_err or raw_out or ("exit %d" % p.returncode))[:400]
+    elif not text:
+        err = "empty probe response"
+    elif is_quota_error(text) and len(text) < 300:
+        err = text[:400]
+    else:
+        return {"ok": True, "quota": False, "error": None, "resets_at": None}
+    limited = any(isinstance(r.get("rate_limit_info"), dict) and r["rate_limit_info"].get("status") == "rejected"
+                  for r in rows)
+    quota = limited or is_quota_error(err)
+    return {"ok": False, "quota": quota, "error": err, "resets_at": _probe_reset(rows, err) if quota else None}
 
 
 def playbook_prompt(role):
