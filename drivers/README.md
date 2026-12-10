@@ -27,7 +27,7 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 | `final_message(session_id)` | `(key, text)` of the last thing a session said, the key being the same every time that message is read; `(None, None)` if there is none. |
 | `is_quota_error(text)` | Whether an error or final message indicates provider rate-limit or quota exhaustion (used for automatic failover and cooldown). |
 | `spend(since)` | `({session_id: totals}, {model: totals})` for everything after `since`. Each totals has `input`, `cache_write`, `cache_read`, `output`, `calls` and `iet`: input-equivalent tokens, each kind of token weighted by its price relative to a fresh input token. A helper a session starts counts against that session. |
-| `playbook_prompt(role)` | The prompt that starts Zuuba's own playbook for `manager` or `relay` in this tool. |
+| `playbook_prompt(role)` | The prompt that starts Zuuba's own playbook for `manager` or `relay` in this tool (the relay is retired: its prompt only tells a leftover session to end, decision 0051). |
 | `watch_hint(name)` | What a person types to watch a session. |
 | `channel(name)` | `{"state_dir": …, "needs": […]}`: where this tool's bridge for that chat channel keeps its state, and the programs the bridge needs on the machine, each as `{"program", "packages"}` with the package that provides it in each package manager. Raise `RuntimeError` for a channel it cannot bridge. |
 | `ready()` | Is the tool installed on this machine, and signed in? Rows (below). |

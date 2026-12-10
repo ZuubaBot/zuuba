@@ -7,10 +7,11 @@ compare-and-swap, so two machines can never both win a takeover.
 
 `watch` runs every few minutes on every machine from a background job (no AI
 involved). On the holder it renews the lease and restarts the manager if it
-died. On any other machine it runs the relay; when the lease has gone unrenewed
-for the profile's takeover time it takes the lease, starts the manager there
-and tells the user. A machine that finds the lease held elsewhere stops any
-manager of its own (a machine waking from sleep after a takeover). Nothing
+died. On any other machine it carries out the manager's orders (orders.py) and
+posts what waits there; when the lease has gone unrenewed for the profile's
+takeover time it takes the lease, starts the manager there and tells the user.
+A machine that finds the lease held elsewhere stops any manager of its own (a
+machine waking from sleep after a takeover). Nothing
 moves back on its own: `lease handoff --to <machine>` moves it, on the user's
 word.
 
@@ -32,6 +33,7 @@ import uuid
 import delegate
 import refs
 import manager_inbox
+import orders
 import session_inventory
 import session_monitor
 import workers
@@ -127,6 +129,32 @@ ACTIVE_INBOX_STATUSES = (
     "waiting", "filtered", "dispatched", "working", "replied",
     "notice pending", "desktop reply pending", "delivery failed",
 )
+# The watch actions of a machine that does not hold the lease and stands by:
+# it carries out the manager's orders.
+STANDING_BY = ("stand-by", "stop")
+
+
+def listen_deadline(ctx, started_at):
+    """When listening between scheduled watches ends: well before the next one is due."""
+    seconds = min(ctx.stale_s, ctx.profile["machines"]["watch_minutes"] * 60)
+    return started_at + max(0, seconds - 40)
+
+
+def listen_for_orders(ctx, deadline, listener):
+    """A machine that stands by, until the next watch is due: the listener
+    looks for new orders every few seconds, taking the watch lock only for
+    each look, so restart and pause stay available in between."""
+    while time.monotonic() < deadline:
+        time.sleep(min(orders.LISTEN_S, max(0.5, deadline - time.monotonic())))
+        if time.monotonic() >= deadline:
+            return
+        lock = watch_lock(ctx)
+        if lock is None:
+            return
+        try:
+            listener.tick()
+        finally:
+            lock.close()
 
 
 def cmd_watch(ctx, args):
@@ -146,6 +174,10 @@ def cmd_watch(ctx, args):
         out(ctx.answer(result))
     finally:
         lock.close()
+    # A machine that stands by keeps listening for orders until the next watch.
+    listener = None
+    if getattr(args, "listen", False) and not args.dry_run and result.get("action") in STANDING_BY:
+        listener = orders.Listener(ctx)
     if getattr(args, "listen", False) and not args.dry_run and result.get("inbox") in ACTIVE_INBOX_STATUSES:
         # Yield the normal watch lock between deliveries so restart and pause
         # remain available. Finish cleanly before the next scheduled renewal.
@@ -184,11 +216,15 @@ def cmd_watch(ctx, args):
             if lock is None:
                 return
             try:
+                if listener:
+                    listener.tick()   # orders keep arriving while replies are awaited
                 delegate.service_remote_inbox(ctx)
             except (OSError, RuntimeError):
                 pass
             finally:
                 lock.close()
+    if listener:
+        listen_for_orders(ctx, listen_deadline(ctx, started_at), listener)
 
 
 def service_inbox(ctx):
@@ -333,9 +369,10 @@ def watch_once(ctx, dry_run=False):
             result.update(action="lost", note="another machine took the lease first")
     elif action == "stop":
         result["stopped"] = False if dry_run else workers.stop_manager(ctx)
-        result["relay"] = "unchanged" if dry_run else workers.ensure_relay(ctx, want=True)
+        result["relay"] = "unchanged" if dry_run else workers.ensure_relay(ctx, want=False)
     elif action == "stand-by":
-        result["relay"] = "unchanged" if dry_run else workers.ensure_relay(ctx, want=True)
+        # No session passes messages here any more (orders below): one left over is stopped.
+        result["relay"] = "unchanged" if dry_run else workers.ensure_relay(ctx, want=False)
     elif action == "paused" and not dry_run:
         result["stopped"] = workers.stop_manager(ctx)
         result["relay"] = workers.ensure_relay(ctx, want=False)
@@ -346,6 +383,10 @@ def watch_once(ctx, dry_run=False):
             result["notified"] = notify(
                 ctx, "Two machines are both named %s, so Zuuba can't tell them apart. Give the second one a name "
                      "of its own in the profile, then run install on it under that name." % me, lease, kind="Blocked")
+    if not dry_run and action in STANDING_BY:
+        # The machine in charge reaches this one through orders on the code
+        # host, carried out here by the watcher itself.
+        result.update(orders.stand_by(ctx, lease))
     if not dry_run and holder_me and inbox:
         status = service_inbox(ctx)
         result["inbox"] = status
@@ -395,13 +436,14 @@ def watch_once(ctx, dry_run=False):
 # --- restart: what a person runs to get a fresh session -----------------------------
 #
 # A restart must always end with a fresh session on the playbooks just updated,
-# so it stops whatever Zuuba session this machine runs (the manager or its
-# relay), waits until the list no longer shows it, then runs one watch pass,
-# which starts exactly what this machine should run, the way the watcher always
-# does: the manager with its chat channel if this machine holds the lease
-# (renewing it, so no other machine sees it stale), else the relay. All of it
-# under the watch lock, so a background watch in the gap can't see "no manager"
-# and start a second reader of the chat channel.
+# so it stops whatever Zuuba session this machine runs (the manager, or a relay
+# left from before orders), waits until the list no longer shows it, then runs
+# one watch pass, which starts exactly what this machine should run, the way the
+# watcher always does: the manager with its chat channel if this machine holds
+# the lease (renewing it, so no other machine sees it stale), else nothing, since
+# a machine that stands by runs no session: its watcher carries out the orders.
+# All of it under the watch lock, so a background watch in the gap can't see
+# "no manager" and start a second reader of the chat channel.
 
 def label(ctx, name):
     return "Zuuba" if name == ctx.manager else "Zuuba relay"
@@ -412,7 +454,7 @@ def joined(ctx, rows):
 
 
 def running_here(ctx):
-    """The Zuuba sessions this machine runs now: the manager, its relay, or both."""
+    """The Zuuba sessions this machine runs now: the manager, a leftover relay, or both."""
     names = (ctx.manager, ctx.relay())
     return [s for s in ctx.ai.sessions() if s["name"] in names and live(s)]
 
@@ -456,14 +498,18 @@ def restart(ctx):
     action = result.get("action")
     if result.get("inbox") and result["inbox"] != "restore primary":
         return dict(result, restarted=True, message="Backup manager inbox is active")
-    new_name = ctx.manager if action in ("take", "start+renew", "renew") else ctx.relay()
-    new = workers.live_session(ctx, new_name) if action in ("take", "start+renew", "renew", "stand-by", "stop") else None
+    new_name = ctx.manager
+    new = workers.live_session(ctx, new_name) if action in ("take", "start+renew", "renew") else None
     stopped_ids = [workers.short_id(s) for s in old]
     if new is None:
         # Nothing to run here is an answer, not a failure: no lease yet on a
-        # standby (the machine in charge starts first), or the user paused Zuuba.
+        # standby (the machine in charge starts first), the user paused Zuuba,
+        # or this machine stands by and its watcher carries out the orders.
+        standing_by = "Zuuba runs on %s; this machine stands by and its watcher carries out the orders sent here" \
+            % result.get("holder")
         expected = {"wait": "no machine runs Zuuba yet; start it on the machine in charge first",
-                    "paused": "Zuuba is paused on every machine (lease resume to start it)"}
+                    "paused": "Zuuba is paused on every machine (lease resume to start it)",
+                    "stand-by": standing_by, "stop": standing_by}
         why = expected.get(action) or (result.get("start") or {}).get("error") or result.get("note") \
             or result.get("error") or action
         stopped = ("Stopped old %s; " % joined(ctx, old)) if old else ""
@@ -513,8 +559,8 @@ def cmd_rename(ctx, args):
     """Give this machine another of the profile's names without a failover:
     when this machine holds the lease the lease is renamed with it, else the
     watch would read its own lease as another machine's and stop the manager.
-    The relay runs under the machine's name, so the old-named one is stopped
-    and the watch pass starts the new one.
+    A relay left from before orders runs under the old name: it is stopped.
+    Orders follow the new name, which the machine checks in under.
 
     The new name must already be in the profile's machines list: add it there
     first, rename the machine, then take the old name out."""

@@ -6,10 +6,17 @@ WITHOUT force, so origin accepts it only if nobody moved the ref in between: a
 compare-and-swap. Two machines can never both win.
 
 Nothing here touches a working tree or a branch.
+
+Orders and their results (orders.py) are written with swap() instead: the new
+value is a commit with no parent, and origin takes it only while the ref still
+holds the value it was read at. That is a compare-and-swap too, and it keeps no
+history, so a brief or an answer taken off the list is gone from what anyone
+can fetch.
 """
 
 import json
 import os
+import subprocess
 
 from base import sh
 
@@ -22,6 +29,9 @@ SHARED = "refs/zuuba/shared"
 CHECKIN_PREFIX = "refs/zuuba/checkin/"
 CHECKIN_SEEN = "refs/zuuba/seen/checkin/"  # local copies, fetched with --prune
 INBOX_PREFIX = "refs/zuuba/inbox/"
+ORDERS_PREFIX = "refs/zuuba/orders/"     # the manager's orders to one machine
+RESULTS_PREFIX = "refs/zuuba/results/"   # that machine's answers, and its waiting sessions
+SEEN = "refs/zuuba/seen/"                # local copies of what swap() wrote, as last read
 
 
 def git_env():
@@ -111,3 +121,71 @@ def read_inbox(root, name):
 def write_inbox(root, name, parent, data):
     """Compare-and-swap update to one machine's ephemeral owner-reply inbox ref."""
     return write(root, INBOX_PREFIX + name, parent, data)
+
+
+# --- refs that keep no history: orders and results ---------------------------------
+
+def peek(root, ref):
+    """The commit origin holds for `ref`, None when it does not exist: one
+    cheap call, nothing fetched. Raises RuntimeError when origin can't be reached."""
+    p = sh(["git", "-C", root, "ls-remote", "origin", ref], check=False)
+    if p.returncode != 0:
+        raise RuntimeError("cannot reach origin: " + p.stderr.strip()[:200])
+    return p.stdout.split()[0] if p.stdout.strip() else None
+
+
+def read_swapped(root, ref):
+    """(sha, dict) for a ref written by swap(), (None, None) when it does not
+    exist yet. The ref is fetched into a local copy and read from there, so the
+    sha and the value always belong together even if the ref moves between the
+    two calls (its old value has no child to bring it along). Raises
+    RuntimeError when origin can't be reached."""
+    if peek(root, ref) is None:
+        return None, None
+    local = SEEN + ref[len("refs/zuuba/"):]
+    p = sh(["git", "-C", root, "fetch", "-q", "--no-tags", "origin", "+%s:%s" % (ref, local)], check=False)
+    if p.returncode != 0:
+        raise RuntimeError("cannot read %s from origin: %s" % (ref, p.stderr.strip()[:200]))
+    sha = sh(["git", "-C", root, "rev-parse", local]).stdout.strip()
+    msg = sh(["git", "-C", root, "log", "-1", "--format=%B", sha]).stdout.strip()
+    try:
+        data = json.loads(msg)
+    except ValueError:
+        data = {}
+    return sha, data if isinstance(data, dict) else {}
+
+
+def swap(root, ref, expected, data):
+    """Compare-and-swap that keeps no history: True when origin took `data`,
+    False when the ref no longer holds `expected` (None: when it has come to
+    exist). The value goes to git on standard input, so its size is never
+    limited by the length of a command line."""
+    env = git_env()
+    made = subprocess.run(["git", "-C", root, "commit-tree", EMPTY_TREE, "-F", "-"], input=json.dumps(data, sort_keys=True),
+                          env=env, capture_output=True, text=True)
+    if made.returncode != 0:
+        raise RuntimeError("git commit-tree failed: " + made.stderr.strip()[:200])
+    sha = made.stdout.strip()
+    p = sh(["git", "-C", root, "push", "-q", "--force-with-lease=%s:%s" % (ref, expected or ""), "origin",
+            "%s:%s" % (sha, ref)], check=False, env=env)
+    return p.returncode == 0 or landed(root, ref, sha)
+
+
+def read_orders(root, name):
+    """(sha, dict) for one machine's orders ref: {"orders": [...]}."""
+    return read_swapped(root, ORDERS_PREFIX + name)
+
+
+def write_orders(root, name, expected, data):
+    """Compare-and-swap update to one machine's orders ref."""
+    return swap(root, ORDERS_PREFIX + name, expected, data)
+
+
+def read_results(root, name):
+    """(sha, dict) for one machine's results ref: {"results": [...], "pending": {...}}."""
+    return read_swapped(root, RESULTS_PREFIX + name)
+
+
+def write_results(root, name, expected, data):
+    """Compare-and-swap update to one machine's results ref."""
+    return swap(root, RESULTS_PREFIX + name, expected, data)

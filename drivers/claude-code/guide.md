@@ -1,11 +1,11 @@
 # The manager's guide to Claude Code
 
-Zuuba's hats say what to do in plain words and never name a tool. This page says how each of those things is done when the manager, a relay or a worker is a Claude Code session. Read it once when you start.
+Zuuba's hats say what to do in plain words and never name a tool. This page says how each of those things is done when the manager or a worker is a Claude Code session. Read it once when you start.
 
 ## Messaging another session
 
 - **Send:** the `SendMessage` tool, to the session's name. `ListAgents` shows the names you can reach.
-- **Another machine's session** is reached the same way, as long as Remote Control is on for that machine (`zuuba up` turns it on when the profile lists more than one machine). If a message to a relay does not arrive, use the ledger, as the manager's playbook says.
+- **Another machine's session** is reached the same way, as long as Remote Control is on for that machine (`zuuba up` turns it on when the profile lists more than one machine): a worker there messages the manager this way. The manager's orders to another machine never go by message: they go through `zuuba remote`, which needs neither Remote Control nor Claude Code on either side.
 - **A worker** answers through `SendMessage` to the manager's name, and ends its turn. Its brief forbids it to open a question for the user: in Claude Code that means it must never call `AskUserQuestion`, which nobody would be there to answer.
 - If a worker shows a question dialog anyway, your message reaches it only at its next step. If nothing moves in ten minutes, message the user to answer it in the Claude app.
 - **A permission prompt cannot be answered by message.** Only the user can allow it, by opening that session in the Claude app.
@@ -14,7 +14,7 @@ Zuuba's hats say what to do in plain words and never name a tool. This page says
 ## Sleeping until the next wake
 
 - `ScheduleWakeup`, with the number of seconds: 600 to 900 while workers are running or a batch is waiting, 1800 when nothing is. One hour is the longest it takes.
-- **Never end a turn without one pending.** A background session with nothing scheduled may be stopped as idle. A relay keeps one of 1800 pending.
+- **Never end a turn without one pending.** A background session with nothing scheduled may be stopped as idle.
 
 ## Running something on a schedule
 

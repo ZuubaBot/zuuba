@@ -1,9 +1,9 @@
 """workers: the sessions Zuuba runs, and the ones waiting on somebody.
 
-Three kinds of session are Zuuba's: the manager (one, on the machine in
-charge), a relay (on each other machine; it only passes messages on) and
-workers (they build). All are started, listed and stopped through the AI tool
-driver.
+Two kinds of session are Zuuba's: the manager (one, on the machine in
+charge) and workers (they build). All are started, listed and stopped through
+the AI tool driver. Another machine takes the manager's orders through its
+watcher (orders.py); a relay session left from before that is stopped.
 """
 
 import datetime as dt
@@ -173,8 +173,7 @@ def cmd_resume(ctx, args):
 
 def cmd_stop(ctx, args):
     """Stop one of this project's workers and wait until it is gone. The
-    manager and its relays are not stopped this way: the lease decides where
-    they run."""
+    manager is not stopped this way: the lease decides where it runs."""
     if not ctx.worker_re.match(args.name):
         fail("stop is for one of this project's workers (%s-w-...); the manager and relays are stopped "
              "through the lease" % ctx.slug, 2)
@@ -212,17 +211,14 @@ def cmd_pending(ctx, args):
     session that ends with a question is work waiting on someone.
 
     Seen messages are remembered, so each finished message is reported once.
-    --peek reports without remembering (a relay uses it: its reply crosses
-    machines and may not arrive); --ack ID=KEY remembers one once the manager
-    has it.
+    --peek reports without remembering (another machine's watcher uses it: its
+    answer crosses machines and may not be read); --ack ID=KEY remembers one
+    once the manager has it.
 
-    --new (only with --peek) leaves out what an earlier --new already reported,
-    so a relay can send the manager each waiting session once, on its own wake,
-    without being asked. What a run reports is remembered until the next run.
-    A waiting session is the same row while its ask (the driver's call_id
-    tells a question asked again apart) and what it waits for are. The
-    manager's own PENDING still uses --peek alone and sees everything, so a
-    message that did not arrive is not lost."""
+    --new (only with --peek) leaves out what an earlier --new already reported.
+    What a run reports is remembered until the next run. A waiting session is
+    the same row while its ask (the driver's call_id tells a question asked
+    again apart) and what it waits for are."""
     if args.new and not args.peek:
         fail("--new only goes with --peek: what it reports is never marked seen", 2)
     seen_path = ctx.path("seen.json")
@@ -334,7 +330,7 @@ def only_new(ctx, rows):
     return [row for i, row in now if i not in sent]
 
 
-# --- the manager and the relay ----------------------------------------------------
+# --- the manager, and the relay it once had --------------------------------------
 
 def start_manager(ctx, channel=True, allow_sleep=False):
     """Start the manager here unless one is live. Returns the result dict."""
@@ -388,7 +384,8 @@ def cmd_start(ctx, args):
 
 
 def ensure_relay(ctx, want):
-    """The relay runs on a machine that is not in charge, never beside the manager."""
+    """Start (want) or stop the relay session under this machine's name. The
+    watcher only stops it now: orders replaced it (orders.py)."""
     name = ctx.relay()
     relays = [s for s in ctx.ai.sessions() if live(s) and s["name"] == name]
     if want and not relays:

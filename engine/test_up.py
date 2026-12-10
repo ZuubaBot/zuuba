@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testkit as k  # noqa: E402
 from testkit import T0, World, git, plus  # noqa: E402
 
-MANAGER, RELAY_B = "zuuba-demo", "zuuba-demo-relay-macb"
+MANAGER = "zuuba-demo"
 PLUGIN = "telegram@claude-plugins-official"
 SECRET = "424242:AAsecretSECRETsecret_42"
 REAL_HOME = os.path.expanduser("~")
@@ -463,13 +463,15 @@ class Up(unittest.TestCase):
         # Same lease, same term: a run of this never looks like a takeover to the other machines.
         self.assertEqual((w.lease()["holder"], w.lease()["term"]), ("maca", 1))
 
-    def test_a_machine_that_is_not_in_charge_stands_by_with_the_relay(self):
+    def test_a_machine_that_is_not_in_charge_stands_by_with_no_session(self):
         w = World(self)
         a, b = machine(w), machine(w, "macb")
         a.at(T0, "up", "--name", "maca")
         r = b.at(plus(1), "up", "--name", "macb")
         self.assertEqual(r.status, 0, r)
-        self.assertEqual((b.names(), manager_starts(b), w.lease()["holder"]), ([RELAY_B], [], "maca"))
+        self.assertEqual((b.names(), manager_starts(b), w.lease()["holder"]), ([], [], "maca"))
+        self.assertEqual(states(r)["the Zuuba session"], "ok")
+        self.assertRegex(rows(r)["the Zuuba session"]["found"], "this machine stands by and its watcher carries out")
         self.assertRegex(rows(r)["this machine"]["found"], "is macb, a machine that stands by")
         self.assertRegex(rows(r)["your phone"]["found"], "does not run the manager now")
         self.assertIs(settings(b)["remoteControlAtStartup"], True)
