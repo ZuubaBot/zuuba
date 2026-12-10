@@ -701,7 +701,16 @@ def asking(session_id):
 
 def manager_quota(session_id):
     """Look for a provider error on the latest turn, never words in a normal answer."""
+    return bool(session_quota(session_id))
+
+
+def session_quota(session_id):
+    """Whether this session's latest turn ended on the provider's usage limit,
+    read from the error the tool recorded, never from words in an answer.
+    None when the session's record cannot be found."""
     path = _transcript(session_id)
+    if not path:
+        return None
     for row in reversed(_tail(path) if path else []):
         if row.get("type") == "system" and row.get("subtype") == "api_error":
             err = row.get("error") or {}

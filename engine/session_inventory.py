@@ -100,6 +100,10 @@ def checkin_payload(ctx):
         escs = delegate.open_escalations_metadata(ctx)
         if escs:
             payload["open_escalations"] = escs
+        # Whether Zuuba may decide for the owner's sessions on this machine now
+        # (the owner is away, or delegation is on), so the manager knows which
+        # machines' sessions it may move along.
+        payload["delegate_active"] = bool(delegate.is_active(ctx)[0])
     except (OSError, RuntimeError, AttributeError):
         pass
     return payload
@@ -189,6 +193,8 @@ def peer_snapshots(ctx):
                     })
             if clean_escs:
                 entry["open_escalations"] = clean_escs
+        if isinstance(r.get("delegate_active"), bool):
+            entry["delegate_active"] = r["delegate_active"]
         newest[key] = (age, entry)
     return [entry for _age, entry in sorted(newest.values(), key=lambda pair: pair[0])], False
 
@@ -216,6 +222,7 @@ def snapshot(ctx, include_progress=False, include_peers=False):
         escs = delegate.open_escalations_metadata(ctx)
         if escs:
             result["open_escalations"] = escs
+        result["delegate_active"] = bool(delegate.is_active(ctx)[0])
     except (OSError, RuntimeError, AttributeError):
         pass
     if include_peers:

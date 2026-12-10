@@ -130,6 +130,9 @@ class DelegateStateAndGuards(unittest.TestCase):
         self.assertFalse(delegate.looks_like_question("All 42 unit tests passed and the build is green."))
         self.assertFalse(delegate.looks_like_question("Done! See https://example.com/pr?tab=files for details."))
         self.assertFalse(delegate.looks_like_question("Updated code:\n```python\nx = a if b else c  # really?\n```\nDone."))
+        self.assertTrue(delegate.offers_next_step("Shipped the fix.\n\n**Follow-ups**\n- add the retry test"))
+        self.assertTrue(delegate.offers_next_step("Part one is done. Next step: wire the API."))
+        self.assertFalse(delegate.offers_next_step("All 42 unit tests passed and the build is green."))
 
         self.assertEqual(delegate.parse_chat_command("delegate"), ("delegate", "status", None))
         self.assertEqual(delegate.parse_chat_command("/delegate on"), ("delegate", "on", None))
@@ -568,6 +571,245 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
         agy_log = Path(a.env["STUB_DIR"], "agy.log").read_text()
         self.assertIn(sid, agy_log)
         self.assertIn("--dangerously-skip-permissions", agy_log)
+
+
+def _evaluations(log):
+    """The evaluation calls a stub tool received (not its session listings)."""
+    if not os.path.exists(log):
+        return []
+    rows = [json.loads(line) for line in Path(log).read_text().splitlines() if line.strip()]
+    return [r for r in rows if "-p" in r["argv"]]
+
+
+class DecidesOnItsOwn(unittest.TestCase):
+    """The owner wants sessions kept moving: clear calls are made, and only hard stops reach them."""
+
+    def _world(self, decision, idle="3600", mode="on"):
+        w = World(self)
+        a = stand_ins(w.machine("maca"))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        log = os.path.join(a.dir, "eval.log")
+        _make_eval_stub(os.path.join(a.bin, "claude"), decision, log_path=log, tool_kind="claude")
+        a.run("delegate", mode)
+        a.env["ZUUBA_TEST_IDLE_S"] = idle
+        return a, tg, log
+
+    def _stop(self, a, sid, text, task=None):
+        payload = {"text": text}
+        if task:
+            payload["task"] = task
+        p = subprocess.run([sys.executable, k.ZUUBA, "answer", "--provider", "claude-code", "--event", "stop",
+                            "--session-id", sid, "--title", "Owner session", "--wait-seconds", "0"],
+                           cwd=a.repo, env=a.env, input=json.dumps(payload), capture_output=True, text=True)
+        return k.Result(p).json
+
+    def test_finished_turn_with_a_clear_next_step_is_told_to_carry_on(self):
+        a, tg, log = self._world({"action": "continue", "answer": "Open the pull request for the fix",
+                                  "why": "the session named it as the next step of its task"})
+        r = self._stop(a, "own-1", "Done: the fix is in and tests pass.\n\nNext steps\n- Open the pull request",
+                       task="Fix the login redirect and open a PR")
+        self.assertEqual((r["action"], r["decision"]), ("answer", "continue"), r)
+        self.assertIn("carry on", r["text"])
+        self.assertIn("Open the pull request", r["text"])
+        prompt = _evaluations(log)[-1]["argv"][-1]
+        self.assertIn("Fix the login redirect and open a PR", prompt)   # the task reaches the decision
+        self.assertIn('"continue"', prompt)
+        self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
+
+    def test_a_report_with_no_question_and_no_next_step_never_costs_an_evaluation(self):
+        a, _tg, log = self._world({"action": "continue", "answer": "x", "why": "y"})
+        r = self._stop(a, "own-2", "All 42 unit tests passed and the build is green.")
+        self.assertEqual((r["action"], r["reason"]), ("pass", "not a question"))
+        self.assertEqual(_evaluations(log), [])
+
+    def test_carrying_on_is_capped_per_session_per_day(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Do the next item", "why": "listed"})
+        old = time.time() - 3600   # outside the ten-minute loop window, inside the day
+        events = [{"at": old - i, "hash": "h%d" % i, "action": "continue", "summary": "x"}
+                  for i in range(delegate.MAX_CONTINUES_PER_DAY)]
+        Path(a.home, "answer-state.json").write_text(json.dumps({"claude-code:own-3": {"events": events}}))
+        r = self._stop(a, "own-3", "Finished part one. Next steps: part two.")
+        self.assertEqual((r["action"], r["reason"]), ("pass", "continue cap reached for today"), r)
+
+    def test_zuubas_own_workers_go_to_the_manager_not_the_evaluator(self):
+        a, _tg, log = self._world({"action": "answer", "answer": "x", "why": "y"})
+        Path(a.home, "workers.json").write_text(json.dumps(
+            {"demo-w-7-fix": {"session_id": "wrk-7", "driver": "claude-code"}}))
+        r = a.run("answer", "--provider", "claude-code", "--event", "dialog", "--session-id", "wrk-7",
+                  "--title", "demo-w-7-fix", "--text", "Should I split the module?", "--wait-seconds", "0").json
+        self.assertEqual((r["action"], r["reason"]), ("pass", "internal Zuuba session"))
+        self.assertEqual(_evaluations(log), [])
+
+    def test_an_owner_at_the_machine_is_never_held_or_messaged(self):
+        a, tg, _log = self._world({"action": "escalate", "summary": "Change the billing tier?",
+                                   "options": ["Yes", "No"], "recommendation": "No"}, idle="2")
+        started = time.monotonic()
+        r = a.run("answer", "--provider", "antigravity", "--event", "dialog", "--session-id", "here-1",
+                  "--title", "Billing", "--text", "Change the billing tier?", "--wait-seconds", "120").json
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((r["action"], r["reason"]), ("pass", "owner is at this machine"), r)
+        self.assertEqual(a.run("delegate", "status").json["open_escalations"], [])
+        self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
+
+    def test_auto_at_the_keyboard_costs_no_evaluation(self):
+        a, _tg, log = self._world({"action": "continue", "answer": "Open the PR", "why": "listed"},
+                                  idle="2", mode="auto")
+        r = self._stop(a, "kb-1", "Done. Next steps: open the PR.", task="Fix it and open a PR")
+        self.assertEqual(r["action"], "pass", r)
+        self.assertEqual(_evaluations(log), [])
+
+    def test_on_carries_on_at_the_keyboard_too(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Open the PR", "why": "listed"}, idle="2")
+        r = self._stop(a, "kb-2", "Done. Next steps: open the PR.", task="Fix it and open a PR")
+        self.assertEqual((r["action"], r["decision"]), ("answer", "continue"), r)
+
+    def test_a_dialog_with_nothing_to_decide_is_escalated_not_left_open(self):
+        a, tg, _log = self._world({"action": "pass"})
+        r = a.run("answer", "--provider", "antigravity", "--event", "dialog", "--session-id", "dlg-1",
+                  "--title", "Dialog", "--text", "Pick a colour?", "--wait-seconds", "0").json
+        self.assertTrue(r.get("escalated"), r)
+        self.assertTrue([m for m in tg.messages if "<b>Question - Dialog</b>" in m.get("text", "")])
+
+    def test_carry_on_on_a_dialog_is_an_answer(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Use cards", "why": "recommended"})
+        r = a.run("answer", "--provider", "claude-code", "--event", "dialog", "--session-id", "dlg-2",
+                  "--title", "Layout", "--text", "Cards or table? I recommend cards.", "--wait-seconds", "0").json
+        self.assertEqual((r["action"], r["decision"]), ("answer", "answer"), r)
+        self.assertIn("answering for the owner", r["text"])
+
+    def test_the_daily_cap_counts_carry_ons_beyond_the_last_twenty_events(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Do the next item", "why": "listed"})
+        old = time.time() - 3600
+        events = [{"at": old - i, "hash": "c%d" % i, "action": "continue", "summary": "x"}
+                  for i in range(delegate.MAX_CONTINUES_PER_DAY)]
+        events += [{"at": old + 60 + i, "hash": "p%d" % i, "action": "pass", "summary": ""} for i in range(25)]
+        Path(a.home, "answer-state.json").write_text(json.dumps({"claude-code:own-4": {"events": events}}))
+        # The first turn end is refused at the cap and recorded, which rewrites the stored history;
+        # the carry-ons must survive that rewrite for the second to be refused too.
+        first = self._stop(a, "own-4", "Finished part zero. Next steps: part one.")
+        self.assertEqual(first["reason"], "continue cap reached for today", first)
+        r = self._stop(a, "own-4", "Finished part one. Next steps: part two.")
+        self.assertEqual((r["action"], r["reason"]), ("pass", "continue cap reached for today"), r)
+
+    def test_a_turn_end_at_the_loop_cap_passes_instead_of_messaging_the_owner(self):
+        a, tg, _log = self._world({"action": "continue", "answer": "Next item", "why": "listed"})
+        for i in range(delegate.MAX_CONSECUTIVE_ANSWERS):
+            self.assertEqual(self._stop(a, "own-5", "Part %d done. Next steps: more." % i)["decision"], "continue")
+        r = self._stop(a, "own-5", "Part 9 done. Next steps: more.")
+        self.assertEqual((r["action"], r.get("escalated")), ("pass", None), r)
+        self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
+
+    def test_sessions_say_whether_zuuba_may_decide_here(self):
+        a, _tg, _log = self._world({"action": "pass"})
+        self.assertTrue(a.run("sessions", "--local").json["delegate_active"])
+        a.run("delegate", "off")
+        self.assertFalse(a.run("sessions", "--local").json["delegate_active"])
+
+    def test_every_tools_hook_sends_the_sessions_task(self):
+        a, _tg, log = self._world({"action": "pass"})
+        env = dict(a.env, ZUUBA_HOOK_WAIT_SECONDS="0")
+        task = "Fix the login redirect and open a pull request"
+        tdir = Path(a.dir, "transcripts-task")
+        tdir.mkdir()
+        cases = {
+            "drivers/claude-code/hooks/answer_hook.py": (
+                [{"type": "user", "message": {"role": "user", "content": task}}],
+                lambda t: {"hook_event_name": "Stop", "session_id": "t-cc", "cwd": a.repo, "stop_hook_active": False,
+                           "transcript_path": t, "last_assistant_message": "Done. Next steps: open the PR."}),
+            "drivers/codex/hooks/answer_hook.py": (   # the rollout's own shape: instructions first, as input_text
+                [{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "# AGENTS.md instructions for the project\n\nRun the checks."}]}},
+                 {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                     {"type": "input_text", "text": "<environment_context>cwd</environment_context>"}]}},
+                 {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                     {"type": "input_text", "text": task}]}}],
+                lambda t: {"hook_event_name": "Stop", "session_id": "t-cx", "cwd": a.repo, "stop_hook_active": False,
+                           "transcript_path": t, "last_assistant_message": "Done. Next steps: open the PR."}),
+            "drivers/antigravity/hooks/answer_hook.py": (
+                [{"type": "USER_INPUT", "content": task},
+                 {"type": "PLANNER_RESPONSE", "content": "Done. Next steps: open the PR."}],
+                lambda t: {"hookEventName": "Stop", "conversationId": "t-agy", "cwd": a.repo,
+                           "transcriptPath": t, "continuationActive": False}),
+        }
+        for n, (hook, (rows, event)) in enumerate(cases.items()):
+            tpath = tdir / ("t%d.jsonl" % n)
+            tpath.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            before = len(_evaluations(log))
+            p = subprocess.run([sys.executable, os.path.join(k.ROOT, hook)], input=json.dumps(event(str(tpath))),
+                               env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, (hook, p.stderr))
+            evals = _evaluations(log)
+            self.assertEqual(len(evals), before + 1, hook)
+            self.assertIn(task, evals[-1]["argv"][-1], hook)
+
+    def test_the_decision_bar_takes_clear_recommendations_and_keeps_hard_stops(self):
+        w = World(self, **{"monitoring.always_ask": ["payroll correctness"]})
+        a = stand_ins(w.machine("maca"))
+        log = os.path.join(a.dir, "eval.log")
+        _make_eval_stub(os.path.join(a.bin, "claude"), {"action": "pass"}, log_path=log, tool_kind="claude")
+        a.run("delegate", "on")
+        a.run("answer", "--provider", "claude-code", "--event", "dialog", "--session-id", "bar-1",
+              "--title", "Layout", "--text", "Cards or a table? I recommend cards.", "--wait-seconds", "0")
+        prompt = _evaluations(log)[-1]["argv"][-1]
+        self.assertIn("payroll correctness", prompt)
+        self.assertIn("Take the session's recommendation", prompt)
+        self.assertNotIn("In doubt, escalate", prompt)
+
+
+class AnswerRequestTiming(unittest.TestCase):
+    """What one request does when the owner moves or time runs short, read in-process."""
+
+    def _request(self, mode, decision, idle_after_eval, wait_seconds=0, hook_limit=None):
+        from types import SimpleNamespace
+        from unittest import mock
+        idle = [3600.0]
+        sent, holds = [], []
+
+        def evaluate(*_a, **_k):
+            idle[0] = idle_after_eval
+            return dict(decision)
+
+        ctx = SimpleNamespace(mach=SimpleNamespace(idle_seconds=lambda: idle[0]), name="maca", chat_dir="",
+                              chat=SimpleNamespace(send=lambda text, *_a: sent.append(text) or {}))
+        patches = [
+            mock.patch.object(delegate, "is_internal_session", lambda *_a: False),
+            mock.patch.object(delegate, "load_state", lambda *_a, **_k: {"mode": mode, "idle_minutes": 5}),
+            mock.patch.object(delegate, "is_active", lambda *_a: (True, "test", idle[0])),
+            mock.patch.object(delegate, "_check_loop_guard", lambda *_a: None),
+            mock.patch.object(delegate, "continues_today", lambda *_a: 0),
+            mock.patch.object(delegate, "_record_answer_event", lambda *_a: None),
+            mock.patch.object(delegate, "_register_escalation", lambda *_a: {"id": "q1"}),
+            mock.patch.object(delegate, "_owner_id", lambda *_a: "owner"),
+            mock.patch.object(delegate, "_in_quiet_hours", lambda *_a: True),
+            mock.patch.object(delegate.timing, "progress_updates_enabled", lambda *_a: False),
+            mock.patch.object(delegate, "_wait_for_owner_reply", lambda _c, _e, _m, hold: holds.append(hold) or (None, False)),
+            mock.patch.object(delegate, "evaluate_question", evaluate),
+            mock.patch.object(delegate.spend, "budget_report", lambda *_a: {"dispatch_allowed": True}),
+        ]
+        if hook_limit is not None:
+            patches.append(mock.patch.object(delegate, "HOOK_LIMIT_SECONDS", hook_limit))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        r = delegate.answer_hook_request(ctx, "claude-code", "stop", "s1", "T", "/x",
+                                         {"text": "Done. Next steps: open the PR."}, wait_seconds=wait_seconds)
+        return r, sent, holds
+
+    def test_auto_lets_go_when_the_owner_returns_during_the_evaluation(self):
+        r, _sent, _holds = self._request("auto", {"action": "continue", "answer": "Open the PR", "why": "x"}, 2.0)
+        self.assertEqual((r["action"], r.get("reason")), ("pass", "owner is at this machine"), r)
+
+    def test_on_acts_when_the_owner_returns_during_the_evaluation(self):
+        r, _sent, _holds = self._request("on", {"action": "continue", "answer": "Open the PR", "why": "x"}, 2.0)
+        self.assertEqual((r["action"], r["decision"]), ("answer", "continue"), r)
+
+    def test_the_hold_and_its_promise_stay_inside_the_hooks_limit(self):
+        r, sent, holds = self._request("on", {"action": "escalate", "summary": "Which plan?"}, 3600.0,
+                                       wait_seconds=1800, hook_limit=400)
+        self.assertTrue(r.get("escalated"), r)
+        self.assertLessEqual(holds[0], 400 - delegate.CHECKIN_MARGIN_SECONDS)
+        self.assertIn("within 5 min", sent[0])
 
 
 class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):

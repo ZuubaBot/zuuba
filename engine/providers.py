@@ -14,7 +14,9 @@ Zero AI tool names live here: every driver name is validated against the
 shipped AI tool drivers on disk.
 """
 
+import copy
 import datetime as dt
+import time
 
 import shared
 import spend
@@ -35,13 +37,30 @@ def _clean_state(raw):
     return {"override": override, "cooldowns": dict(cooldowns)}
 
 
-def load_state(ctx):
-    """Read shared provider state from origin, falling back to the local cache
-    when origin cannot be reached (e.g. offline or isolated tests)."""
+# One read of the code host per command: `status` alone used to read it twenty times.
+_CACHE = {}
+CACHE_SECONDS = 20
+
+
+def load_state(ctx, local=False):
+    """Read shared provider state from origin (refreshing this machine's mirror),
+    falling back to the mirror when origin cannot be reached. `local` reads only
+    the mirror: for hooks, which must never wait on the network. The watcher
+    refreshes the mirror on every pass."""
+    if local:
+        return _clean_state(read_json(_local_path(ctx)))
+    key = ctx.checkout
+    hit = _CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+        return copy.deepcopy(hit[1])
     try:
         _, data = shared.read(ctx)
         if isinstance(data, dict) and "providers" in data:
-            return _clean_state(data["providers"])
+            st = _clean_state(data["providers"])
+            _CACHE[key] = (time.monotonic(), copy.deepcopy(st))
+            if st != _clean_state(read_json(_local_path(ctx))):
+                write_json(_local_path(ctx), st)
+            return st
     except RuntimeError:
         pass
     return _clean_state(read_json(_local_path(ctx)))
@@ -63,6 +82,7 @@ def _save_state(ctx, mutate):
         mutate(st)
         result["state"] = st
     write_json(_local_path(ctx), result["state"])
+    _CACHE.pop(ctx.checkout, None)
     return result["state"]
 
 
@@ -148,6 +168,27 @@ def spend_by_driver(ctx):
     return totals
 
 
+QUOTA_TEXT_MAX = 300
+
+
+def quota_in_final(driver, session_id, text):
+    """Did this session's turn end on the provider's usage limit?
+
+    A driver that can read the provider's own error record says so
+    (`session_quota`; None when it cannot find the record). Otherwise only a short final message that is itself a
+    limit notice counts: a report that mentions a 429 or a rate limit it fixed
+    is work, not an outage."""
+    if session_id and hasattr(driver, "session_quota"):
+        try:
+            known = driver.session_quota(session_id)
+        except (OSError, RuntimeError, ValueError):
+            known = None
+        if known is not None:
+            return bool(known)
+    text = str(text or "").strip()
+    return bool(text) and len(text) <= QUOTA_TEXT_MAX and bool(driver.is_quota_error(text))
+
+
 def settings_for(ctx, kind, driver_name):
     """{model, effort, advisor} for `kind` on `driver_name`. Uses the project's
     profile entry when `driver_name` matches the job's configured driver, and
@@ -179,14 +220,15 @@ def candidate_drivers(ctx, kind, explicit_driver=None, state=None):
     return order
 
 
-def pick_candidates(ctx, kind, explicit_driver=None):
+def pick_candidates(ctx, kind, explicit_driver=None, local=False, state=None):
     """(eligible_drivers, skipped_reasons) for spawning `kind` right now.
 
     An explicit `--driver` bypasses cooldown and per-driver caps so a direct
     user order is never silently overridden; automatic selection skips
     cooled-down or per-driver-capped providers and records why each was skipped.
+    `local` reads only this machine's mirror of the shared state.
     """
-    st = load_state(ctx)
+    st = state if state is not None else load_state(ctx, local=local)
     candidates = candidate_drivers(ctx, kind, explicit_driver=explicit_driver, state=st)
     if explicit_driver:
         return candidates, []
@@ -214,7 +256,7 @@ def status_view(ctx, state=None):
     used = spend_by_driver(ctx) if caps else {}
     effective = {}
     for kind in JOBS:
-        eligible, _skipped = pick_candidates(ctx, kind)
+        eligible, _skipped = pick_candidates(ctx, kind, state=st)
         effective[kind] = eligible[0] if eligible else None
     return {
         "ok": True,

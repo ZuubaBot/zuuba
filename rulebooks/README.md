@@ -91,7 +91,7 @@ How the guards work is in `guards/README.md`.
 
 Playbooks point at these. A copy keeps all of them.
 
-**Workflow:** "Which track a change takes" · "When a change needs its own reviewer" · "How big a change may be" · "Who reviews and who merges" · "What QA signs off" · "Briefing a helper" · "Which kind of job does what" · "Proving a test" · "Commits and pushes" · "Several sessions at once" · "Worktrees" · "Reading before you write" · "Deciding and asking" · "Waiting on a long command" · "One home per rule"
+**Workflow:** "Which track a change takes" · "When a change needs its own reviewer" · "How big a change may be" · "Who reviews and who merges" · "What QA signs off" · "Briefing a helper" · "Which kind of job does what" · "Spending tokens well" · "Proving a test" · "Commits and pushes" · "Several sessions at once" · "Worktrees" · "Reading before you write" · "Deciding and asking" · "Waiting on a long command" · "One home per rule"
 
 **Testing:** "The three runs" · "What you run while building" · "What never runs on one change" · "Why whole suites, not picked tests" · "A red you did not expect" · "Conventions" · "The project's own test map"
 

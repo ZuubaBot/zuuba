@@ -32,6 +32,7 @@ import uuid
 import delegate
 import refs
 import manager_inbox
+import providers
 import session_inventory
 import session_monitor
 import workers
@@ -365,9 +366,11 @@ def watch_once(ctx, dry_run=False):
             notify(ctx, "Zuuba: " + ctx.profile_problem[:300] + " The last valid profile stays in force.", lease)
         cfg["profile_problem_told"] = ctx.profile_problem
     if not dry_run:
-        # Refresh local delegation mirror and consume any cross-machine owner replies.
+        # Refresh local delegation and provider mirrors (hooks read only these)
+        # and consume any cross-machine owner replies.
         try:
             delegate.sync_state(ctx)
+            providers.load_state(ctx)
             delivered = delegate.service_remote_inbox(ctx)
             if delivered:
                 result["replies_delivered"] = delivered
@@ -383,7 +386,8 @@ def watch_once(ctx, dry_run=False):
             checkin_data.update(session_inventory.checkin_payload(ctx))
         except (OSError, RuntimeError):
             checkin_data["sessions_unavailable"] = [{"provider": "all", "source": "inventory"}]
-    result["checked_in"] = refs.check_in(root, ref_safe(me), checkin_data)
+    # A dry run changes nothing anywhere, this machine's check-in included.
+    result["checked_in"] = False if dry_run else refs.check_in(root, ref_safe(me), checkin_data)
     # What this machine last confirmed, for the offline fence above.
     cfg.update(last_lease_ok=now.isoformat(), last_holder_me=holder_me)
     if not dry_run:

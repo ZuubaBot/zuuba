@@ -539,6 +539,18 @@ class Restart(unittest.TestCase):
         self.assertEqual(a.at(plus(4), "restart", "--dry-run").json["message"], "No Zuuba is running; would start one")
 
 
+class DryRunWritesNothing(unittest.TestCase):
+    def test_a_dry_watch_leaves_this_machines_check_in_alone(self):
+        w = World(self)
+        a = w.machine("maca")
+        a.at(T0)
+        before = w.ref("refs/zuuba/checkin/maca")
+        self.assertIsNotNone(before)
+        r = a.at(plus(1), "watch", "--dry-run")
+        self.assertFalse(r.json["checked_in"])
+        self.assertEqual(w.ref("refs/zuuba/checkin/maca"), before)
+
+
 class StopWorker(unittest.TestCase):
     def test_a_worker_is_stopped_by_name_else_by_id_and_only_a_worker(self):
         w = World(self)
