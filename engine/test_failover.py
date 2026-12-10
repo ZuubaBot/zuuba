@@ -434,6 +434,13 @@ class Install(unittest.TestCase):
         told = b.at(plus(3)).json                                             # the twin checked in since macb did
         self.assertEqual((told["action"], told.get("twin")), ("stand-by", True), told)
         self.assertIn("notified", told)
+        # macb rewrites its check-in between passes (an escalation opened, a reply delivered): the mark stays.
+        refresh = ("import sys; sys.path.insert(0, %r); import context, delegate; "
+                   "delegate._refresh_checkin(context.Context())" % k.ENGINE)
+        p = subprocess.run([sys.executable, "-c", refresh], cwd=b.repo, env=dict(b.env, ZUUBA_TEST_NOW=plus(3.5)),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(w.ref("refs/zuuba/checkin/macb").get("twin_told"))
         other = twin.at(plus(4)).json
         self.assertTrue(other.get("twin"))                                    # the twin sees it the other way round...
         self.assertNotIn("notified", other)                                   # ...and stays quiet: macb said so

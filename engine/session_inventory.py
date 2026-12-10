@@ -75,6 +75,19 @@ def observations(ctx):
     return sessions, unavailable
 
 
+def twin_told(ctx):
+    """Whether this install told the owner of another install under its name,
+    seen within the takeover time (failover.twin_watch). Every check-in it
+    writes says so, so the other install, reading it, stays quiet."""
+    try:
+        twin = ctx.state().get("twin")
+    except (AttributeError, OSError, TypeError):
+        return False
+    if not isinstance(twin, dict) or twin.get("name") != orders.ref_name(getattr(ctx, "name", "")):
+        return False
+    return _age_s(twin.get("seen_at"), now_utc()) < getattr(ctx, "stale_s", 900)
+
+
 def checkin_payload(ctx):
     """Compact, read-only session metadata safe for a machine's own check-in ref.
 
@@ -100,6 +113,8 @@ def checkin_payload(ctx):
     }
     if len(rows) > MAX_PEER_SESSIONS:
         payload["sessions_truncated"] = len(rows) - MAX_PEER_SESSIONS
+    if twin_told(ctx):
+        payload["twin_told"] = True
     try:
         import delegate
         escs = delegate.open_escalations_metadata(ctx)

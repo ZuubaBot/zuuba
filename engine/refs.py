@@ -87,10 +87,11 @@ def write(root, ref, parent, data):
 
 
 def _holds(root, ref, sha, timeout=None):
-    """Does origin's `ref` hold `sha`? None when origin gave no answer."""
+    """Does origin's `ref` hold `sha`? None when origin gave no answer, or the
+    look could not start."""
     try:
         q = _origin(["git", "-C", root, "ls-remote", "origin", ref], timeout)
-    except RuntimeError:
+    except (RuntimeError, OSError):
         return None
     if q.returncode != 0:
         return None

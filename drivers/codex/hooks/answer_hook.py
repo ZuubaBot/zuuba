@@ -85,9 +85,11 @@ def _last_assistant_text(transcript_path):
 
 
 def _head_lines(transcript_path):
-    """A rollout's rows from the top, passing over `compacted` rows unread: a
-    sub-agent thread opens with one that holds an earlier history, often
-    larger than the window, and its own task comes after it."""
+    """A rollout's rows from the top, passing over `compacted` rows unread: one
+    holds a whole earlier history, often larger than the head read, and is
+    never what the person typed. Only sub-agent records were seen to open with
+    one, and main() reads no task from those (_is_subagent), so this guards
+    _read_task itself, for a rollout that might."""
     lines, kept, seen = [], 0, 0
     with open(transcript_path, "rb") as fh:
         while kept < HEAD_BYTES and seen < SCAN_BYTES:

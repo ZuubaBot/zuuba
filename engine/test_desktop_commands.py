@@ -188,6 +188,26 @@ class OwnerCommand(unittest.TestCase):
             self.assertIn("No command was sent", self.request("session stop Remote bug"))
             self.assertEqual(len(self.sent()), 1)
 
+    def test_a_push_that_ran_but_whose_landing_check_could_not_start_may_have_been_sent(self):
+        import subprocess
+        refs, orders = desktop_commands.orders.refs, desktop_commands.orders
+
+        def origin(args, timeout, env=None):
+            if "ls-remote" in args:
+                raise OSError(11, "Resource temporarily unavailable")              # the look cannot start
+            return subprocess.CompletedProcess(args, 1, "", "connection reset")   # the push ran and exited 1
+        peers, _origin_stubs = self.remote()
+        lease = {"holder": "host", "holder_install": "i-host", "term": 2}
+        with peers, patch.object(refs, "_origin", origin), patch.object(refs, "make_value", lambda root, d: "abc"), \
+                patch.object(refs, "read", return_value=("l1", lease)), \
+                patch.object(orders, "_install_of", return_value="i-peer"), \
+                patch.object(orders, "read_orders", return_value=(None, {}, True)):
+            with self.assertRaises(orders.MaybeSent):
+                orders.post(self.ctx, "peer-a", "load", {})
+            said = self.request("session stop Remote bug")
+        self.assertIn("may have been sent", said)
+        self.assertEqual(self.sent(), [("peer-a", "Remote bug", "stop")])
+
     def test_a_command_with_too_little_time_left_before_the_next_watch_is_not_sent(self):
         refs = desktop_commands.orders.refs
         peers, origin = self.remote()

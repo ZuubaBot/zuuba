@@ -418,14 +418,14 @@ class CodexRolloutTask(unittest.TestCase):
         return {"timestamp": T0, "type": "response_item",
                 "payload": {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}}
 
-    def test_a_sub_agent_thread_that_opens_with_a_large_compacted_history_still_gives_its_task(self):
-        # A real sub-agent rollout's shape: its meta, the earlier history compacted into one row far
-        # larger than the head read (up to about 1.4 MB), then the thread's own rows.
+    def test_a_rollout_that_opens_with_a_large_compacted_history_still_gives_its_task(self):
+        # An earlier history compacted into one row far larger than the head read (up to about 1.4 MB seen),
+        # then the thread's own rows. Only sub-agent records were seen to open so, and the hook reads no task
+        # from those (#22): this holds _read_task itself to it.
         task = "Check the migration against the schema and report what differs"
         earlier = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "An earlier task"}]}
         rows = [
-            {"timestamp": T0, "type": "session_meta", "payload": {
-                "id": "t2", "source": {"subagent": {"parent_thread_id": "t1"}}, "subagent_history_start_ordinal": 5}},
+            {"timestamp": T0, "type": "session_meta", "payload": {"id": "t2", "source": "cli"}},
             {"timestamp": T0, "ordinal": 1, "type": "compacted", "payload": {
                 "message": "", "window_id": "w1", "replacement_history": [earlier] + [
                     {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "x" * 1000}]}
@@ -1370,11 +1370,11 @@ class SealedOwnerReplies(unittest.TestCase):
 
     def test_a_push_that_exits_1_then_cannot_check_its_landing_may_have_landed(self):
         raised = self.push_then_check_cannot_start("exit 1").get("raised", "")
-        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+        self.assertTrue(raised.startswith("Unconfirmed"), raised)                          # never NotSent
 
     def test_a_push_that_timed_out_then_cannot_check_its_landing_may_have_landed(self):
         raised = self.push_then_check_cannot_start("timeout").get("raised", "")
-        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+        self.assertTrue(raised.startswith("Unconfirmed"), raised)                          # never NotSent
 
     def test_a_push_that_exits_1_then_gets_no_answer_on_its_landing_may_have_landed(self):
         def call(args, timeout, env=None):

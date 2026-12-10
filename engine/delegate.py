@@ -694,9 +694,7 @@ def _write_inbox(ctx, k, machine, expected, replies):
         return refs.write_inbox(ctx.checkout, _ref_safe(machine), expected, sha, timeout)
     except refs.NotSent:   # the push did not start: nothing was sent
         raise
-    except refs.Unconfirmed as why:   # no answer, or failed and its landing could not be checked
-        raise MayHaveLanded(str(why)[:200] or type(why).__name__)
-    except Exception as why:   # anything else once the push began: its helper outlives git, so it can still land
+    except Exception as why:   # the push began (refs.Unconfirmed among it): its helper outlives git, so it can still land
         raise MayHaveLanded(str(why)[:200] or type(why).__name__)
 
 
