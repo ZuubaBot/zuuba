@@ -71,28 +71,49 @@ def _last_planner_text(transcript_path):
     return ""
 
 
-def _read_latest(transcript_path):
-    """The last thing the person typed, so the decision sees an order given after the first message."""
+# What Zuuba itself told the session (the replies in engine/delegate.py): never the person's words.
+ZUUBA_REPLIES = ("Zuuba, for the owner:", "Zuuba, answering for the owner:")
+
+
+def _owner_words(row):
+    """What the person typed in one transcript row, or "" (never Zuuba's own reply)."""
+    if not isinstance(row, dict) or row.get("type") != "USER_INPUT" or not isinstance(row.get("content"), str):
+        return ""
+    text = row["content"].strip()
+    return "" if text.startswith(ZUUBA_REPLIES) else text
+
+
+def _tail_owner_words(transcript_path, owner_words):
+    """The last owner row's words, reading back from the end in widening windows until one is found."""
     if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
         return ""
-    try:
-        with open(transcript_path, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, fh.tell() - 262_144))
-            lines = fh.read().decode("utf-8", errors="replace").splitlines()
-    except OSError:
-        return ""
-    latest = ""
-    for line in lines:
+    for size in (262_144, 2_097_152, 8_388_608):
         try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and row.get("type") == "USER_INPUT":
-            content = row.get("content")
-            if isinstance(content, str) and content.strip():
-                latest = content.strip()
-    return latest[:1500]
+            with open(transcript_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                end = fh.tell()
+                fh.seek(max(0, end - size))
+                lines = fh.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return ""
+        if end > size:
+            lines = lines[1:]   # the first line is cut
+        latest = ""
+        for line in lines:
+            try:
+                text = owner_words(json.loads(line))
+            except ValueError:
+                continue
+            if text:
+                latest = text
+        if latest or end <= size:
+            return latest[:1500]
+    return ""
+
+
+def _read_latest(transcript_path):
+    """The last thing the person typed, so the decision sees an order given after the first message."""
+    return _tail_owner_words(transcript_path, _owner_words)
 
 
 def _read_task(transcript_path):
