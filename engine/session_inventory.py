@@ -11,8 +11,12 @@ MAX_PEER_SESSIONS = 30
 MAX_PEER_UNAVAILABLE = 10
 
 
-def _clean_title(text, limit=120):
+def clean_title(text, limit=120):
+    """A session's title as a check-in carries it: one line, at most `limit` characters."""
     return str(text or "").replace("\r", " ").replace("\n", " ").strip()[:limit] or "Untitled"
+
+
+_clean_title = clean_title
 
 
 def _age_s(at, now):

@@ -11,16 +11,24 @@ posts what waits there under "pending", so the manager reads it without a
 round trip. No session passes messages between machines, so no AI tool has to
 be up, or able to reach the other machine, for an order to get there.
 
-Trust: only the lease holder's own install posts. The watcher carries an order
-out only while the lease it reads still names the machine, the install and
-the term that posted it, and only within EXPIRY_S of the order being posted;
-anything else is answered as refused. The ids it takes are written to
-orders.json in Zuuba's home before each one runs, so an order never runs
-twice, even when the watcher stops between running it and taking it off the ref.
+What is on these refs is ciphertext only (seal.py), sealed with a key derived
+from the chat channel's secret: each of the owner's machines saved it at
+`zuuba up`, and it never goes to the code host. Whoever holds that secret can
+write an order; on top of that, the watcher carries one out only while the
+lease it reads still names the machine, install and term that posted it, only
+when the order names this machine's own install, and only within EXPIRY_S of
+its posting. A document that does not open is never carried out or answered:
+it is logged once and left until the next write replaces it. A machine without
+the secret neither posts nor serves.
 
-What crosses on these refs: the order's own fields, a brief (it is on the
-ledger item already), a resume message, the owner's session command, and the
-engine's answers, each capped. Never a transcript or a local path.
+The ids the watcher takes are written to orders.json in Zuuba's home before
+each order runs, so an order never runs twice, even when the watcher stops
+between running it and taking it off the ref.
+
+Sealed, an answer keeps the text the manager needs (a waiting session's
+question), but never a local path, at any depth. The refs keep no history,
+but a commit taken off one may still be fetched by its id from a code host
+that keeps unreachable commits: sealing is what protects those too.
 """
 
 import datetime as dt
@@ -34,6 +42,7 @@ import sys
 import time
 
 import refs
+import seal
 from base import fail, now_utc, out, read_json
 
 OPS = ("spawn", "load", "pending", "ack", "resume", "stop", "desktop")
@@ -49,12 +58,19 @@ MAX_ANSWER = 32 * 1024      # one answer, as posted
 MAX_SNAPSHOT = 48 * 1024    # what waits on a machine, as posted
 POLL_S = 5                  # how often `remote` looks for its answer
 LISTEN_S = 15               # how often a listening watcher looks for new orders
+MIN_ORDER_S = 30            # no order is started with less time than this before the watcher must be done
 DESKTOP_WAIT_S = 45         # how long the owner's session command waits for the other machine
 KEEP_S = 6 * 3600           # how long a taken id, or an unconfirmed session command, is remembered
-ENGINE_TIMEOUT_S = 300
+ENGINE_TIMEOUT_S = 120      # the longest one engine command may run for an order
 ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zuuba.py")
 ORDER_ID = re.compile(r"^[a-z0-9]{1,24}$")
 ACK_PAIR = re.compile(r"^[A-Za-z0-9][^\s=]*=\S+$")
+# Where this machine keeps things: never in an answer, at any depth.
+PATH_KEYS = frozenset(("cwd", "brief", "path", "paths", "checkout", "home", "tree", "trees", "worktree", "worktrees",
+                       "merge_tree"))
+# Values handed back exactly as they are (an ack, a session's title): never rewritten.
+EXACT_KEYS = frozenset(("id", "key", "name", "session_id", "short_id"))
+_LOCAL_PATH = re.compile(r"(?<![\w:/.~])~?/[^\s'\"`,;()<>\[\]{}]*/[^\s'\"`,;()<>\[\]{}]*")
 
 
 def ref_name(machine):
@@ -79,6 +95,62 @@ def _private_write(path, data):
     os.replace(tmp, path)
 
 
+def time_left(ctx):
+    """Seconds before this watch must be done (cmd_watch sets `listen_until`),
+    or None when nothing is waiting on it."""
+    until = getattr(ctx, "listen_until", None)
+    return None if until is None else until - time.monotonic()
+
+
+# --- the seal ---------------------------------------------------------------------
+
+def key(ctx):
+    """This project's sealing key on this machine, or None when the machine
+    holds no chat channel secret."""
+    try:
+        shared = ctx.chat.shared_key(ctx.chat_dir)
+    except (OSError, RuntimeError):
+        return None
+    return seal.project_key(shared, ctx.slug) if shared else None
+
+
+def no_key(ctx):
+    return ("the chat channel's secret is missing on %s, and what machines send each other is sealed with it: "
+            "run zuuba up there" % ctx.name)
+
+
+def _unseal(k, ref, doc):
+    """(data, opened): an absent ref opens as empty."""
+    if doc is None:
+        return {}, True
+    try:
+        return seal.unseal(k, ref, doc), True
+    except seal.Unopened:
+        return {}, False
+
+
+def read_orders(ctx, k, machine):
+    """(sha, data, opened) of one machine's orders ref. Raises RuntimeError."""
+    sha, doc = refs.read_orders(ctx.checkout, ref_name(machine))
+    return (sha,) + _unseal(k, refs.ORDERS_PREFIX + ref_name(machine), doc)
+
+
+def read_results(ctx, k, machine):
+    """(sha, data, opened) of one machine's results ref. Raises RuntimeError."""
+    sha, doc = refs.read_results(ctx.checkout, ref_name(machine))
+    return (sha,) + _unseal(k, refs.RESULTS_PREFIX + ref_name(machine), doc)
+
+
+def _write_orders(ctx, k, machine, expected, data):
+    return refs.write_orders(ctx.checkout, ref_name(machine), expected,
+                             seal.seal(k, refs.ORDERS_PREFIX + ref_name(machine), data))
+
+
+def _write_results(ctx, k, machine, expected, data):
+    return refs.write_results(ctx.checkout, ref_name(machine), expected,
+                              seal.seal(k, refs.RESULTS_PREFIX + ref_name(machine), data))
+
+
 def holds_lease(ctx, lease):
     """Is this install the one the lease names? Only it may give orders."""
     mine = ctx.state().get("install_id")
@@ -92,6 +164,16 @@ def find_result(data, oid):
     return None
 
 
+def _install_of(ctx, machine):
+    """The install that checked in as `machine` most recently, within the takeover time."""
+    now, best = now_utc(), None
+    for row in refs.fetch_checkins(ctx.checkout):
+        age = _age_s(row.get("at"), now)
+        if row.get("host") == machine and age < ctx.stale_s and (best is None or age < best[0]):
+            best = (age, row.get("install_id"))
+    return best[1] if best else None
+
+
 # --- the machine in charge: posting, and reading the answer ---------------------------
 
 def post(ctx, machine, op, args):
@@ -99,59 +181,83 @@ def post(ctx, machine, op, args):
     "error"}. Raises RuntimeError when origin can't be reached."""
     if op not in OPS:
         return {"ok": False, "error": "%s is not an order a machine takes (%s)" % (op, ", ".join(OPS))}
+    k = key(ctx)
+    if not k:
+        return {"ok": False, "error": no_key(ctx)}
     _, lease = refs.read(ctx.checkout, refs.LEASE)
     if not holds_lease(ctx, lease):
         return {"ok": False, "error": "only the machine running Zuuba gives orders to another machine, and %s does "
                                       "not (the lease is with %s)" % (ctx.name, (lease or {}).get("holder") or "nobody")}
+    to_install = _install_of(ctx, machine)
+    if not to_install:
+        return {"ok": False, "error": "%s has not checked in within %d min under an install of its own, so nothing "
+                                      "there would take the order (its watcher is not running, or runs an older "
+                                      "Zuuba: zuuba up there)" % (machine, ctx.stale_s // 60)}
     now = now_utc()
     order = {"id": "o" + secrets.token_hex(4), "op": op, "args": args, "from": ctx.name,
-             "install": lease["holder_install"], "term": lease.get("term"), "at": now.isoformat()}
+             "install": lease["holder_install"], "term": lease.get("term"), "at": now.isoformat(),
+             "to": machine, "to_install": to_install}
     if len(json.dumps(order).encode("utf-8")) > MAX_BRIEF + MAX_TEXT:
         return {"ok": False, "error": "the order is too large to send to another machine"}
-    name = ref_name(machine)
     for _attempt in range(5):
-        sha, data = refs.read_orders(ctx.checkout, name)
-        waiting = [o for o in (data or {}).get("orders") or []
-                   if isinstance(o, dict) and _age_s(o.get("at"), now) < EXPIRY_S]
+        sha, data, _opened = read_orders(ctx, k, machine)   # one that does not open is replaced
+        waiting = [o for o in data.get("orders") or [] if isinstance(o, dict) and _age_s(o.get("at"), now) < EXPIRY_S]
         if len(waiting) >= MAX_ORDERS:
             return {"ok": False, "error": "%d orders already wait on %s and none has been taken: its watcher is not "
                                           "running (zuuba up there starts it)" % (len(waiting), machine)}
-        if refs.write_orders(ctx.checkout, name, sha, {"orders": waiting + [order]}):
+        if _write_orders(ctx, k, machine, sha, {"orders": waiting + [order]}):
             return {"ok": True, "id": order["id"], "machine": machine, "op": op}
     return {"ok": False, "error": "the orders for %s kept changing while posting; try again" % machine}
 
 
 def wait_result(ctx, machine, oid, wait_s):
     """The answer to order `oid` once `machine` posts it, looking every POLL_S
-    seconds for up to `wait_s`; None when it has not come by then."""
+    seconds for up to `wait_s` (never past the time this watch has left);
+    None when it has not come by then."""
+    k = key(ctx)
+    left = time_left(ctx)
+    if left is not None:
+        wait_s = min(wait_s, left - 5)
+    if not k or wait_s <= 0:
+        return None
     ref = refs.RESULTS_PREFIX + ref_name(machine)
-    deadline = time.monotonic() + max(0, wait_s)
+    deadline = time.monotonic() + wait_s
     seen = None
     while True:
-        left = deadline - time.monotonic()
-        if left <= 0:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return None
-        time.sleep(min(POLL_S, left))
+        time.sleep(min(POLL_S, remaining))
         try:
             sha = refs.peek(ctx.checkout, ref)
             if sha and sha != seen:
                 seen = sha
-                hit = find_result(refs.read_results(ctx.checkout, ref_name(machine))[1], oid)
+                hit = find_result(read_results(ctx, k, machine)[1], oid)
                 if hit:
                     return hit
         except RuntimeError:
             continue   # origin did not answer this time: look again
 
 
+def _unreadable(ctx, machine):
+    return ("what %s posted does not open with this project's key (sealed with another chat channel secret, or "
+            "not by Zuuba): it was left alone" % machine)
+
+
 def result_of(ctx, machine, oid):
     """An answer posted earlier, or why there is none."""
-    _, data = refs.read_results(ctx.checkout, ref_name(machine))
+    k = key(ctx)
+    if not k:
+        return {"ok": False, "id": oid, "machine": machine, "error": no_key(ctx)}
+    _, data, opened = read_results(ctx, k, machine)
     hit = find_result(data, oid)
     if hit:
         return dict(hit, machine=machine)
-    _, waiting = refs.read_orders(ctx.checkout, ref_name(machine))
-    if any(isinstance(o, dict) and o.get("id") == oid for o in (waiting or {}).get("orders") or []):
+    _, waiting, _opened = read_orders(ctx, k, machine)
+    if any(isinstance(o, dict) and o.get("id") == oid for o in waiting.get("orders") or []):
         return {"ok": True, "queued": True, "id": oid, "machine": machine, "note": "%s has not taken it yet" % machine}
+    if not opened:
+        return {"ok": False, "id": oid, "machine": machine, "error": _unreadable(ctx, machine)}
     return {"ok": False, "id": oid, "machine": machine,
             "error": "no answer for %s on %s: answers are kept for its last %d orders, and an order not taken within "
                      "%d min is dropped" % (oid, machine, MAX_RESULTS, EXPIRY_S // 60)}
@@ -159,9 +265,14 @@ def result_of(ctx, machine, oid):
 
 def cached_pending(ctx, machine, checked_in_s):
     """What waits on `machine` as its watcher last posted it, with no order sent."""
-    _, data = refs.read_results(ctx.checkout, ref_name(machine))
-    snap = (data or {}).get("pending")
     found = {"ok": True, "machine": machine, "cached": True, "checked_in_s": checked_in_s}
+    k = key(ctx)
+    if not k:
+        return dict(found, ok=False, error=no_key(ctx))
+    _, data, opened = read_results(ctx, k, machine)
+    if not opened:
+        return dict(found, ok=False, error=_unreadable(ctx, machine))
+    snap = data.get("pending")
     if not isinstance(snap, dict):
         return dict(found, waiting=[], at=None,
                     note="%s has posted nothing yet: zuuba remote %s pending asks it directly" % (machine, machine))
@@ -197,6 +308,9 @@ def confirmed_controls(ctx):
     sent = read_json(path)
     if not sent:
         return []
+    k = key(ctx)
+    if not k:
+        return ["The answers other machines sent back cannot be read here: " + no_key(ctx) + "."]
     now, lines, keep, posted = now_utc(), [], {}, {}
     for oid, rec in sent.items():
         if not isinstance(rec, dict) or _age_s(rec.get("at"), now) >= KEEP_S:
@@ -204,14 +318,16 @@ def confirmed_controls(ctx):
         machine = str(rec.get("machine"))
         if machine not in posted:
             try:
-                posted[machine] = refs.read_results(ctx.checkout, ref_name(machine))[1] or {}
+                posted[machine] = (read_results(ctx, k, machine)[1], read_orders(ctx, k, machine)[1])
             except RuntimeError:
                 posted[machine] = None
-        hit = find_result(posted[machine], oid) if posted[machine] is not None else None
+        hit = find_result(posted[machine][0], oid) if posted[machine] else None
+        waiting = posted[machine] and any(isinstance(o, dict) and o.get("id") == oid
+                                          for o in posted[machine][1].get("orders") or [])
         if hit:
             lines.append(describe_control(machine, hit))
-        elif posted[machine] is not None and _age_s(rec.get("at"), now) >= EXPIRY_S + FUTURE_S:
-            lines.append('%s never took your %s for "%s", so nothing was done there: its watcher is not running.'
+        elif posted[machine] and not waiting and _age_s(rec.get("at"), now) >= EXPIRY_S + FUTURE_S:
+            lines.append('%s never answered your %s for "%s": no answer was found, so check that session there.'
                          % (machine, rec.get("action"), rec.get("title")))
         else:
             keep[oid] = rec
@@ -229,40 +345,59 @@ def refusal(order, lease, now):
     if order.get("op") not in OPS:
         return "%r is not an order a machine takes" % order.get("op")
     if not lease or not lease.get("holder_install"):
-        return "no machine holds the lease under an install of its own, so no machine may give orders"
+        return ("no machine holds the lease under an install of its own yet (right after a handoff): send it again "
+                "once the machine running Zuuba has renewed the lease")
     if (order.get("from"), order.get("term")) != (lease.get("holder"), lease.get("term")):
-        return "it came from %s (term %s), which does not run Zuuba now (%s does, term %s)" % (
-            order.get("from"), order.get("term"), lease.get("holder"), lease.get("term"))
+        return ("it came from %s (term %s), which does not run Zuuba now (%s does, term %s): the machine running "
+                "Zuuba may send it again" % (order.get("from"), order.get("term"), lease.get("holder"), lease.get("term")))
     if order.get("install") != lease.get("holder_install"):
         return "it came from an install of %s other than the one that holds the lease" % order.get("from")
     age = _age_s(order.get("at"), now)
     if age >= EXPIRY_S or age < -FUTURE_S:
-        return "it was posted at %s; an order is taken within %d min or not at all" % (order.get("at"), EXPIRY_S // 60)
+        return ("it was posted at %s; an order is taken within %d min or not at all: send it again if it is still "
+                "wanted" % (order.get("at"), EXPIRY_S // 60))
     return None
 
 
 def _book(ctx):
-    """This machine's record of the orders it has taken, by id, and of the last
-    snapshot of waiting sessions it posted."""
+    """This machine's record of the orders it has taken, by id, of the last
+    snapshot of waiting sessions it posted, and of the last document it could not open."""
     book = read_json(ctx.path("orders.json"))
     now = now_utc()
     done = {oid: rec for oid, rec in (book.get("done") or {}).items()
             if isinstance(rec, dict) and _age_s(rec.get("at"), now) < KEEP_S}
-    return {"done": done, "pending_digest": book.get("pending_digest")}
+    return {"done": done, "pending_digest": book.get("pending_digest"), "unopened": book.get("unopened")}
 
 
 def _save_book(ctx, book):
     _private_write(ctx.path("orders.json"), book)
 
 
+def _left_unopened(ctx, ref, sha):
+    """Log a document that does not open, once for each one."""
+    book = _book(ctx)
+    if book.get("unopened") == sha:
+        return
+    import failover   # it imports this module: imported here, not at the top
+
+    failover.log_watch(ctx, {"at": now_utc().isoformat(), "unopened": ref, "sha": sha,
+                             "note": "left alone: it is not sealed with this project's key"})
+    book["unopened"] = sha
+    _save_book(ctx, book)
+
+
 def _engine(ctx, *argv):
-    """Run one engine command here, as the watcher's own subprocess: its JSON answer."""
+    """Run one engine command here, as the watcher's own subprocess: its JSON
+    answer. It never runs past the time this watch has left."""
+    timeout = ENGINE_TIMEOUT_S
+    left = time_left(ctx)
+    if left is not None:
+        timeout = max(1, min(timeout, int(left) - 5))
     try:
         p = subprocess.run([sys.executable, ENGINE, "--checkout", ctx.checkout] + list(argv), cwd=ctx.checkout,
-                           env=dict(os.environ, ZUUBA_HOME=ctx.home), capture_output=True, text=True,
-                           timeout=ENGINE_TIMEOUT_S)
+                           env=dict(os.environ, ZUUBA_HOME=ctx.home), capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "zuuba %s gave no answer within %d s" % (argv[0], ENGINE_TIMEOUT_S)}
+        return {"ok": False, "error": "zuuba %s gave no answer within %d s" % (argv[0], timeout)}
     try:
         answer = json.loads(p.stdout)
     except ValueError:
@@ -347,13 +482,20 @@ def execute(ctx, order):
     return {"ok": False, "error": "%r is not an order a machine takes" % (op,)}
 
 
-def _no_paths(answer):
-    """An answer without this machine's local paths in it."""
-    answer = {k: v for k, v in answer.items() if k not in ("cwd", "brief")}
-    if isinstance(answer.get("waiting"), list):
-        answer["waiting"] = [{k: v for k, v in row.items() if k != "cwd"} if isinstance(row, dict) else row
-                             for row in answer["waiting"]]
-    return answer
+def _scrub(text):
+    """A local path in text, cut to its last part: `/Users/me/repo/app.py` becomes `.../app.py`."""
+    return _LOCAL_PATH.sub(lambda m: ".../" + m.group(0).rstrip("/").rsplit("/", 1)[-1], text)
+
+
+def _no_paths(value, key=None):
+    """An answer without this machine's local paths in it, at any depth."""
+    if isinstance(value, dict):
+        return {k: _no_paths(v, k) for k, v in value.items() if k not in PATH_KEYS}
+    if isinstance(value, list):
+        return [_no_paths(v, key) for v in value]
+    if isinstance(value, str) and key not in EXACT_KEYS:
+        return _scrub(value)
+    return value
 
 
 def _size(value):
@@ -393,12 +535,11 @@ def _result(order, answer, refused=None):
     return row
 
 
-def _publish(ctx, me, new, pending=None):
+def _publish(ctx, k, me, new, pending=None):
     """Post answers (and a snapshot of what waits here) on this machine's results ref."""
     ids = {row["id"] for row in new}
     for _attempt in range(5):
-        sha, data = refs.read_results(ctx.checkout, me)
-        data = data or {}
+        sha, data, _opened = read_results(ctx, k, me)   # one that does not open is replaced
         old = [row for row in data.get("results") or [] if isinstance(row, dict)]
         if pending is None and all(row in old for row in new):
             return True   # already there: an earlier pass posted them
@@ -406,20 +547,20 @@ def _publish(ctx, me, new, pending=None):
         snap = pending if pending is not None else data.get("pending")
         if snap is not None:
             value["pending"] = snap
-        if refs.write_results(ctx.checkout, me, sha, value):
+        if _write_results(ctx, k, me, sha, value):
             return True
     return False
 
 
-def _remove(ctx, me, ids):
+def _remove(ctx, k, me, ids):
     """Take the orders answered (and anything that is not an order) off this machine's orders ref."""
     for _attempt in range(5):
-        sha, data = refs.read_orders(ctx.checkout, me)
-        orders = (data or {}).get("orders") or []
+        sha, data, opened = read_orders(ctx, k, me)
+        orders = data.get("orders") or []
         kept = [o for o in orders if isinstance(o, dict) and isinstance(o.get("id"), str) and o["id"] not in ids]
-        if len(kept) == len(orders):
+        if opened and len(kept) == len(orders):
             return True
-        if refs.write_orders(ctx.checkout, me, sha, {"orders": kept}):
+        if _write_orders(ctx, k, me, sha, {"orders": kept}):
             return True
     return False
 
@@ -429,41 +570,62 @@ def _summary(results):
             for r in results]
 
 
+def _execute(ctx, order):
+    try:
+        return execute(ctx, order)
+    except Exception as error:   # whatever went wrong is this order's answer, never the end of the watch pass
+        return {"ok": False, "error": "%s failed on %s: %s" % (order.get("op"), ctx.name, error)}
+
+
 def service(ctx, lease=None):
     """Carry out the orders waiting for this machine, each at most once, and
     post their answers. `lease` is the one this pass read (read here when
     None). Returns {"ok", "taken": [{"id", "op", "ok"}]}; never raises."""
     try:
         return _service(ctx, lease)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        return {"ok": False, "error": str(error)[:200]}
+    except Exception as error:   # it runs inside the watch pass: nothing in it may stop the pass
+        return {"ok": False, "error": _scrub(str(error))[:200]}
 
 
 def _service(ctx, lease):
     me = ref_name(ctx.name)
-    _, data = refs.read_orders(ctx.checkout, me)
-    orders = (data or {}).get("orders") or []
+    k = key(ctx)
+    if not k:
+        if refs.peek(ctx.checkout, refs.ORDERS_PREFIX + me) is None:
+            return {"ok": True, "taken": []}
+        return {"ok": False, "error": no_key(ctx)}
+    sha, data, opened = read_orders(ctx, k, me)
+    if not opened:
+        _left_unopened(ctx, refs.ORDERS_PREFIX + me, sha)
+        return {"ok": True, "taken": [], "unopened": True}
+    orders = data.get("orders") or []
     if not orders:
         return {"ok": True, "taken": []}
     if lease is None:
         _, lease = refs.read(ctx.checkout, refs.LEASE)
+    mine = ctx.state().get("install_id")
     now = now_utc()
     book = _book(ctx)
-    done, results, answered = book["done"], [], set()
+    done, results, answered, deferred = book["done"], [], set(), False
     for order in orders:
         if not isinstance(order, dict) or not isinstance(order.get("id"), str):
             continue   # nothing to answer it by: taken off the ref below
+        if not mine or order.get("to_install") != mine:
+            continue   # for another install under this machine's name: left for it
         oid = order["id"]
-        answered.add(oid)
         rec = done.get(oid)
         if rec is None:
             why = refusal(order, lease, now)
             if why:
                 result = _result(order, {"ok": False, "error": "refused: " + why}, refused=why)
             else:
+                left = time_left(ctx)
+                if left is not None and left < MIN_ORDER_S:
+                    deferred = True   # too close to the end of this watch: the next one takes it
+                    continue
                 done[oid] = {"at": now.isoformat(), "result": None}
                 _save_book(ctx, book)   # before it runs: a watcher stopped mid-way never runs it again
-                result = _result(order, execute(ctx, order))
+                result = _result(order, _execute(ctx, order))
             done[oid] = {"at": now.isoformat(), "result": result}
             _save_book(ctx, book)
         elif rec.get("result") is None:
@@ -473,16 +635,24 @@ def _service(ctx, lease):
             _save_book(ctx, book)
         else:
             result = rec["result"]
+        answered.add(oid)
         results.append(result)
-    if results and not _publish(ctx, me, results):
-        return {"ok": False, "error": "could not post the answers; the next pass posts them", "taken": _summary(results)}
-    _remove(ctx, me, answered)
-    return {"ok": True, "taken": _summary(results)}
+    found = {"ok": True, "taken": _summary(results)}
+    if deferred:
+        found["deferred"] = True
+    if results and not _publish(ctx, k, me, results):
+        return dict(found, ok=False, error="could not post the answers; the next pass posts them")
+    if answered:
+        _remove(ctx, k, me, answered)
+    return found
 
 
 def publish_pending(ctx):
     """Post what waits on this machine (`pending --peek`: marks nothing seen)
     when it differs from what was posted last. Says what it did."""
+    k = key(ctx)
+    if not k:
+        return "no key"
     answer = _engine(ctx, "pending", "--peek")
     if not answer.get("ok"):
         return "unavailable"
@@ -491,8 +661,9 @@ def publish_pending(ctx):
     book = _book(ctx)
     if book.get("pending_digest") == digest:
         return "unchanged"
-    if not _publish(ctx, ref_name(ctx.name), [], pending=dict(snap, at=now_utc().isoformat())):
+    if not _publish(ctx, k, ref_name(ctx.name), [], pending=dict(snap, at=now_utc().isoformat())):
         return "not posted"
+    book = _book(ctx)
     book["pending_digest"] = digest
     _save_book(ctx, book)
     return "posted"
@@ -504,27 +675,26 @@ def stand_by(ctx, lease):
     found = {"orders": service(ctx, lease)}
     try:
         found["pending_snapshot"] = publish_pending(ctx)
-    except (OSError, RuntimeError, subprocess.SubprocessError):
+    except Exception:   # it runs inside the watch pass: nothing in it may stop the pass
         found["pending_snapshot"] = "unavailable"
     return found
 
 
 class Listener:
     """A machine that stands by, between scheduled passes: one cheap look at
-    its orders ref every LISTEN_S, and a pass of service() only when the ref
-    has moved since the last look."""
+    its orders ref every LISTEN_S, outside the watch lock, and a pass of
+    service() under the lock only when the ref has moved since the last pass
+    that succeeded. It starts having seen nothing, so an order posted just
+    after the watch's own pass is never taken for one already served."""
 
     def __init__(self, ctx):
         self.ctx, self.ref = ctx, refs.ORDERS_PREFIX + ref_name(ctx.name)
+        self.sha = None
         self.next_at = time.monotonic() + LISTEN_S
-        try:
-            self.sha = refs.peek(ctx.checkout, self.ref)
-        except RuntimeError:
-            self.sha = None
 
-    def tick(self):
-        """Call with the watch lock held. What service() did, or None when it
-        was not due or nothing moved. Never raises."""
+    def moved(self):
+        """Without the watch lock: the orders ref's commit when a look is due and
+        it has moved since the last pass that succeeded, else None. Never raises."""
         if time.monotonic() < self.next_at:
             return None
         self.next_at = time.monotonic() + LISTEN_S
@@ -532,10 +702,15 @@ class Listener:
             sha = refs.peek(self.ctx.checkout, self.ref)
         except RuntimeError:
             return None
-        if sha == self.sha:
-            return None
-        self.sha = sha
-        return service(self.ctx) if sha else None
+        return sha if sha and sha != self.sha else None
+
+    def serve(self, sha):
+        """With the watch lock held: a pass of service(), and `sha` remembered
+        only when it succeeded, so a failed pass is tried again at the next look."""
+        done = service(self.ctx)
+        if done.get("ok") and not done.get("deferred"):
+            self.sha = sha
+        return done
 
 
 # --- `zuuba remote` ---------------------------------------------------------------
@@ -548,6 +723,11 @@ def _cli_args(ctx, args):
         if len(words) != 1:
             fail("%s takes %s" % (op, what), 2)
         return words[0]
+
+    def text(value, what):
+        if len(value.encode("utf-8")) > MAX_TEXT:
+            fail("%s is longer than the %d KB one order may carry" % (what, MAX_TEXT // 1024), 2)
+        return value
     if op == "spawn":
         name = one("the worker's name")
         if not ctx.worker_re.match(name):
@@ -574,11 +754,11 @@ def _cli_args(ctx, args):
         name = one("the worker's name")
         if not args.message:
             fail("--message is what to tell it", 2)
-        return {"name": name, "message": args.message}
+        return {"name": name, "message": text(args.message, "--message")}
     if op == "stop":
         return {"name": one("the worker's name")}
-    text = " ".join(words) if words else sys.stdin.read()   # desktop: the owner's own message
-    return {"text": text.strip()}
+    command = (" ".join(words) if words else sys.stdin.read()).strip()   # desktop: the owner's own message
+    return {"text": text(command, "the session command")}
 
 
 def cmd_remote(ctx, args):

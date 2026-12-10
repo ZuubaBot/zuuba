@@ -6,13 +6,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import desktop_commands
+import seal
+
+SHARED = b"s" * 32
 
 
 class OwnerCommand(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        self.ctx = SimpleNamespace(name="host", checkout=home.name,
+        self.ctx = SimpleNamespace(name="host", checkout=home.name, slug="demo", chat_dir=home.name,
+                                   chat=SimpleNamespace(shared_key=lambda _state_dir: SHARED),
                                    path=lambda *parts: "/".join((home.name,) + parts))
         self.driver = Mock()
         self.driver.desktop_actions.return_value = ["send", "stop"]
@@ -124,7 +128,10 @@ class OwnerCommand(unittest.TestCase):
             # Unanswered in time: queued, and the next progress says what peer-a answered, once.
             wait.return_value = None
             self.assertIn("Sent to peer-a. Its watcher has not confirmed yet", self.request("session stop Remote bug"))
-            with patch.object(orders.refs, "read_results", return_value=("sha", {"results": [dict(answered, id="o1")]})):
+            ref = "refs/zuuba/results/peer-a"
+            sealed = seal.seal(seal.project_key(SHARED, "demo"), ref, {"results": [answered]})
+            with patch.object(orders.refs, "read_results", return_value=("sha", sealed)), \
+                    patch.object(orders.refs, "read_orders", return_value=(None, None)):
                 self.assertIn("peer-a: Stopped.", self.request("session progress"))
                 self.assertNotIn("peer-a: Stopped.", self.request("session progress"))
 
@@ -144,3 +151,38 @@ class OwnerCommand(unittest.TestCase):
             offline_prog = self.request("session progress")
             self.assertIn("No matching open desktop", offline_prog)
             self.assertIn("Could not check other machines.", offline_prog)
+
+    def test_a_title_open_here_and_on_another_machine_is_refused_as_ambiguous(self):
+        peers = [{"machine": "peer-a", "age_s": 5, "unavailable": [],
+                  "sessions": [{"name": "My design", "provider": "tool", "state": "working", "source": "desktop"}]}]
+        with patch.object(desktop_commands.session_inventory, "peer_snapshots", return_value=(peers, False)), \
+                patch.object(desktop_commands.orders, "post") as post:
+            for text in ("session stop My design", "session send My design\nGo on."):
+                refusal = self.request(text)
+                self.assertIn("multiple open sessions (on host, peer-a)", refusal)
+                self.assertIn("No command was sent", refusal)
+            post.assert_not_called()
+        self.driver.desktop_control.assert_not_called()
+
+    def test_a_long_title_is_found_on_another_machine_and_sent_exactly_as_typed(self):
+        title = "Refactor the onboarding flow " * 6          # longer than a check-in keeps
+        peers = [{"machine": "peer-a", "age_s": 5, "unavailable": [],
+                  "sessions": [{"name": title.strip()[:120], "provider": "tool", "state": "working",
+                                "source": "desktop"}]}]
+        answered = {"id": "o1", "op": "desktop", "ok": True, "answer": {"ok": True, "reply": "Stopped."}}
+        with patch.object(desktop_commands.session_inventory, "peer_snapshots", return_value=(peers, False)), \
+                patch.object(desktop_commands.orders, "post", return_value={"ok": True, "id": "o1"}) as post, \
+                patch.object(desktop_commands.orders, "wait_result", return_value=answered):
+            self.observations.return_value = ([], [])
+            self.assertEqual(self.request("session stop " + title.strip()), "peer-a: Stopped.")
+            post.assert_called_once_with(self.ctx, "peer-a", "desktop", {"text": "session stop " + title.strip()})
+            # An instruction too long to send is refused here.
+            post.reset_mock()
+            self.assertIn("longer than the 8 KB", self.request("session send %s\n%s" % (title.strip(), "x" * 9000)))
+            post.assert_not_called()
+        # On that machine, the full title it has matches what the owner typed, and so does the cut one.
+        self.observations.return_value = ([("tool", self.driver, "desktop", dict(self.row, name=title.strip()))], [])
+        for typed in (title.strip(), title.strip()[:120]):
+            self.driver.desktop_control.reset_mock()
+            self.request("session stop " + typed, forward=False)
+            self.driver.desktop_control.assert_called_once()

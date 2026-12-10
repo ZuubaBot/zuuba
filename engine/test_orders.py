@@ -1,61 +1,103 @@
 """Orders between machines: the machine running the manager posts, the other
 machine's watcher carries them out.
 
-The contract: only the lease holder's own install posts, and only to another
-machine that checked in; the watcher refuses an order whose sender, install or
-term no longer match the lease, or that is over 15 minutes old; each order runs
-at most once, even when the watcher stops before taking it off the ref; at most
-20 orders wait and 20 answers are kept; `remote` waits for the answer or says
-the order is queued; each stand-by pass posts what waits there, without a local
-path, and `remote ... pending --cached` reads it with no order sent.
+The contract: what is on the orders and results refs is sealed with a key made
+from the chat channel's secret, so it is ciphertext only, and a document that
+does not open is never carried out or answered; a machine without the secret
+neither posts nor serves; only the lease holder's own install posts, and only
+to another machine that checked in, naming that machine's install; the watcher
+refuses an order whose sender, install or term no longer match the lease, or
+that is over 15 minutes old, and leaves alone one for another install under its
+name; each order runs at most once, even when the watcher stops before taking
+it off the ref; at most 20 orders wait and 20 answers are kept; no answer
+carries a local path, at any depth; `remote` waits for the answer or says the
+order is queued; each stand-by pass posts what waits there, and `remote ...
+pending --cached` reads it with no order sent; between passes the listener
+looks without the watch lock, retries a pass that failed, and never runs an
+order past the time the watch has left.
 
 Machines are clones of one bare origin (testkit.World); ZUUBA_TEST_NOW moves the clock.
 
   python3 -m unittest discover -s engine -p 'test_*.py'
 """
 
+import fcntl
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import context  # noqa: E402
+import failover  # noqa: E402
+import orders  # noqa: E402
+import seal  # noqa: E402
 import testkit as k  # noqa: E402
 from testkit import T0, World, git, plus  # noqa: E402
 
 ORDERS, RESULTS = "refs/zuuba/orders/macb", "refs/zuuba/results/macb"
+TOKEN = "123:abc"
 
 
 def said(uuid, text):
     return {"type": "assistant", "uuid": uuid, "message": {"content": [{"type": "text", "text": text}]}}
 
 
+def give_secret(box, token=TOKEN):
+    """The chat channel's secret, as `zuuba up` saves it on each of the owner's machines."""
+    os.makedirs(os.path.join(box.dir, "telegram"), exist_ok=True)
+    with open(os.path.join(box.dir, "telegram", ".env"), "w") as fh:
+        fh.write("TELEGRAM_BOT_TOKEN=%s\n" % token)
+
+
+def project_key(token=TOKEN):
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, ".env"), "w") as fh:
+            fh.write("TELEGRAM_BOT_TOKEN=%s\n" % token)
+        return seal.project_key(context.load_driver("telegram", "chat_channel").shared_key(d), "demo")
+
+
+def opened(w, ref, token=TOKEN):
+    """What a ref holds, opened with the owner's key (None when the ref does not exist)."""
+    doc = w.ref(ref)
+    return None if doc is None else seal.unseal(project_key(token), ref, doc)
+
+
 def pair(case, **changes):
-    """maca runs the manager; macb stands by and has checked in."""
+    """maca runs the manager; macb stands by and has checked in. Both hold the chat channel's secret."""
     w = World(case, **changes)
     a, b = w.machine("maca"), w.machine("macb")
+    give_secret(a)
+    give_secret(b)
     a.at(T0)
     b.at(plus(1))
     return w, a, b
 
 
-def order(w, oid, op, args, at, **changes):
-    """An order as the lease holder posts it, with `changes` made to it."""
+def order(w, b, oid, op, args, at, **changes):
+    """An order as the lease holder posts it for macb, with `changes` made to it."""
     lease = w.lease()
     return dict({"id": oid, "op": op, "args": args, "from": lease["holder"], "install": lease["holder_install"],
-                 "term": lease["term"], "at": at}, **changes)
+                 "term": lease["term"], "at": at, "to": "macb", "to_install": b.state()["install_id"]}, **changes)
 
 
-def put_orders(box, rows):
-    """Write macb's orders ref directly, compare-and-swap like any writer."""
+def put_doc(box, ref, doc):
+    """Write a ref's document directly, compare-and-swap like any writer."""
     r = subprocess.run([sys.executable, "-c", "\n".join([
         "import json, sys; sys.path.insert(0, sys.argv[1]); import refs",
-        "sha, _ = refs.read_orders(sys.argv[2], 'macb')",
-        "assert refs.write_orders(sys.argv[2], 'macb', sha, json.loads(sys.argv[3]))"]),
-        k.ENGINE, box.repo, json.dumps({"orders": rows})], env=box.env, capture_output=True, text=True)
+        "sha, _ = refs.read_swapped(sys.argv[2], sys.argv[3])",
+        "assert refs.swap(sys.argv[2], sys.argv[3], sha, json.loads(sys.argv[4]))"]),
+        k.ENGINE, box.repo, ref, json.dumps(doc)], env=box.env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def put_orders(box, rows, token=TOKEN):
+    put_doc(box, ORDERS, seal.seal(project_key(token), ORDERS, {"orders": rows}))
 
 
 def origin_sha(w, ref):
@@ -64,6 +106,11 @@ def origin_sha(w, ref):
 
 def started(box, name):
     return [c for c in box.bg_calls() if c[c.index("--name") + 1] == name]
+
+
+def watch_log(box):
+    with open(os.path.join(box.home, "watch.log")) as fh:
+        return [json.loads(line) for line in fh if line.strip()]
 
 
 class Post(unittest.TestCase):
@@ -79,6 +126,80 @@ class Post(unittest.TestCase):
         self.assertRegex(absent.json["error"], "macc has not checked in within 15 min.*Machines that have: macb")
         self.assertIsNone(w.ref("refs/zuuba/orders/macc"))
 
+    def test_a_machine_without_the_chat_channel_secret_neither_posts_nor_serves(self):
+        w, a, b = pair(self)
+        os.remove(os.path.join(a.dir, "telegram", ".env"))
+        blind = a.at(plus(2), "remote", "macb", "load", "--wait", "0")
+        self.assertFalse(blind.json["ok"], blind)
+        self.assertRegex(blind.json["error"], "chat channel's secret is missing on maca.*zuuba up there")
+        self.assertIsNone(w.ref(ORDERS))
+        give_secret(a)
+        a.at(plus(2), "remote", "macb", "spawn", "demo-w-4-k", "--brief", a.brief(), "--wait", "0")
+        os.remove(os.path.join(b.dir, "telegram", ".env"))
+        sb = b.at(plus(3))
+        self.assertEqual(sb.json["action"], "stand-by", sb)
+        self.assertFalse(sb.json["orders"]["ok"])
+        self.assertRegex(sb.json["orders"]["error"], "chat channel's secret is missing on macb")
+        self.assertEqual(sb.json["pending_snapshot"], "no key")
+        self.assertEqual(started(b, "demo-w-4-k"), [])
+        self.assertEqual(len(opened(w, ORDERS)["orders"]), 1)                        # left for when it has one
+
+
+class Sealed(unittest.TestCase):
+    def test_what_crosses_is_ciphertext_and_opens_only_with_the_owners_key(self):
+        w, a, b = pair(self)
+        a.at(plus(2), "remote", "macb", "spawn", "demo-w-6-s", "--brief", a.brief(), "--wait", "0")
+        b.set_sessions([k.session("mine-b1", sessionId="b1", status="idle", kind="interactive", cwd=b.repo)])
+        b.transcript("b1", [said("k1", "Follow-ups: one.")])
+        raw_orders = json.dumps(w.ref(ORDERS))
+        self.assertEqual(sorted(w.ref(ORDERS)), ["sealed", "v"])
+        for secret in ("do the thing", "demo-w-6-s", "maca", a.state()["install_id"]):
+            self.assertNotIn(secret, raw_orders)
+        self.assertEqual(opened(w, ORDERS)["orders"][0]["args"]["brief"], "do the thing\n")
+        b.at(plus(3))
+        raw_results = json.dumps(w.ref(RESULTS))
+        for secret in ("Follow-ups", "spawned", "demo-w-6-s"):
+            self.assertNotIn(secret, raw_results)
+        self.assertEqual(opened(w, RESULTS)["pending"]["waiting"][0]["ask"]["text"], "Follow-ups: one.")
+        with self.assertRaises(seal.Unopened):
+            opened(w, RESULTS, token="999:other")                                   # another bot's secret
+        with self.assertRaises(seal.Unopened):                                       # copied to another ref
+            seal.unseal(project_key(), "refs/zuuba/results/macc", w.ref(RESULTS))
+
+    def test_a_sealed_document_changed_on_the_way_does_not_open(self):
+        key, ref = project_key(), ORDERS
+        doc = seal.seal(key, ref, {"name": "aaaa"})
+        raw = bytearray(__import__("base64").b64decode(doc["sealed"]))
+        plain = json.dumps({"ref": ref, "data": {"name": "aaaa"}}, sort_keys=True)
+        raw[seal.NONCE + plain.index("aaaa")] ^= 1                    # still valid text once decrypted: "`aaa"
+        changed = dict(doc, sealed=__import__("base64").b64encode(bytes(raw)).decode("ascii"))
+        with self.assertRaisesRegex(seal.Unopened, "changed"):
+            seal.unseal(key, ref, changed)
+        self.assertEqual(seal.unseal(key, ref, doc), {"name": "aaaa"})
+
+    def test_a_forged_or_unsealed_order_is_never_carried_out_or_answered_and_is_logged_once(self):
+        w, a, b = pair(self)
+        forged = order(w, b, "oforged1", "spawn", {"name": "demo-w-9-f", "brief": "x"}, plus(2))
+        for doc in ({"orders": [forged]},                                                    # plain text
+                    seal.seal(project_key("999:other"), ORDERS, {"orders": [forged]})):     # another secret
+            put_doc(a, ORDERS, doc)
+            for when in (plus(3), plus(4)):
+                sb = b.at(when)
+                self.assertEqual(sb.json["orders"], {"ok": True, "taken": [], "unopened": True}, sb)
+            self.assertEqual(started(b, "demo-w-9-f"), [])
+            self.assertIsNone(find(opened(w, RESULTS), "oforged1"))
+        logged = [e for e in watch_log(b) if e.get("unopened")]
+        self.assertEqual([e["unopened"] for e in logged], [ORDERS, ORDERS])            # once for each document
+        # The next real order replaces what did not open.
+        oid = a.at(plus(5), "remote", "macb", "spawn", "demo-w-9-g", "--brief", a.brief(), "--wait", "0").json["id"]
+        self.assertEqual([o["id"] for o in opened(w, ORDERS)["orders"]], [oid])
+        b.at(plus(6))
+        self.assertEqual(len(started(b, "demo-w-9-g")), 1)
+
+
+def find(data, oid):
+    return orders.find_result(data, oid)
+
 
 class CarryOut(unittest.TestCase):
     def test_a_spawn_runs_once_even_when_the_watcher_stops_before_taking_it_off_the_ref(self):
@@ -86,9 +207,10 @@ class CarryOut(unittest.TestCase):
         posted = a.at(plus(2), "remote", "macb", "spawn", "demo-w-7-x", "--brief", a.brief(), "--wait", "0")
         self.assertTrue(posted.json["queued"], posted)
         oid = posted.json["id"]
-        waiting = w.ref(ORDERS)["orders"]
-        self.assertEqual([(o["id"], o["op"], o["from"], o["term"], o["install"]) for o in waiting],
-                         [(oid, "spawn", "maca", 1, a.state()["install_id"])])
+        waiting = opened(w, ORDERS)["orders"]
+        self.assertEqual([(o["id"], o["op"], o["from"], o["term"], o["install"], o["to"], o["to_install"])
+                          for o in waiting],
+                         [(oid, "spawn", "maca", 1, a.state()["install_id"], "macb", b.state()["install_id"])])
         self.assertEqual(waiting[0]["args"]["brief"], "do the thing\n")
         with_order = origin_sha(w, ORDERS)
 
@@ -96,7 +218,7 @@ class CarryOut(unittest.TestCase):
         self.assertEqual(sb.json["action"], "stand-by", sb)
         self.assertEqual(sb.json["orders"]["taken"], [{"id": oid, "op": "spawn", "ok": True}])
         self.assertIn("demo-w-7-x", b.names())
-        self.assertEqual(w.ref(ORDERS)["orders"], [])
+        self.assertEqual(opened(w, ORDERS)["orders"], [])
         got = a.at(plus(3), "remote", "macb", "result", oid)
         self.assertTrue(got.json["ok"], got)
         self.assertTrue(got.json["answer"]["spawned"])
@@ -110,8 +232,8 @@ class CarryOut(unittest.TestCase):
         again = b.at(plus(4))
         self.assertEqual(again.json["orders"]["taken"], [{"id": oid, "op": "spawn", "ok": True}])
         self.assertEqual(len(started(b, "demo-w-7-x")), 1)                           # never twice
-        self.assertEqual(w.ref(ORDERS)["orders"], [])
-        # The refs keep no history: a brief taken off the list is gone from what anyone can fetch.
+        self.assertEqual(opened(w, ORDERS)["orders"], [])
+        # The refs keep no history.
         self.assertEqual(git(w.root, "--git-dir", w.origin, "rev-list", "--count", ORDERS), "1")
         self.assertEqual(git(w.root, "--git-dir", w.origin, "rev-list", "--count", RESULTS), "1")
 
@@ -123,7 +245,7 @@ class CarryOut(unittest.TestCase):
         sb = b.at(plus(3))
         self.assertEqual(sb.json["orders"]["taken"], [{"id": oid, "op": "spawn", "ok": False}], sb)
         self.assertEqual(started(b, "demo-w-8-y"), [])
-        answer = w.ref(RESULTS)["results"][-1]["answer"]
+        answer = opened(w, RESULTS)["results"][-1]["answer"]
         self.assertRegex(answer["error"], "macb stopped while carrying this out.*check before ordering it again")
 
     def test_stop_ack_and_a_session_command_run_through_the_engine_there(self):
@@ -134,11 +256,26 @@ class CarryOut(unittest.TestCase):
         desk = a.at(plus(2), "remote", "macb", "desktop", "session", "stop", "Nothing", "here", "--wait", "0").json["id"]
         b.at(plus(3))
         self.assertEqual(b.names(), [])
-        answers = {r["id"]: r for r in w.ref(RESULTS)["results"]}
+        answers = {r["id"]: r for r in opened(w, RESULTS)["results"]}
         self.assertTrue(answers[stop]["answer"]["stopped"])
         self.assertEqual(answers[ack]["answer"]["acked"], 1)
         self.assertEqual(b.state("seen.json"), {"b1": "k1"})
         self.assertEqual(answers[desk]["answer"]["reply"], "No open desktop session has that exact title on macb.")
+
+    def test_a_load_answer_carries_no_local_path_at_any_depth(self):
+        w, a, b = pair(self)
+        tree = os.path.join(b.repo, ".worktrees", "w1")
+        b.set_sessions([k.session("demo-w-5-p", sessionId="p5", status="working", cwd=tree)])
+        oid = a.at(plus(2), "remote", "macb", "load", "--wait", "0").json["id"]
+        b.at(plus(3))
+        answer = find(opened(w, RESULTS), oid)["answer"]
+        self.assertEqual([wk["name"] for wk in answer["load"]["workers"]], ["demo-w-5-p"])
+        self.assertNotIn("cwd", answer["load"]["workers"][0])
+        self.assertNotIn(b.dir, json.dumps(opened(w, RESULTS)))
+        # Text that names a path keeps only its last part.
+        cut = orders.fit({"ok": False, "error": 'File "%s/engine/zuuba.py", line 3: see https://x.org/a/b' % b.dir},
+                         orders.MAX_ANSWER)
+        self.assertEqual(cut["error"], 'File ".../zuuba.py", line 3: see https://x.org/a/b')
 
     def test_an_order_from_a_machine_that_no_longer_holds_the_lease_or_from_another_install_is_refused(self):
         w, a, b = pair(self)
@@ -147,16 +284,25 @@ class CarryOut(unittest.TestCase):
         a.at(plus(2), "remote", "macb", "spawn", "demo-w-1-a", "--brief", a.brief(), "--wait", "0")
         self.assertTrue(a.at(plus(3), "lease", "handoff", "--to", "macc").json["handed_off"])
         self.assertEqual(c.at(plus(4)).json["action"], "start+renew")                # term 2, macc's install
-        forged = order(w, "oforged1", "spawn", {"name": "demo-w-1-b", "brief": "x"}, plus(4), install="not-macc")
-        put_orders(a, w.ref(ORDERS)["orders"] + [forged])
+        forged = order(w, b, "oforged1", "spawn", {"name": "demo-w-1-b", "brief": "x"}, plus(4), install="not-macc")
+        put_orders(a, opened(w, ORDERS)["orders"] + [forged])
         sb = b.at(plus(5))
         self.assertEqual(sb.json["action"], "stand-by", sb)
-        refused = {r["id"]: r["refused"] for r in w.ref(RESULTS)["results"]}
+        refused = {r["id"]: r["refused"] for r in opened(w, RESULTS)["results"]}
         self.assertEqual(len(refused), 2, refused)
-        self.assertRegex(refused.pop("oforged1"), "another install|other than the one that holds the lease")
-        self.assertRegex(list(refused.values())[0], r"came from maca \(term 1\).*macc does, term 2")
+        self.assertRegex(refused.pop("oforged1"), "other than the one that holds the lease")
+        self.assertRegex(list(refused.values())[0], r"came from maca \(term 1\).*macc does, term 2.*may send it again")
         self.assertEqual(b.bg_calls(), [])
-        self.assertEqual(w.ref(ORDERS)["orders"], [])
+        self.assertEqual(opened(w, ORDERS)["orders"], [])
+
+    def test_an_order_for_another_install_under_this_name_is_left_for_it(self):
+        w, a, b = pair(self)
+        twin = order(w, b, "otwin1", "spawn", {"name": "demo-w-2-t", "brief": "x"}, plus(2), to_install="the-twin")
+        put_orders(a, [twin])
+        sb = b.at(plus(3))
+        self.assertEqual(sb.json["orders"]["taken"], [], sb)
+        self.assertEqual(started(b, "demo-w-2-t"), [])
+        self.assertEqual([o["id"] for o in opened(w, ORDERS)["orders"]], ["otwin1"])   # not answered, not removed
 
     def test_an_order_not_taken_within_15_minutes_is_refused(self):
         w, a, b = pair(self)
@@ -165,22 +311,22 @@ class CarryOut(unittest.TestCase):
         sb = b.at(plus(18))
         self.assertEqual(sb.json["action"], "stand-by", sb)
         self.assertEqual([t["refused"] for t in sb.json["orders"]["taken"]], [True])
-        self.assertRegex(w.ref(RESULTS)["results"][-1]["refused"], "taken within 15 min or not at all")
+        self.assertRegex(opened(w, RESULTS)["results"][-1]["refused"], "taken within 15 min or not at all")
         self.assertEqual(started(b, "demo-w-2-b"), [])
 
     def test_twenty_orders_wait_at_most_and_twenty_answers_are_kept(self):
         w, a, b = pair(self)
-        put_orders(a, [order(w, "obad%02d" % i, "stop", {"name": "not-a-worker"}, plus(2)) for i in range(20)])
+        put_orders(a, [order(w, b, "obad%02d" % i, "stop", {"name": "not-a-worker"}, plus(2)) for i in range(20)])
         full = a.at(plus(2), "remote", "macb", "load", "--wait", "0")
         self.assertFalse(full.json["ok"], full)
         self.assertRegex(full.json["error"], "20 orders already wait on macb.*watcher is not running")
         b.at(plus(3))
-        results = w.ref(RESULTS)["results"]
+        results = opened(w, RESULTS)["results"]
         self.assertEqual(len(results), 20)
         self.assertRegex(results[0]["answer"]["error"], "not one of this project's worker names")
-        put_orders(a, [order(w, "onew%02d" % i, "stop", {"name": "not-a-worker"}, plus(4)) for i in range(5)])
+        put_orders(a, [order(w, b, "onew%02d" % i, "stop", {"name": "not-a-worker"}, plus(4)) for i in range(5)])
         b.at(plus(5))
-        ids = [r["id"] for r in w.ref(RESULTS)["results"]]
+        ids = [r["id"] for r in opened(w, RESULTS)["results"]]
         self.assertEqual((len(ids), ids[0], ids[-5:]), (20, "obad05", ["onew%02d" % i for i in range(5)]))
 
 
@@ -192,7 +338,7 @@ class Remote(unittest.TestCase):
                              text=True)
         self.addCleanup(lambda: p.poll() is None and p.kill())
         deadline = time.monotonic() + 30
-        while not (w.ref(ORDERS) or {}).get("orders") and time.monotonic() < deadline:
+        while not (opened(w, ORDERS) or {}).get("orders") and time.monotonic() < deadline:
             time.sleep(0.2)
         b.at(plus(2))
         out, err = p.communicate(timeout=60)
@@ -222,7 +368,78 @@ class Remote(unittest.TestCase):
         self.assertIsNone(w.ref(ORDERS))                                             # no order was sent
         a.at(plus(5), "remote", "macb", "ack", "b1=k1", "--wait", "0")
         b.at(plus(6))
-        self.assertEqual(w.ref(RESULTS)["pending"]["waiting"], [])
+        self.assertEqual(opened(w, RESULTS)["pending"]["waiting"], [])
+
+
+class Listening(unittest.TestCase):
+    """Between passes, in-process: the listener and the loop that drives it."""
+
+    def ctx(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        return SimpleNamespace(name="macb", checkout=home.name, path=lambda *p: os.path.join(home.name, *p))
+
+    def test_the_listener_serves_what_waits_from_the_start_and_retries_a_pass_that_failed(self):
+        ctx = self.ctx()
+        with patch.object(orders, "LISTEN_S", 0), patch.object(orders.refs, "peek", return_value="s1") as peek, \
+                patch.object(orders, "service", side_effect=[{"ok": False}, {"ok": True}, {"ok": True}]) as serve:
+            listener = orders.Listener(ctx)
+            self.assertEqual(listener.moved(), "s1")         # posted just after the watch's own pass: still taken
+            listener.serve("s1")                                # that pass failed...
+            self.assertEqual(listener.moved(), "s1")         # ...so the next look tries again
+            listener.serve("s1")
+            self.assertIsNone(listener.moved())               # served: nothing moved since
+            peek.return_value = "s2"
+            self.assertEqual(listener.moved(), "s2")
+            peek.side_effect = RuntimeError("cannot reach origin")
+            self.assertIsNone(listener.moved())               # never raises
+        self.assertEqual(serve.call_count, 2)
+
+    def test_the_loop_looks_without_the_watch_lock_serves_with_it_and_stops_before_the_deadline(self):
+        ctx = self.ctx()
+        seen = []
+
+        def lock_is_free():
+            fh = open(ctx.path("watch.lock"), "w")
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except OSError:
+                return False
+            finally:
+                fh.close()
+
+        class Stub:
+            def moved(self):
+                seen.append(("look", lock_is_free()))
+                return "s1" if len(seen) == 1 else None
+
+            def serve(self, sha):
+                seen.append(("serve", lock_is_free()))
+
+        with patch.object(orders, "LISTEN_S", 0.05), patch.object(orders, "MIN_ORDER_S", 0.3):
+            start = time.monotonic()
+            failover.listen_for_orders(ctx, start + 0.8, Stub())
+            self.assertLess(time.monotonic(), start + 0.8 - 0.2)   # it stopped with time left to finish an order
+        self.assertEqual(seen[:2], [("look", True), ("serve", False)])
+        self.assertTrue(all(free for what, free in seen if what == "look"))
+
+    def test_nothing_runs_or_waits_past_the_time_the_watch_has_left(self):
+        ctx = SimpleNamespace(name="macb", checkout="/nowhere", home="/nowhere", listen_until=time.monotonic() + 3)
+        with patch.object(orders, "key", return_value=b"k" * 32), patch.object(orders.refs, "peek") as peek:
+            start = time.monotonic()
+            self.assertIsNone(orders.wait_result(ctx, "macb", "o1", 45))
+            self.assertLess(time.monotonic() - start, 1)
+            peek.assert_not_called()
+        ctx.listen_until = time.monotonic() + 60
+        with patch.object(orders.subprocess, "run", side_effect=orders.subprocess.TimeoutExpired("zuuba", 1)) as run:
+            self.assertRegex(orders._engine(ctx, "load")["error"], "no answer within")
+            self.assertLessEqual(run.call_args.kwargs["timeout"], 55)
+
+    def test_whatever_goes_wrong_carrying_an_order_out_is_its_answer(self):
+        ctx = SimpleNamespace(name="macb")
+        with patch.object(orders, "execute", side_effect=TypeError("boom")):
+            self.assertEqual(orders._execute(ctx, {"op": "spawn"}), {"ok": False, "error": "spawn failed on macb: boom"})
 
 
 if __name__ == "__main__":

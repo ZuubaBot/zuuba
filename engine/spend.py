@@ -1,9 +1,9 @@
 """spend: what the AI has cost today, against the profile's budget.
 
 The AI tool driver counts; this module compares. Amounts are millions of
-input-equivalent tokens (the profile's budget.ai.unit). Only the manager, its
-relays and its workers are counted against the budget; the user's own sessions
-are never budgeted or stopped.
+input-equivalent tokens (the profile's budget.ai.unit). Only the manager and
+its workers (and a relay session left from before decision 0051) are counted
+against the budget; the user's own sessions are never budgeted or stopped.
 """
 
 import datetime as dt
@@ -89,7 +89,7 @@ def budget_report(ctx):
     rows = []
     for name, (day_iet, hour_iet) in by_name.items():
         hour_m = round(hour_iet / M, 2)
-        is_worker = bool(ctx.worker_re.match(name))  # the manager and its relays are never capped or stopped
+        is_worker = bool(ctx.worker_re.match(name))  # the manager (and a leftover relay) is never capped or stopped
         rows.append({"name": name, "iet_m": round(day_iet / M, 2), "hour_m": hour_m,
                      "burning": is_worker and hour_m >= lim["hour_burn"],
                      "over_warn": is_worker and day_iet >= lim["worker_warn"] * M,

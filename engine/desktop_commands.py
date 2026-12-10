@@ -43,9 +43,12 @@ def command_text(command):
 
 
 def _send_to_peer(ctx, host, command):
-    """Send the owner's command to the machine the title is open on, and wait a
-    little for its answer."""
+    """Send the owner's command, with the title exactly as they typed it, to
+    the machine the title is open on, and wait a little for its answer."""
     action, title, _message = command
+    if len(command_text(command).encode("utf-8")) > orders.MAX_TEXT:
+        return (f"That instruction is longer than the {orders.MAX_TEXT // 1024} KB another machine takes. Shorten it. "
+                f"No command was sent.")
     try:
         posted = orders.post(ctx, host, "desktop", {"text": command_text(command)})
     except RuntimeError as error:
@@ -72,13 +75,17 @@ def reply(ctx, command, *, progress_only=False, forward=True):
     observations, unavailable = session_inventory.observations(ctx)
     peers, peers_unavailable = session_inventory.peer_snapshots(ctx)
     rows = [(provider, driver, row) for provider, driver, source, row in observations if source == "desktop"]
+    # A check-in carries a title cleaned and cut short: a title is the same one
+    # when it is exactly the same, or the same once cleaned that way.
+    wanted = session_inventory.clean_title(title)
     if title:
-        rows = [(p, d, r) for p, d, r in rows if r["name"] == title]
+        rows = [(p, d, r) for p, d, r in rows
+                if r["name"] == title or session_inventory.clean_title(r["name"]) == wanted]
     remote_rows = [
         (peer, s)
         for peer in peers
         for s in (peer.get("sessions") or [])
-        if s.get("source") == "desktop" and (not title or s.get("name") == title)
+        if s.get("source") == "desktop" and (not title or s.get("name") == wanted)
     ]
     if action == "progress":
         lines = []
@@ -131,20 +138,17 @@ def reply(ctx, command, *, progress_only=False, forward=True):
         return "\n\n".join(lines)
     if unavailable:
         return "The host could not verify the complete session list. No command was sent."
-    if len(rows) != 1:
-        if rows:
-            return "That title matches multiple open sessions. Give one a unique title first."
-        remote_hosts = sorted({peer["machine"] for peer, _s in remote_rows})
-        if len(remote_hosts) > 1:
-            return (f'"{title}" is open on {", ".join(remote_hosts)}: that title matches multiple open sessions. '
-                    f'Give one a unique title first.')
-        if remote_hosts:
-            host = remote_hosts[0]
-            if len(remote_rows) > 1:
-                return f"That title matches multiple open sessions on {host}. Give one a unique title first."
-            if not forward:
-                return f'"{title}" is open on {host}, not {ctx.name}.'
-            return _send_to_peer(ctx, host, command)
+    if len(rows) + len(remote_rows) > 1:
+        # Here and on another machine is as ambiguous as twice here.
+        places = ([ctx.name] if rows else []) + sorted({peer["machine"] for peer, _s in remote_rows})
+        return (f"That title matches multiple open sessions (on {', '.join(places)}). Give one a unique title "
+                f"first. No command was sent.")
+    if remote_rows:
+        host = remote_rows[0][0]["machine"]
+        if not forward:
+            return f'"{title}" is open on {host}, not {ctx.name}.'
+        return _send_to_peer(ctx, host, command)
+    if not rows:
         return "No open desktop session has that exact title on " + ctx.name + "."
     provider, driver, row = rows[0]
     if not hasattr(driver, "desktop_actions") or action not in driver.desktop_actions(row):

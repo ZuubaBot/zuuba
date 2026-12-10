@@ -32,7 +32,7 @@ Check five things per provider:
 1. **Models and deprecations:** newly released models, renamed slugs, retired models still listed in `models` or `default_jobs`, and price-tier shifts.
 2. **Reasoning effort levels and defaults:** added or removed effort names and what happens when effort is omitted.
 3. **Token weights and default job tiers:** verify whether relative output or cache token pricing changed (`weights`) and whether `default_jobs` still optimizes token spend:
-   - Lightest/cheapest tier at medium effort for log reading; fast/low-cost tier for deterministic procedures and relay.
+   - Lightest/cheapest tier at medium effort for log reading; fast/low-cost tier for deterministic procedures. The relay job is unused since decision 0051: propose nothing for it.
    - One proven coding model for building, raising effort for hard tasks rather than defaulting to the most expensive model.
    - Top reasoning tier reserved for planning and independent review where quality pays for itself.
 4. **Runtime capabilities and limits:** headless flags, background session management, resume flags, hooks contract, skill/plugin discovery paths, chat channel bridges, and cross-machine messaging. Flag any documented limit in `guide_file` that the provider has since solved natively.

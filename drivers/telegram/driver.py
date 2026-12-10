@@ -16,6 +16,8 @@ Settings (environment):
   ZUUBA_TELEGRAM_API   the Bot API's address (tests)
 """
 
+import hashlib
+import hmac
 import html
 import json
 import os
@@ -114,6 +116,16 @@ def _token(state_dir):
             return next((line.split("=", 1)[1].strip() for line in fh if line.startswith("TELEGRAM_BOT_TOKEN=")), "")
     except OSError:
         return ""
+
+
+def shared_key(state_dir):
+    """32 bytes that only the owner's machines can make: derived from the bot's
+    token, which each of them keeps and the code host never sees. None when
+    this machine holds no token. The token itself is never returned."""
+    token = _token(state_dir)
+    if not token:
+        return None
+    return hmac.new(token.encode("utf-8"), b"zuuba-machines-v1", hashlib.sha256).digest()
 
 
 def _api():

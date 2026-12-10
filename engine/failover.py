@@ -142,23 +142,33 @@ def listen_deadline(ctx, started_at):
 
 def listen_for_orders(ctx, deadline, listener):
     """A machine that stands by, until the next watch is due: the listener
-    looks for new orders every few seconds, taking the watch lock only for
-    each look, so restart and pause stay available in between."""
-    while time.monotonic() < deadline:
-        time.sleep(min(orders.LISTEN_S, max(0.5, deadline - time.monotonic())))
-        if time.monotonic() >= deadline:
+    looks for new orders every few seconds without the watch lock, and takes
+    the lock only to carry out what it found, so restart and pause stay
+    available in between. It stops looking while there is still time to
+    carry an order out before the deadline."""
+    while True:
+        left = deadline - time.monotonic() - orders.MIN_ORDER_S
+        if left <= 0:
             return
+        time.sleep(min(orders.LISTEN_S, max(0.1, left)))
+        if deadline - time.monotonic() < orders.MIN_ORDER_S:
+            return
+        sha = listener.moved()
+        if not sha:
+            continue
         lock = watch_lock(ctx)
         if lock is None:
             return
         try:
-            listener.tick()
+            listener.serve(sha)
         finally:
             lock.close()
 
 
 def cmd_watch(ctx, args):
     started_at = time.monotonic()
+    # Nothing this watch waits on (an order, another machine's answer) runs past the next one.
+    ctx.listen_until = listen_deadline(ctx, started_at)
     # One watch at a time per machine (the background job and a person can
     # overlap), or two could each see "no manager" and start one.
     lock = watch_lock(ctx)
@@ -212,12 +222,13 @@ def cmd_watch(ctx, args):
             time.sleep(min(10.0, max(0.5, deadline - time.monotonic())))
             if time.monotonic() >= deadline:
                 return
+            due = listener.moved() if listener else None   # orders keep arriving while replies are awaited
             lock = watch_lock(ctx)
             if lock is None:
                 return
             try:
-                if listener:
-                    listener.tick()   # orders keep arriving while replies are awaited
+                if due:
+                    listener.serve(due)
                 delegate.service_remote_inbox(ctx)
             except (OSError, RuntimeError):
                 pass

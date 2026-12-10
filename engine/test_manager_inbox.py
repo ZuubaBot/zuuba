@@ -348,7 +348,13 @@ class FallbackChat(unittest.TestCase):
         self.assertEqual(sent.json["inbox"], "desktop reply pending", sent)
         self.assertEqual(self.box.at(plus(7)).json["inbox"], "replied")
         self.assertIn("Sent to macb. Its watcher has not confirmed yet", self.messages[-1]["text"])
-        posted = self.world.ref("refs/zuuba/orders/macb")["orders"]
+        import context
+        import seal
+        doc = self.world.ref("refs/zuuba/orders/macb")
+        self.assertNotIn("Peer desktop task", json.dumps(doc))                    # sealed on the code host
+        key = seal.project_key(context.load_driver("telegram", "chat_channel").shared_key(
+            str(Path(self.box.dir, "telegram"))), "demo")
+        posted = seal.unseal(key, "refs/zuuba/orders/macb", doc)["orders"]
         self.assertEqual([(o["op"], o["args"]) for o in posted], [("desktop", {"text": "session stop Peer desktop task"})])
 
         # Once macb's check-in ages past takeover_minutes (15 min), it drops out.

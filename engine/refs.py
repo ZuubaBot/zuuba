@@ -9,9 +9,10 @@ Nothing here touches a working tree or a branch.
 
 Orders and their results (orders.py) are written with swap() instead: the new
 value is a commit with no parent, and origin takes it only while the ref still
-holds the value it was read at. That is a compare-and-swap too, and it keeps no
-history, so a brief or an answer taken off the list is gone from what anyone
-can fetch.
+holds the value it was read at. That is a compare-and-swap too, and the ref
+keeps no history. What orders.py writes there is sealed (seal.py), ciphertext
+only: a code host may keep a replaced commit fetchable by its id, and the seal
+is what keeps that unreadable.
 """
 
 import json
@@ -125,10 +126,18 @@ def write_inbox(root, name, parent, data):
 
 # --- refs that keep no history: orders and results ---------------------------------
 
+PEEK_TIMEOUT_S = 20
+
+
 def peek(root, ref):
     """The commit origin holds for `ref`, None when it does not exist: one
-    cheap call, nothing fetched. Raises RuntimeError when origin can't be reached."""
-    p = sh(["git", "-C", root, "ls-remote", "origin", ref], check=False)
+    cheap call, nothing fetched, never longer than PEEK_TIMEOUT_S. Raises
+    RuntimeError when origin can't be reached in that time."""
+    try:
+        p = subprocess.run(["git", "-C", root, "ls-remote", "origin", ref], capture_output=True, text=True,
+                           timeout=PEEK_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("cannot reach origin: no answer within %d s" % PEEK_TIMEOUT_S)
     if p.returncode != 0:
         raise RuntimeError("cannot reach origin: " + p.stderr.strip()[:200])
     return p.stdout.split()[0] if p.stdout.strip() else None
