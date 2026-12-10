@@ -35,6 +35,17 @@ class DesktopProgress(unittest.TestCase):
                                 workspacePaths=[self.root], transcriptPath=str(self.transcript),
                                 invocationNum=n, lastUserInput="request"), **kwargs))
 
+    def test_a_showing_question_or_an_idle_turn_says_there_is_no_way_in(self):
+        # ask_question blocks its turn with no hook until it returns; an ended turn takes no message from outside.
+        waiting = driver.desktop_unavailable(dict(self.session, state="waiting"), "send")
+        self.assertIn("showing a question", waiting)
+        self.assertIn("Antigravity Remote Control", waiting)
+        self.assertEqual(driver.desktop_actions(dict(self.session, state="waiting")), [])
+        self.assertIn("turn has ended", driver.desktop_unavailable(dict(self.session, state="idle"), "send"))
+        self.assertIn("no recent control hook check-in", driver.desktop_unavailable(self.session, "send"))
+        self.hook()
+        self.assertIsNone(driver.desktop_unavailable(self.session, "send"))
+
     def test_progress_uses_latest_visible_assistant_text(self):
         rows = [dict(type="USER_INPUT", content="private prompt"), dict(type="PLANNER_RESPONSE", thinking="private"),
                 dict(type="PLANNER_RESPONSE", content="Finished checks. " * 70, created_at="2026-12-07T11:00:00Z"),

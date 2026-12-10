@@ -207,7 +207,8 @@ def cmd_pending(ctx, args):
     """Sessions in this project that need the manager: every one waiting on
     input (with what it asks), and every one that went idle with a final
     message not reported before (kind "finished": a report with follow-ups or
-    a question in plain text). Workers and the user's own sessions alike: a
+    a question in plain text), and every one the AI tool refused or broke
+    off (kind "failed", with its error). Workers and the user's own sessions alike: a
     session that ends with a question is work waiting on someone.
 
     Seen messages are remembered, so each finished message is reported once.
@@ -251,6 +252,14 @@ def cmd_pending(ctx, args):
                 "waiting_for": s["waiting_for"], "cwd": s["cwd"]}
         if s["state"] == "waiting":
             rows.append(dict(base, session_id=sid, ask=drv.asking(sid)))
+            continue
+        if s["state"] == "ended" and s.get("error"):
+            # The AI tool refused or broke off the run: reported once, as a failure.
+            key = "failed:" + str(s["error"])[:80]
+            if seen.get(sid) != key:
+                rows.append(dict(base, session_id=sid, key=key, driver=s.get("driver"),
+                                 ask={"kind": "failed", "text": str(s["error"])[-3000:]}))
+                newly_seen[sid] = key
             continue
         if s["state"] != "idle" or name == ctx.manager or name.startswith(ctx.relay_prefix):
             continue

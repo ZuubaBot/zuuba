@@ -64,6 +64,23 @@ class OwnerCommand(unittest.TestCase):
         self.assertIn("could not verify", self.request("session stop My design"))
         self.driver.desktop_control.assert_not_called()
 
+    def test_a_send_to_a_question_its_hook_holds_is_the_owners_answer(self):
+        with patch.object(desktop_commands.delegate, "open_escalation_for", return_value="q2ab") as found, \
+                patch.object(desktop_commands.delegate, "handle_owner_reply",
+                             return_value={"ok": True, "reply": "Delivered your answer to **My design** on host."}) as answer:
+            self.assertIn("Delivered your answer", self.request("session send My design\nApprove option 1."))
+        found.assert_called_once_with(self.ctx, "tool", "stable", "My design")
+        answer.assert_called_once_with(self.ctx, "q2ab", "Approve option 1.")
+        self.driver.desktop_control.assert_not_called()
+
+    def test_a_session_the_tool_cannot_reach_says_why_at_once(self):
+        self.driver.desktop_actions.return_value = []
+        self.driver.desktop_unavailable.return_value = "it is showing a question. Answer it in the app there."
+        reply = self.request("session send My design\nApprove.")
+        self.assertEqual(reply, 'tool cannot take send for "My design" on host: it is showing a question. '
+                                "Answer it in the app there. Nothing was sent.")
+        self.driver.desktop_control.assert_not_called()
+
     def test_spent_budget_allows_progress_and_stop(self):
         self.budget.return_value = {"dispatch_allowed": False}
         self.assertIn("budget", self.request("session send My design\nDo more."))

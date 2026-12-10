@@ -8,6 +8,7 @@ reaching the real home folder or real AI tool binaries.
 
 import datetime as dt
 import http.server
+import importlib.util
 import json
 import os
 import subprocess
@@ -56,10 +57,27 @@ with open(os.path.join(d, "agy.log"), "a") as fh:
     fh.write(json.dumps(args) + "\n")
 if args == ["--version"]:
     print("agy 2.0.0-stub"); sys.exit(0)
+def refuse(error):
+    # What agy 1.5.28 does with a model it will not run: about two seconds, then this.
+    time.sleep(float(os.environ.get("STUB_AGY_REFUSE_DELAY", "0")))
+    print("error: " + error, flush=True)
+    print(json.dumps({"event": "result", "result": {"conversation_id": "", "status": "ERROR", "error": error,
+                                                     "finished_reason": "error"}}), flush=True)
+    sys.exit(1)
+model = args[args.index("--model") + 1] if "--model" in args else ""
+if os.environ.get("STUB_AGY_REFUSE"):
+    refuse(os.environ["STUB_AGY_REFUSE"])
+if model in ("pro", "flash", "flash_lite"):
+    refuse("invalid model selection (--model %s): model %s is not recognized" % (model, model))
+if "--effort" in args and (model.endswith(("-low", "-medium", "-high", "-xhigh")) or "orchestrator" in model):
+    refuse("invalid model selection: --effort is not supported for model %s" % model)
 sid = os.environ.get("STUB_AGY_SID", "agy-conv-0001")
 if "--resume" in args:
     sid = args[args.index("--resume") + 1]
 print(json.dumps({"type": "session", "conversation_id": sid}), flush=True)
+if os.path.exists(os.path.join(d, "agy-fail-after-start")):
+    time.sleep(1.5)
+    refuse("RESOURCE_EXHAUSTED: the model is out of quota")
 if os.path.exists(os.path.join(d, "agy-stay-alive")):
     time.sleep(30)
 print(json.dumps({"type": "result", "id": "res-1", "result": "Antigravity triage: all clear", "model": "flash_lite",
@@ -326,6 +344,62 @@ class AntigravityDriver(unittest.TestCase):
         self.assertTrue(any(p.endswith("/CreateConversation") for p, _ in seen))
 
 
+class AntigravityModelsAndFailedRuns(unittest.TestCase):
+    """agy takes model families with --effort, refuses Zuuba's old tier names, and
+    a run it refuses is a failure the manager hears about, never an idle worker."""
+
+    def setUp(self):
+        self.box = with_all_tools(stand_ins(k.Box(k.tmp(self, "zuuba-agy-models-"), k.ROOT, "maca")))
+
+    def test_model_and_effort_become_arguments_agy_takes(self):
+        cases = [
+            (("pro", "medium"), ["--model", "gemini-4-neon", "--effort", "medium"]),
+            (("flash_lite", "medium"), ["--model", "gemini-4-hydrogen", "--effort", "medium"]),
+            (("gemini-4-neon", "xhigh"), ["--model", "gemini-4-neon", "--effort", "xhigh"]),
+            (("gemini-4-carbon", "xhigh"), ["--model", "gemini-4-carbon", "--effort", "high"]),
+            (("gemini-4-neon-high", "medium"), ["--model", "gemini-4-neon-high"]),
+            (("Orchestrator (Neon)", "high"), ["--model", "Orchestrator (Neon)"]),
+            (("gemini-4-hydrogen", None), ["--model", "gemini-4-hydrogen"]),
+            ((None, "low"), ["--effort", "low"]),
+        ]
+        for (model, effort), want in cases:
+            self.assertEqual(call(self.box, "antigravity", "model_args", model, effort), want, (model, effort))
+        spec = importlib.util.spec_from_file_location("agy_driver", os.path.join(k.ROOT, "drivers", "antigravity", "driver.py"))
+        drv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(drv)
+        for job in drv.DEFAULT_JOBS.values():
+            self.assertIn(job["model"], drv.MODELS)
+            self.assertIn(job.get("effort", "low"), drv.MODEL_EFFORTS[job["model"]])
+
+    def test_a_model_agy_refuses_fails_the_start_with_its_words(self):
+        started = call(self.box, "antigravity", "start", "demo-w-3-bad", "Build", self.box.dir,
+                       "gemini-4-neon", "medium", STUB_AGY_REFUSE_DELAY="2",
+                       STUB_AGY_REFUSE="invalid model selection: --effort is not supported for model gemini-4-neon")
+        self.assertFalse(started["ok"], started)
+        self.assertIn("--effort is not supported", started["error"])
+        self.assertEqual(call(self.box, "antigravity", "sessions"), [])
+        # The old tier name is no longer passed through to be refused.
+        started = call(self.box, "antigravity", "start", "demo-w-3-ok", "Build", self.box.dir, "pro", "medium",
+                       STUB_AGY_REFUSE_DELAY="2")
+        self.assertTrue(started["ok"], started)
+
+    def test_a_run_refused_after_start_is_reported_failed_once(self):
+        w = World(self, **{"ai_tool.jobs.build": {"driver": "antigravity", "model": "pro", "effort": "medium"}})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        open(os.path.join(a.env["STUB_DIR"], "agy-fail-after-start"), "w").close()
+        sp = a.run("spawn", "demo-w-6-quota", "--brief", a.brief(), "--job", "build")
+        self.assertEqual((sp.status, sp.json["ok"], sp.json["driver"]), (0, True, "antigravity"), sp)
+        time.sleep(2.5)
+        row = next(s for s in call(a, "antigravity", "sessions") if s["name"] == "demo-w-6-quota")
+        self.assertEqual((row["state"], row["pid"]), ("ended", None), row)
+        self.assertIn("out of quota", row["error"])
+        pend = a.run("pending").json["waiting"]
+        failed = [x for x in pend if x["name"] == "demo-w-6-quota"]
+        self.assertEqual([x["ask"]["kind"] for x in failed], ["failed"], pend)
+        self.assertIn("out of quota", failed[0]["ask"]["text"])
+        self.assertEqual([x for x in a.run("pending").json["waiting"] if x["name"] == "demo-w-6-quota"], [])
+
+
 class MultiToolIntegration(unittest.TestCase):
     def test_up_installs_skills_and_hooks_for_all_installed_tools(self):
         w = World(self)
@@ -453,7 +527,7 @@ class ProviderSwitchingAndFailover(unittest.TestCase):
         # One-off --driver overrides without changing the shared override
         sp2 = a.run("spawn", "demo-w-2-one", "--brief", a.brief(), "--driver", "antigravity")
         self.assertEqual((sp2.status, sp2.json["ok"], sp2.json["driver"], sp2.json["model"]),
-                         (0, True, "antigravity", "pro"), sp2)
+                         (0, True, "antigravity", "gemini-4-neon"), sp2)
 
         # Reset back to automatic profile routing
         auto = a.run("provider", "auto")

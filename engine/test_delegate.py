@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -177,6 +178,21 @@ class DelegateStateAndGuards(unittest.TestCase):
         # `delegate off` disables even when very idle.
         a.run("delegate", "off")
         self.assertFalse(a.run("delegate", "status").json["active_here"])
+
+
+class OpenEscalationForASession(unittest.TestCase):
+    def test_finds_only_this_machines_open_question_for_that_session(self):
+        home = k.tmp(self, "zuuba-esc-")
+        ctx = types.SimpleNamespace(path=lambda *parts: os.path.join(home, *parts))
+        now = delegate.now_utc()
+        rec = {"provider": "antigravity", "session_id": "s-1", "title": "Spec", "status": "open",
+               "created_at": now.isoformat(), "expires_at": (now + delegate.dt.timedelta(hours=1)).isoformat()}
+        delegate._save_escalations(ctx, {"q2ab": dict(rec, id="q2ab"),
+                                         "q3cd": dict(rec, id="q3cd", session_id="s-2", status="closed")})
+        self.assertEqual(delegate.open_escalation_for(ctx, "antigravity", "s-1"), "q2ab")
+        self.assertIsNone(delegate.open_escalation_for(ctx, "codex", "s-1"))
+        self.assertIsNone(delegate.open_escalation_for(ctx, "antigravity", "s-2"))
+        self.assertEqual(delegate.open_escalation_for(ctx, "antigravity", "", "Spec"), "q2ab")
 
 
 class DriverEvaluateAndFailover(unittest.TestCase):
@@ -1100,8 +1116,9 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         self.assertEqual(a.at(plus(4)).json.get("inbox"), "desktop reply pending")
         r_ans = a.at(plus(5)).json
         self.assertEqual(r_ans.get("inbox"), "replied", r_ans)
-        self.assertTrue(any(m.get("text", "").startswith("<b>Queued - Billing fix</b>") and "Queued your answer for" in m["text"]
-                            and "on macb" in m.get("text", "") for m in tg.messages), tg.messages)
+        # maca waits for macb to take it (its holding hook looks every 10 s) and says so, never a bare "queued".
+        self.assertTrue(any(m.get("text", "").startswith("<b>Answered - Billing fix</b>") and "macb took your answer" in m["text"]
+                            for m in tg.messages), tg.messages)
 
         # macb's waiting hook picks up the remote reply (either directly or via watch) and finishes!
         b.at(plus(6))
@@ -1120,6 +1137,57 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         ).stdout
         self.assertEqual(json.loads(inbox_raw)["replies"], [])
         self.assertEqual(a.at(plus(6), "delegate", "status").json["open_escalations"], [])
+
+    def _escalated_on_macb(self):
+        w = World(self)
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        b = with_all_tools(stand_ins(w.machine("macb")))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        tg.attach(b)
+        a.run("delegate", "on")
+        b.at(T0)
+        _make_eval_stub(os.path.join(b.bin, "claude"),
+                        {"action": "escalate", "summary": "Approve the vendor spec?", "options": ["Approve", "Revise"],
+                         "recommendation": "Approve"}, tool_kind="claude")
+        r = b.at(plus(1), "answer", "--provider", "antigravity", "--event", "dialog", "--session-id", "macb-q-1",
+                 "--title", "Vendor spec", "--text", "Approve the vendor spec?", "--wait-seconds", "0").json
+        self.assertTrue(r.get("escalated"), r)
+        return w, a, b, tg, r["escalation_id"]
+
+    def _inbox(self, w, machine):
+        raw = subprocess.run(["git", "-C", w.origin, "log", "-1", "--format=%B", "refs/zuuba/inbox/" + machine],
+                             capture_output=True, text=True, check=True).stdout
+        return json.loads(raw)["replies"]
+
+    def test_an_answer_the_other_machine_never_takes_is_reported_not_delivered(self):
+        w, a, _b, tg, eid = self._escalated_on_macb()
+        ans = a.run("delegate", "answer", eid, "Approve", ZUUBA_ORDER_WAIT_S="1", ZUUBA_TEST_NOW=plus(2))
+        self.assertEqual(ans.status, 1, ans)
+        self.assertFalse(ans.json["ok"])
+        self.assertIn("Not delivered yet: macb has not taken your answer for **Vendor spec**", ans.json["reply"])
+        a.at(plus(6))   # inside the give-up time: still offered, nothing said
+        self.assertEqual([r["id"] for r in self._inbox(w, "macb")], [eid])
+        self.assertFalse(any("not delivered" in m.get("text", "") for m in tg.messages), tg.messages)
+        a.at(plus(13))  # past it: withdrawn, and the owner is told
+        self.assertEqual(self._inbox(w, "macb"), [])
+        told = [m["text"] for m in tg.messages if m.get("text", "").startswith("<b>Blocked - Vendor spec</b>")]
+        self.assertEqual(len(told), 1, tg.messages)
+        self.assertIn("macb never took it", told[0])
+        a.at(plus(14))
+        self.assertEqual(len([m for m in tg.messages if "never took it" in m.get("text", "")]), 1)
+
+    def test_an_answer_for_a_question_already_closed_there_is_reported_not_dropped(self):
+        _w, a, b, tg, eid = self._escalated_on_macb()
+        ans = a.run("delegate", "answer", eid, "Approve", ZUUBA_ORDER_WAIT_S="1", ZUUBA_TEST_NOW=plus(2)).json
+        self.assertTrue(ans.get("queued"), ans)
+        b.run("delegate", "answer", eid, "Revise it", ZUUBA_TEST_NOW=plus(3))   # answered at macb first: closed
+        b.at(plus(4))
+        told = [m["text"] for m in tg.messages
+                if m.get("text", "").startswith("<b>Blocked - Vendor spec</b>") and "already closed" in m["text"]]
+        self.assertEqual(len(told), 1, tg.messages)
+        a.at(plus(15))  # macb took it, so maca has nothing more to say
+        self.assertFalse(any("never took it" in m.get("text", "") for m in tg.messages), tg.messages)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ may send one.
 
 import re
 
+import delegate
 import orders
 import session_inventory
 import spend
@@ -151,7 +152,15 @@ def reply(ctx, command, *, progress_only=False, forward=True):
     if not rows:
         return "No open desktop session has that exact title on " + ctx.name + "."
     provider, driver, row = rows[0]
+    if action == "send":
+        # A question its hook is holding takes the message as the owner's answer.
+        eid = delegate.open_escalation_for(ctx, provider, row.get("session_id"), row.get("name"))
+        if eid:
+            return delegate.handle_owner_reply(ctx, eid, message)["reply"]
     if not hasattr(driver, "desktop_actions") or action not in driver.desktop_actions(row):
+        why = driver.desktop_unavailable(row, action) if hasattr(driver, "desktop_unavailable") else None
+        if isinstance(why, str) and why:
+            return f'{provider} cannot take {action} for "{row["name"]}" on {ctx.name}: {why} Nothing was sent.'
         return f"{provider} does not currently offer {action} for this desktop session."
     if action in ("send", "resume") and not spend.budget_report(ctx)["dispatch_allowed"]:
         return "The project has reached its daily AI budget. No instruction was sent."
