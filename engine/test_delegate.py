@@ -928,7 +928,13 @@ class SealedOwnerReplies(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, self.home, True)
-        self.store, self.given, self.writes, self.then_raise = {}, [], 0, False
+        self.store, self.given, self.writes, self.then_raise, self.cannot_make = {}, [], 0, False, False
+        self.hook_hangs = None   # (started, release): the hook thread's push hangs, then fails without landing
+
+        def make_value(root, doc):
+            if self.cannot_make:
+                raise RuntimeError("git commit-tree failed: no space left")
+            return doc                                       # the fake commit id is the document itself
 
         def read_inbox(root, name, timeout=None):
             self.given.append(timeout)
@@ -936,6 +942,10 @@ class SealedOwnerReplies(unittest.TestCase):
 
         def write_inbox(root, name, expected, doc, timeout=None):
             self.given.append(timeout)
+            if self.hook_hangs and threading.current_thread().name == "hook":
+                self.hook_hangs[0].set()
+                self.hook_hangs[1].wait(10)
+                raise RuntimeError("cannot reach origin: no answer within 5 s")
             if self.store.get(name, (None, None))[0] != expected:
                 return False
             self.writes += 1
@@ -943,7 +953,7 @@ class SealedOwnerReplies(unittest.TestCase):
             if self.then_raise:                              # landed, but the push was killed at its limit
                 raise RuntimeError("cannot reach origin: no answer within 5 s")
             return True
-        for name, fake in (("read_inbox", read_inbox), ("write_inbox", write_inbox)):
+        for name, fake in (("read_inbox", read_inbox), ("write_inbox", write_inbox), ("make_value", make_value)):
             p = patch.object(refs, name, fake)
             p.start()
             self.addCleanup(p.stop)
@@ -1045,6 +1055,56 @@ class SealedOwnerReplies(unittest.TestCase):
         got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
         self.assertEqual([r["text"] for r in got], [self.TEXT])                            # taken off, so delivered
         self.assertEqual(self.opened(), {"replies": []})
+
+    def test_a_failure_before_any_push_leaves_the_reply_on_the_inbox_and_says_it_was_not_sent(self):
+        self.assertTrue(self.queue())
+        self.cannot_make = True
+        self.assertEqual(self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb"))), [])
+        self.assertEqual(len(self.opened()["replies"]), 1)                                  # there for the next look
+        res = self.forward(self.ctx("maca"))
+        self.assertIn("was not sent to macb", res.get("reply", res))
+
+    def test_the_hook_and_the_watcher_racing_for_one_reply_deliver_it_once(self):
+        """The hook's push hangs and then fails without landing; meanwhile the watcher's compare-and-swap wins."""
+        esc = {self.EID: {"id": self.EID, "status": "open", "title": "Billing fix", "provider": "p", "session_id": "sid"}}
+        deliveries, got = [], {}
+        self.hook_hangs = (threading.Event(), threading.Event())
+        target = self.ctx("macb")
+        target.__dict__.update(manager="m", chat=SimpleNamespace(owner=lambda d: self.OWNER, send=lambda *a: None,
+                                                                 shared_key=lambda d: b"s" * 32))
+        self.assertTrue(self.queue())
+        with patch.object(delegate, "_load_escalations", lambda c: esc), \
+                patch.object(delegate, "_mark_escalation", lambda c, e, st, n=None: esc[e].update(status=st)), \
+                patch.object(delegate, "_refresh_checkin", lambda c: None), \
+                patch.object(delegate, "_owner_id", lambda c: None), \
+                patch.object(delegate, "_deliver_to_existing_session",
+                             lambda c, e, t: (deliveries.append(("watcher", t)), (True, "sent"))[1]):
+            hook = threading.Thread(name="hook", target=lambda: got.update(
+                hook=self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb"), eid=self.EID))))
+            hook.start()
+            self.hook_hangs[0].wait(5)
+            delegate.service_remote_inbox(target)                    # the watcher's pass while the hook's push hangs
+            self.hook_hangs[1].set()
+            hook.join()
+        deliveries += [("hook", r["text"]) for r in got["hook"]]
+        self.assertEqual(deliveries, [("watcher", self.TEXT)])
+
+    def test_a_reply_file_the_hook_took_first_is_not_delivered_again_by_the_watcher(self):
+        target = self.ctx("macb")
+        os.makedirs(delegate._reply_dir(target))
+        Path(delegate._reply_path(target, self.EID)).write_text(json.dumps({"id": self.EID, "text": self.TEXT}))
+        with patch.object(delegate.os, "unlink", side_effect=FileNotFoundError):              # gone between read and unlink
+            self.assertIsNone(delegate._consume_local_reply(target, self.EID))
+        delivered = []
+        with patch.object(delegate, "_pull_remote_reply", lambda c: [{"id": self.EID, "text": self.TEXT}]), \
+                patch.object(delegate, "_consume_local_reply", lambda c, e: None), \
+                patch.object(delegate, "_mark_escalation", lambda *a: None), \
+                patch.object(delegate, "_refresh_checkin", lambda c: None), \
+                patch.object(delegate, "_owner_id", lambda c: None), \
+                patch.object(delegate, "_deliver_to_existing_session",
+                             lambda c, e, t: (delivered.append(t), (True, "sent"))[1]):
+            self.assertEqual(delegate.service_remote_inbox(target), 1)
+        self.assertEqual(delivered, [])
 
     def test_the_hooks_wait_holds_each_look_at_the_inbox_to_the_end_of_the_hold(self):
         self.assertTrue(self.queue())

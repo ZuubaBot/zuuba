@@ -175,13 +175,23 @@ def swap(root, ref, expected, data, timeout=None):
     limited by the length of a command line. The push gets at most `timeout`
     seconds (NET_TIMEOUT_S when not given): when it gives no answer and did
     not land, RuntimeError, never False, since the ref may not have moved."""
-    timeout = timeout or NET_TIMEOUT_S
-    env = git_env()
+    return push_value(root, ref, expected, make_value(root, data), timeout)
+
+
+def make_value(root, data):
+    """The commit with no parent that holds `data`, made here: nothing goes to
+    origin, so a RuntimeError from it means nothing was sent."""
     made = subprocess.run(["git", "-C", root, "commit-tree", EMPTY_TREE, "-F", "-"], input=json.dumps(data, sort_keys=True),
-                          env=env, capture_output=True, text=True)
+                          env=git_env(), capture_output=True, text=True)
     if made.returncode != 0:
         raise RuntimeError("git commit-tree failed: " + made.stderr.strip()[:200])
-    sha = made.stdout.strip()
+    return made.stdout.strip()
+
+
+def push_value(root, ref, expected, sha, timeout=None):
+    """The push half of swap(), for a commit from make_value()."""
+    timeout = timeout or NET_TIMEOUT_S
+    env = git_env()
     push = ["git", "-C", root, "push", "-q", "--force-with-lease=%s:%s" % (ref, expected or ""), "origin",
             "%s:%s" % (sha, ref)]
     try:
@@ -218,6 +228,6 @@ def read_inbox(root, name, timeout=None):
     return read_swapped(root, INBOX_PREFIX + name, timeout)
 
 
-def write_inbox(root, name, expected, data, timeout=None):
-    """Compare-and-swap update to one machine's owner-reply inbox ref."""
-    return swap(root, INBOX_PREFIX + name, expected, data, timeout)
+def write_inbox(root, name, expected, sha, timeout=None):
+    """Compare-and-swap of one machine's owner-reply inbox ref to `sha`, made by make_value()."""
+    return push_value(root, INBOX_PREFIX + name, expected, sha, timeout)

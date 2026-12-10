@@ -556,7 +556,7 @@ def _consume_local_reply(ctx, eid):
     try:
         os.unlink(path)
     except OSError:
-        pass
+        return None   # the hook or the watcher took it first: only one of them delivers it
     if isinstance(data, dict) and isinstance(data.get("text"), str) and data["text"].strip():
         return data
     return None
@@ -684,10 +684,33 @@ def _write_inbox(ctx, k, machine, expected, replies):
     little time is left, and MayHaveLanded when the push itself failed."""
     timeout = _inbox_net(ctx)
     doc = seal.seal(k, _inbox_ref(machine), {"replies": replies[-MAX_INBOX_REPLIES:]})
+    sha = refs.make_value(ctx.checkout, doc)   # made here: a failure so far means nothing was sent
     try:
-        return refs.write_inbox(ctx.checkout, _ref_safe(machine), expected, doc, timeout)
-    except Exception as why:   # a push killed at its limit can still land: its helper outlives git
+        return refs.write_inbox(ctx.checkout, _ref_safe(machine), expected, sha, timeout)
+    except OSError as why:   # git did not start: nothing was sent
+        raise RuntimeError("git could not start: %s" % why)
+    except Exception as why:   # the push began; killed at its limit it can still land, its helper outlives git
         raise MayHaveLanded(str(why)[:200] or type(why).__name__)
+
+
+def _claim(ctx, eid):
+    """True for the one process on this machine that takes the reply to `eid`:
+    the hook and the watcher both read the inbox, and when one's push hangs
+    the other's can win, so both may hold the same reply. Only the claimer
+    delivers it. Claims outlive a reply's TTL, then go."""
+    folder = ctx.path("reply-claims")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    for name in os.listdir(folder):
+        try:
+            if time.time() - os.path.getmtime(os.path.join(folder, name)) > 2 * ESCALATION_TTL_SECONDS:
+                os.unlink(os.path.join(folder, name))
+        except OSError:
+            pass
+    try:
+        os.close(os.open(os.path.join(folder, _ref_safe(eid)), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        return True
+    except FileExistsError:
+        return False
 
 
 def _pull_remote_reply(ctx, eid=None):
@@ -736,10 +759,10 @@ def _pull_remote_reply(ctx, eid=None):
             if not _write_inbox(ctx, k, ctx.name, sha, remaining):
                 return []
         except MayHaveLanded:
-            return matched   # taken off, perhaps: deliver now, since each escalation is delivered once
+            pass   # taken off, perhaps: deliver it now, once
         except RuntimeError:
-            return []
-    return matched
+            return []   # nothing was sent: the replies stay on the inbox
+    return [item for item in matched if _claim(ctx, item["id"])]
 
 
 def service_remote_inbox(ctx):
@@ -770,7 +793,9 @@ def service_remote_inbox(ctx):
             handled += 1
             continue
         # No waiting hook picked it up; consume file ourselves and try live/resume delivery.
-        _consume_local_reply(ctx, eid)
+        if _consume_local_reply(ctx, eid) is None:   # the hook took it at the last moment
+            handled += 1
+            continue
         ok, msg = _deliver_to_existing_session(ctx, esc, text)
         _mark_escalation(ctx, eid, "answered" if ok else "closed", msg)
         _refresh_checkin(ctx)
@@ -885,7 +910,7 @@ def handle_owner_reply(ctx, eid, text, owner=None):
             "when it delivers; if nothing comes within a few minutes, send it again." % (
                 target["title"], target["machine"], e, target["machine"]))}
     except RuntimeError as e:
-        return {"ok": False, "session_title": target["title"], "reply": "Could not forward answer to %s: %s" % (target["machine"], e)}
+        return {"ok": False, "session_title": target["title"], "reply": "Your answer was not sent to %s: %s" % (target["machine"], e)}
     if not queued:
         return {"ok": False, "session_title": target["title"], "reply": "Could not queue your answer for %s; try again." % target["machine"]}
     return {
