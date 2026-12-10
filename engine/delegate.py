@@ -57,6 +57,8 @@ PRESENT_IDLE_SECONDS = 60
 MAX_CONTINUES_PER_DAY = 6
 CONTINUE_WINDOW_SECONDS = 86400
 EVAL_TIMEOUT_SECONDS = 90
+# Each tool's hook gives `zuuba answer` 1890 s: the evaluation and the hold together stay under it.
+HOOK_LIMIT_SECONDS = 1860
 MAX_OPEN_ESCALATIONS = 10
 MAX_INBOX_REPLIES = 10
 
@@ -234,13 +236,6 @@ def offers_next_step(text):
     return bool(_NEXT_STEP_RE.search(cleaned[-1500:]))
 
 
-def _zuubas_own(ctx, name):
-    """The manager, its backup turns, its relays and its workers: sessions the manager answers."""
-    name = name or ""
-    return bool(name == ctx.manager or name.startswith((ctx.manager + "-inbox-", ctx.relay_prefix))
-                or ctx.worker_re.match(name))
-
-
 def is_internal_session(ctx, provider, session_id):
     """True when this session is one of Zuuba's own (manager, backup turn, relay or worker).
 
@@ -258,11 +253,11 @@ def is_internal_session(ctx, provider, session_id):
         sids = set(entry.get("sessions") or [])
         if entry.get("session_id"):
             sids.add(entry["session_id"])
-        if session_id in sids and _zuubas_own(ctx, name):
+        if session_id in sids and ctx.ours(name):
             return True
     try:
         for s in ctx.driver(provider).sessions():
-            if s.get("session_id") == session_id and _zuubas_own(ctx, s.get("name")):
+            if s.get("session_id") == session_id and ctx.ours(s.get("name")):
                 return True
     except (OSError, RuntimeError):
         pass
@@ -310,22 +305,29 @@ def continues_today(ctx, session_key):
                and now - float(e.get("at") or 0) <= CONTINUE_WINDOW_SECONDS)
 
 
+def _bounded_events(events):
+    """The last 20 events, plus every carry-on of the day: the daily cap counts those."""
+    others = [e for e in events if e.get("action") != "continue"][-20:]
+    keep = {id(e) for e in others} | {id(e) for e in events if e.get("action") == "continue"}
+    return [e for e in events if id(e) in keep]
+
+
 def _record_answer_event(ctx, session_key, qhash, action, summary=""):
     state = _load_answer_state(ctx)
     now = now_utc().timestamp()
     rec = state.get(session_key) if isinstance(state.get(session_key), dict) else {}
     recent = [e for e in (rec.get("events") or []) if isinstance(e, dict) and now - float(e.get("at") or 0) <= CONTINUE_WINDOW_SECONDS]
     recent.append({"at": now, "hash": qhash, "action": action, "summary": str(summary or "")[:200]})
-    rec["events"] = recent[-20:]
+    rec["events"] = _bounded_events(recent)
     state[session_key] = rec
     # Prune old sessions so the file stays bounded.
     pruned = {}
     for k, v in state.items():
         if not isinstance(v, dict):
             continue
-        ev = [e for e in (v.get("events") or []) if isinstance(e, dict) and now - float(e.get("at") or 0) <= 86400]
+        ev = [e for e in (v.get("events") or []) if isinstance(e, dict) and now - float(e.get("at") or 0) <= CONTINUE_WINDOW_SECONDS]
         if ev:
-            pruned[k] = {"events": ev[-20:]}
+            pruned[k] = {"events": _bounded_events(ev)}
     _save_answer_state(ctx, pruned)
 
 
@@ -882,7 +884,8 @@ def _build_eval_prompt(ctx, event_kind, title, question_text, task=""):
         "inside the task it was given (the remaining items, fixes a review found, running the tests, opening the "
         "pull request, the follow-ups it listed). Tell it to carry on with that step, naming it. Never continue "
         "into a hard stop, into new scope the task did not ask for, or when it is waiting on something only the "
-        "founder can provide.\n"
+        "founder can provide. If the task is not shown, judge it from what the session said: continue only when "
+        "the next step is plainly part of the same work.\n"
         "- \"escalate\": ONLY when the decision touches a hard stop; or it is a product direction with no "
         "recommendation where the options lead to materially different products; or the session says only the "
         "founder may answer. Give your recommendation.\n"
@@ -950,6 +953,10 @@ def evaluate_question(ctx, event_kind, title, question_text, task=""):
             if parsed:
                 if parsed.get("action") == "continue" and event_kind != "stop":
                     parsed["action"] = "answer"
+                if parsed.get("action") == "pass" and event_kind == "dialog":
+                    # A dialog always waits on someone: never leave it unanswered and unreported.
+                    parsed = {"action": "escalate", "summary": question_text[:300], "options": [],
+                              "recommendation": "Zuuba saw no decision to make here; please check."}
                 parsed["driver"] = drv_name
                 return parsed
             continue
@@ -1011,6 +1018,7 @@ def _wait_for_owner_reply(ctx, eid, mode, wait_seconds):
 
 def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, payload, wait_seconds=DEFAULT_WAIT_SECONDS):
     """Handle one `zuuba answer` request from an AI tool hook."""
+    started = time.monotonic()
     if event_kind not in ("dialog", "stop"):
         return {"ok": True, "action": "pass", "reason": "unsupported event"}
     if is_internal_session(ctx, provider, session_id):
@@ -1046,6 +1054,10 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
         decision = evaluate_question(ctx, event_kind, title, question_text, task)
 
     action = decision.get("action") or "pass"
+    if action in ("answer", "continue") and st["mode"] == "auto" and owner_present(ctx):
+        # `auto` acts only while the owner is away; they came back during the evaluation.
+        _record_answer_event(ctx, session_key, qhash, "pass", "owner returned")
+        return {"ok": True, "action": "pass", "reason": "owner is at this machine"}
     if action == "continue" and continues_today(ctx, session_key) >= MAX_CONTINUES_PER_DAY:
         _record_answer_event(ctx, session_key, qhash, "pass", "continue cap reached")
         return {"ok": True, "action": "pass", "reason": "continue cap reached for today"}
@@ -1107,7 +1119,9 @@ def answer_hook_request(ctx, provider, event_kind, session_id, title, cwd, paylo
             record_chat_route(ctx, sent["sent"], {"kind": "escalation", "id": eid, "title": shown_title,
                                                   "session_id": session_id or "", "provider": provider})
 
-    owner_text, notify_owner = _wait_for_owner_reply(ctx, eid, st["mode"], wait_seconds)
+    # Never hold past the hook's own limit: a reply that lands after it would be lost.
+    hold = min(wait_seconds, HOOK_LIMIT_SECONDS - (time.monotonic() - started))
+    owner_text, notify_owner = _wait_for_owner_reply(ctx, eid, st["mode"], hold)
     if owner_text:
         _mark_escalation(ctx, eid, "answered", "delivered via live hook")
         _refresh_checkin(ctx)

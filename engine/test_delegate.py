@@ -652,6 +652,80 @@ class DecidesOnItsOwn(unittest.TestCase):
         self.assertEqual(a.run("delegate", "status").json["open_escalations"], [])
         self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
 
+    def test_a_dialog_with_nothing_to_decide_is_escalated_not_left_open(self):
+        a, tg, _log = self._world({"action": "pass"})
+        r = a.run("answer", "--provider", "antigravity", "--event", "dialog", "--session-id", "dlg-1",
+                  "--title", "Dialog", "--text", "Pick a colour?", "--wait-seconds", "0").json
+        self.assertTrue(r.get("escalated"), r)
+        self.assertTrue([m for m in tg.messages if "<b>Question - Dialog</b>" in m.get("text", "")])
+
+    def test_carry_on_on_a_dialog_is_an_answer(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Use cards", "why": "recommended"})
+        r = a.run("answer", "--provider", "claude-code", "--event", "dialog", "--session-id", "dlg-2",
+                  "--title", "Layout", "--text", "Cards or table? I recommend cards.", "--wait-seconds", "0").json
+        self.assertEqual((r["action"], r["decision"]), ("answer", "answer"), r)
+        self.assertIn("answering for the owner", r["text"])
+
+    def test_the_daily_cap_counts_carry_ons_beyond_the_last_twenty_events(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Do the next item", "why": "listed"})
+        old = time.time() - 3600
+        events = [{"at": old - i, "hash": "c%d" % i, "action": "continue", "summary": "x"}
+                  for i in range(delegate.MAX_CONTINUES_PER_DAY)]
+        events += [{"at": old + 60 + i, "hash": "p%d" % i, "action": "pass", "summary": ""} for i in range(25)]
+        Path(a.home, "answer-state.json").write_text(json.dumps({"claude-code:own-4": {"events": events}}))
+        # The first turn end is refused at the cap and recorded, which rewrites the stored history;
+        # the carry-ons must survive that rewrite for the second to be refused too.
+        first = self._stop(a, "own-4", "Finished part zero. Next steps: part one.")
+        self.assertEqual(first["reason"], "continue cap reached for today", first)
+        r = self._stop(a, "own-4", "Finished part one. Next steps: part two.")
+        self.assertEqual((r["action"], r["reason"]), ("pass", "continue cap reached for today"), r)
+
+    def test_a_turn_end_at_the_loop_cap_passes_instead_of_messaging_the_owner(self):
+        a, tg, _log = self._world({"action": "continue", "answer": "Next item", "why": "listed"})
+        for i in range(delegate.MAX_CONSECUTIVE_ANSWERS):
+            self.assertEqual(self._stop(a, "own-5", "Part %d done. Next steps: more." % i)["decision"], "continue")
+        r = self._stop(a, "own-5", "Part 9 done. Next steps: more.")
+        self.assertEqual((r["action"], r.get("escalated")), ("pass", None), r)
+        self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
+
+    def test_sessions_say_whether_zuuba_may_decide_here(self):
+        a, _tg, _log = self._world({"action": "pass"})
+        self.assertTrue(a.run("sessions", "--local").json["delegate_active"])
+        a.run("delegate", "off")
+        self.assertFalse(a.run("sessions", "--local").json["delegate_active"])
+
+    def test_every_tools_hook_sends_the_sessions_task(self):
+        a, _tg, log = self._world({"action": "pass"})
+        env = dict(a.env, ZUUBA_HOOK_WAIT_SECONDS="0")
+        task = "Fix the login redirect and open a pull request"
+        tdir = Path(a.dir, "transcripts-task")
+        tdir.mkdir()
+        cases = {
+            "drivers/claude-code/hooks/answer_hook.py": (
+                [{"type": "user", "message": {"role": "user", "content": task}}],
+                lambda t: {"hook_event_name": "Stop", "session_id": "t-cc", "cwd": a.repo, "stop_hook_active": False,
+                           "transcript_path": t, "last_assistant_message": "Done. Next steps: open the PR."}),
+            "drivers/codex/hooks/answer_hook.py": (
+                [{"type": "event_msg", "payload": {"type": "user_message", "message": task}}],
+                lambda t: {"hook_event_name": "Stop", "session_id": "t-cx", "cwd": a.repo, "stop_hook_active": False,
+                           "transcript_path": t, "last_assistant_message": "Done. Next steps: open the PR."}),
+            "drivers/antigravity/hooks/answer_hook.py": (
+                [{"type": "USER_INPUT", "content": task},
+                 {"type": "PLANNER_RESPONSE", "content": "Done. Next steps: open the PR."}],
+                lambda t: {"hookEventName": "Stop", "conversationId": "t-agy", "cwd": a.repo,
+                           "transcriptPath": t, "continuationActive": False}),
+        }
+        for n, (hook, (rows, event)) in enumerate(cases.items()):
+            tpath = tdir / ("t%d.jsonl" % n)
+            tpath.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            before = len(_evaluations(log))
+            p = subprocess.run([sys.executable, os.path.join(k.ROOT, hook)], input=json.dumps(event(str(tpath))),
+                               env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, (hook, p.stderr))
+            evals = _evaluations(log)
+            self.assertEqual(len(evals), before + 1, hook)
+            self.assertIn(task, evals[-1]["argv"][-1], hook)
+
     def test_the_decision_bar_takes_clear_recommendations_and_keeps_hard_stops(self):
         w = World(self, **{"monitoring.always_ask": ["payroll correctness"]})
         a = stand_ins(w.machine("maca"))

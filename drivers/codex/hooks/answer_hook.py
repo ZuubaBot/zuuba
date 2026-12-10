@@ -75,6 +75,36 @@ def _last_assistant_text(transcript_path):
     return last_text
 
 
+def _read_task(transcript_path):
+    """The first thing the person typed in this conversation, so the decision knows the task."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return ""
+    try:
+        with open(transcript_path, "rb") as fh:
+            lines = fh.read(262_144).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    fallback = ""
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        payload = row.get("payload") if isinstance(row, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("type") == "user_message" and isinstance(payload.get("message"), str):
+            text = payload["message"].strip()
+            if text:
+                return text[:1500]
+        if not fallback and payload.get("type") == "message" and payload.get("role") == "user":
+            text = _extract_content_text(payload.get("content"))
+            # Skip what the tool itself injects (environment, instruction files).
+            if text and not text.lstrip().startswith(("<", "# AGENTS.md")):
+                fallback = text[:1500]
+    return fallback
+
+
 def _call_zuuba(event_kind, session_id, title, cwd, payload):
     cmd = [
         sys.executable, ZUUBA, "answer",
@@ -136,6 +166,9 @@ def main():
         payload = {"questions": questions} if isinstance(questions, list) and questions else {
             "text": json.dumps(tool_input, ensure_ascii=False)
         }
+        task = _read_task(event.get("transcript_path") or "")
+        if task:
+            payload["task"] = task
         result = _call_zuuba("dialog", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             reason = result["text"] + " Proceed using this answer without asking the user again."
@@ -151,7 +184,11 @@ def main():
             text = _last_assistant_text(event.get("transcript_path") or "")
         if not text or not text.strip():
             return
-        result = _call_zuuba("stop", session_id, title, cwd, {"text": text.strip()})
+        payload = {"text": text.strip()}
+        task = _read_task(event.get("transcript_path") or "")
+        if task:
+            payload["task"] = task
+        result = _call_zuuba("stop", session_id, title, cwd, payload)
         if isinstance(result, dict) and result.get("action") == "answer" and result.get("text"):
             print(json.dumps({"decision": "block", "reason": result["text"]}))
 

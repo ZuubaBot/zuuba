@@ -14,6 +14,7 @@ Zero AI tool names live here: every driver name is validated against the
 shipped AI tool drivers on disk.
 """
 
+import copy
 import datetime as dt
 import time
 
@@ -51,12 +52,12 @@ def load_state(ctx, local=False):
     key = ctx.checkout
     hit = _CACHE.get(key)
     if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
-        return _clean_state(hit[1])
+        return copy.deepcopy(hit[1])
     try:
         _, data = shared.read(ctx)
         if isinstance(data, dict) and "providers" in data:
             st = _clean_state(data["providers"])
-            _CACHE[key] = (time.monotonic(), st)
+            _CACHE[key] = (time.monotonic(), copy.deepcopy(st))
             if st != _clean_state(read_json(_local_path(ctx))):
                 write_json(_local_path(ctx), st)
             return st
@@ -174,14 +175,16 @@ def quota_in_final(driver, session_id, text):
     """Did this session's turn end on the provider's usage limit?
 
     A driver that can read the provider's own error record says so
-    (`session_quota`). Otherwise only a short final message that is itself a
+    (`session_quota`; None when it cannot find the record). Otherwise only a short final message that is itself a
     limit notice counts: a report that mentions a 429 or a rate limit it fixed
     is work, not an outage."""
     if session_id and hasattr(driver, "session_quota"):
         try:
-            return bool(driver.session_quota(session_id))
+            known = driver.session_quota(session_id)
         except (OSError, RuntimeError, ValueError):
-            return False
+            known = None
+        if known is not None:
+            return bool(known)
     text = str(text or "").strip()
     return bool(text) and len(text) <= QUOTA_TEXT_MAX and bool(driver.is_quota_error(text))
 
