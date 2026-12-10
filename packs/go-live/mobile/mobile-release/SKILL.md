@@ -18,8 +18,8 @@ You run a procedure. **A situation this page does not cover is a stop with nothi
 
 | | In the user's own session | As a worker under the manager |
 |---|---|---|
-| The questions under "Ask once" | One question to the user, before anything starts. | The brief carries the answers. A missing answer: message the manager and end your turn. Never the user. |
-| The go-ahead | The user's answer to that one question covers the whole run. | The brief is the go-ahead. The manager has already asked the engine how much it may do alone. |
+| The questions under "Ask once" | One question to the user, before anything starts. Started by the release playbook on the user's order to release, a direct update asks nothing: work out every answer; a store build still asks, with its cost. | The brief carries the answers. A missing answer: message the manager and end your turn. Never the user. |
+| The go-ahead | The user's answer to that one question covers the whole run; for a direct update the release playbook started, the user's order to release does. | The brief is the go-ahead. The manager has already asked the engine how much it may do alone. |
 | A stop | Tell the user, in the tool's own words. | `BLOCKED` to the manager, in the tool's own words, and end your turn. |
 | The last word | The report below, to the user. | The same report, as your `DONE`. |
 
