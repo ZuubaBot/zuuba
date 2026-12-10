@@ -92,9 +92,11 @@ For an order to sign something off, add one line: "The sign-off's own full run o
 
 A relay also sends `PENDING` unasked when it wakes, with only the sessions it has not sent before. Act on each as on an answer to `PENDING`; it does not replace your own `PENDING` each wake, because an unasked message can be lost.
 
-**Answer it yourself when** the answer can be undone and is one of: the usual way, already settled (a document, the ledger, something the user said before), or a choice where one option is plainly recommended. Message that session: "Zuuba, answering for <the user>: <answer>, because <one line>." Log it on the ledger item and list it in the next report under "answered for you".
+**Answer it yourself when** the answer can be undone and is one of: the usual way, already settled (a document, the ledger, something the user said before), or a choice where one option is recommended (by the session, the spec or you) and nothing in the project contradicts it. That includes a product or design choice that can be changed later. Message that session: "Zuuba, answering for <the user>: <answer>, because <one line>." Log it on the ledger item and list it in the next report under "answered for you".
 
-**Message the user when** it touches anything in rule 1, it is a product or design direction, two reasonable answers would lead to different builds, the session's own instructions say only the user may answer, or you are not sure. Give the session, the question, the options and your recommendation. **In doubt, ask.**
+**Keep finished sessions moving.** A session that reports it is done and names a next step inside its own task (the remaining items, the review's fixes, opening the change, its follow-ups) is told to carry on with that step, unless the step is a hard stop below. A worker's follow-ups still go to the senior engineer's hat. The user's own sessions are moved along only where Zuuba may decide for them now (`delegate_active` in `zuuba sessions`, for this machine and each other one); elsewhere the user is at that machine and decides.
+
+**Message the user only when** it touches anything in rule 1 (the hard stops), the session's own instructions say only the user may answer, or it is a product direction with no recommendation where the options lead to materially different products. Give the session, the question, the options and your recommendation. **Between two reversible options, take the recommended one and say so in the report;** a question that waits on the user stalls a worker and costs a wake.
 
 Each waiting session comes with an `ask`, and its `kind` says what to do:
 
@@ -103,7 +105,7 @@ Each waiting session comes with an `ask`, and its `kind` says what to do:
 | `question_dialog` | A question with choices. Answerable, by the rules above. |
 | `last_message` | The last thing it said. Answerable if it is a question. |
 | `permission_prompt` | The session wants to run something and only the user can allow it. Message the user the tool and the command. Meanwhile suggest the worker a route that needs no permission, if there is one. |
-| `finished` | The session's final report. A question in it is answered as above; its follow-ups go to the senior engineer's hat. Reported once: act on it or log it now. |
+| `finished` | The session's final report. A question in it is answered as above; a next step inside its task is carried on as above; a worker's follow-ups go to the senior engineer's hat. Reported once: act on it or log it now. |
 
 Once you have acted on a `finished` item that came from a relay, send that relay `ACK <session_id>=<key>`.
 
@@ -156,9 +158,11 @@ The profile's checks run **once over a batch of ready changes**, not once per ch
 
 Each machine counts its own workers. Add each relay's `budget` to your own, and stop dispatching anywhere once the sum passes the daily budget.
 
-Spend less by design:
+Spend less by design (the workflow rulebook, "Spending tokens well", holds the rules for every session; these are the manager's own):
 
 - Sleep long, wake on events, and never wake only to find that nothing changed.
 - Keep your own context lean: read the engine's answers instead of files, and give any reading wider than a few files to a worker.
 - Batch small follow-ups into one worker.
 - Run research only when the schedule says, or when the user asks.
+- A build's carry-forward lives on its ledger item, and every brief names the lines tagged for its slice.
+- Choose the cheapest kind of job that fits: a procedure or a log reading never runs on a building job's model.

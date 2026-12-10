@@ -130,6 +130,9 @@ class DelegateStateAndGuards(unittest.TestCase):
         self.assertFalse(delegate.looks_like_question("All 42 unit tests passed and the build is green."))
         self.assertFalse(delegate.looks_like_question("Done! See https://example.com/pr?tab=files for details."))
         self.assertFalse(delegate.looks_like_question("Updated code:\n```python\nx = a if b else c  # really?\n```\nDone."))
+        self.assertTrue(delegate.offers_next_step("Shipped the fix.\n\n**Follow-ups**\n- add the retry test"))
+        self.assertTrue(delegate.offers_next_step("Part one is done. Next step: wire the API."))
+        self.assertFalse(delegate.offers_next_step("All 42 unit tests passed and the build is green."))
 
         self.assertEqual(delegate.parse_chat_command("delegate"), ("delegate", "status", None))
         self.assertEqual(delegate.parse_chat_command("/delegate on"), ("delegate", "on", None))
@@ -568,6 +571,99 @@ class LoopGuardAndEscalationLiveWait(unittest.TestCase):
         agy_log = Path(a.env["STUB_DIR"], "agy.log").read_text()
         self.assertIn(sid, agy_log)
         self.assertIn("--dangerously-skip-permissions", agy_log)
+
+
+def _evaluations(log):
+    """The evaluation calls a stub tool received (not its session listings)."""
+    if not os.path.exists(log):
+        return []
+    rows = [json.loads(line) for line in Path(log).read_text().splitlines() if line.strip()]
+    return [r for r in rows if "-p" in r["argv"]]
+
+
+class DecidesOnItsOwn(unittest.TestCase):
+    """The owner wants sessions kept moving: clear calls are made, and only hard stops reach them."""
+
+    def _world(self, decision, idle="3600"):
+        w = World(self)
+        a = stand_ins(w.machine("maca"))
+        tg = _TelegramHarness(self)
+        tg.attach(a)
+        log = os.path.join(a.dir, "eval.log")
+        _make_eval_stub(os.path.join(a.bin, "claude"), decision, log_path=log, tool_kind="claude")
+        a.run("delegate", "on")
+        a.env["ZUUBA_TEST_IDLE_S"] = idle
+        return a, tg, log
+
+    def _stop(self, a, sid, text, task=None):
+        payload = {"text": text}
+        if task:
+            payload["task"] = task
+        p = subprocess.run([sys.executable, k.ZUUBA, "answer", "--provider", "claude-code", "--event", "stop",
+                            "--session-id", sid, "--title", "Owner session", "--wait-seconds", "0"],
+                           cwd=a.repo, env=a.env, input=json.dumps(payload), capture_output=True, text=True)
+        return k.Result(p).json
+
+    def test_finished_turn_with_a_clear_next_step_is_told_to_carry_on(self):
+        a, tg, log = self._world({"action": "continue", "answer": "Open the pull request for the fix",
+                                  "why": "the session named it as the next step of its task"})
+        r = self._stop(a, "own-1", "Done: the fix is in and tests pass.\n\nNext steps\n- Open the pull request",
+                       task="Fix the login redirect and open a PR")
+        self.assertEqual((r["action"], r["decision"]), ("answer", "continue"), r)
+        self.assertIn("carry on", r["text"])
+        self.assertIn("Open the pull request", r["text"])
+        prompt = _evaluations(log)[-1]["argv"][-1]
+        self.assertIn("Fix the login redirect and open a PR", prompt)   # the task reaches the decision
+        self.assertIn('"continue"', prompt)
+        self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
+
+    def test_a_report_with_no_question_and_no_next_step_never_costs_an_evaluation(self):
+        a, _tg, log = self._world({"action": "continue", "answer": "x", "why": "y"})
+        r = self._stop(a, "own-2", "All 42 unit tests passed and the build is green.")
+        self.assertEqual((r["action"], r["reason"]), ("pass", "not a question"))
+        self.assertEqual(_evaluations(log), [])
+
+    def test_carrying_on_is_capped_per_session_per_day(self):
+        a, _tg, _log = self._world({"action": "continue", "answer": "Do the next item", "why": "listed"})
+        old = time.time() - 3600   # outside the ten-minute loop window, inside the day
+        events = [{"at": old - i, "hash": "h%d" % i, "action": "continue", "summary": "x"}
+                  for i in range(delegate.MAX_CONTINUES_PER_DAY)]
+        Path(a.home, "answer-state.json").write_text(json.dumps({"claude-code:own-3": {"events": events}}))
+        r = self._stop(a, "own-3", "Finished part one. Next steps: part two.")
+        self.assertEqual((r["action"], r["reason"]), ("pass", "continue cap reached for today"), r)
+
+    def test_zuubas_own_workers_go_to_the_manager_not_the_evaluator(self):
+        a, _tg, log = self._world({"action": "answer", "answer": "x", "why": "y"})
+        Path(a.home, "workers.json").write_text(json.dumps(
+            {"demo-w-7-fix": {"session_id": "wrk-7", "driver": "claude-code"}}))
+        r = a.run("answer", "--provider", "claude-code", "--event", "dialog", "--session-id", "wrk-7",
+                  "--title", "demo-w-7-fix", "--text", "Should I split the module?", "--wait-seconds", "0").json
+        self.assertEqual((r["action"], r["reason"]), ("pass", "internal Zuuba session"))
+        self.assertEqual(_evaluations(log), [])
+
+    def test_an_owner_at_the_machine_is_never_held_or_messaged(self):
+        a, tg, _log = self._world({"action": "escalate", "summary": "Change the billing tier?",
+                                   "options": ["Yes", "No"], "recommendation": "No"}, idle="2")
+        started = time.monotonic()
+        r = a.run("answer", "--provider", "antigravity", "--event", "dialog", "--session-id", "here-1",
+                  "--title", "Billing", "--text", "Change the billing tier?", "--wait-seconds", "120").json
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((r["action"], r["reason"]), ("pass", "owner is at this machine"), r)
+        self.assertEqual(a.run("delegate", "status").json["open_escalations"], [])
+        self.assertFalse([m for m in tg.messages if "<b>Question - " in m.get("text", "")])
+
+    def test_the_decision_bar_takes_clear_recommendations_and_keeps_hard_stops(self):
+        w = World(self, **{"monitoring.always_ask": ["payroll correctness"]})
+        a = stand_ins(w.machine("maca"))
+        log = os.path.join(a.dir, "eval.log")
+        _make_eval_stub(os.path.join(a.bin, "claude"), {"action": "pass"}, log_path=log, tool_kind="claude")
+        a.run("delegate", "on")
+        a.run("answer", "--provider", "claude-code", "--event", "dialog", "--session-id", "bar-1",
+              "--title", "Layout", "--text", "Cards or a table? I recommend cards.", "--wait-seconds", "0")
+        prompt = _evaluations(log)[-1]["argv"][-1]
+        self.assertIn("payroll correctness", prompt)
+        self.assertIn("Take the session's recommendation", prompt)
+        self.assertNotIn("In doubt, escalate", prompt)
 
 
 class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):

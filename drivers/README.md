@@ -25,7 +25,8 @@ The code host is not a driver: the work ledger and the merge batch are built on 
 | `evaluate(prompt, cwd, model=None, effort=None, timeout=45)` | Run one read-only, single-turn evaluation prompt (never mutating files or recursing into hooks) and return `{"ok", "text", "error", "quota"}`. |
 | `asking(session_id)` | What a waiting session wants: `{"kind": "question_dialog", "questions"}`, `{"kind": "permission_prompt", "tool", "detail"}`, `{"kind": "last_message", "text"}`, or `None`. A question or a prompt may carry `call_id`, different each time it is asked, so the same question asked twice is told apart. |
 | `final_message(session_id)` | `(key, text)` of the last thing a session said, the key being the same every time that message is read; `(None, None)` if there is none. |
-| `is_quota_error(text)` | Whether an error or final message indicates provider rate-limit or quota exhaustion (used for automatic failover and cooldown). |
+| `is_quota_error(text)` | Whether an error, or a short final message that is itself a limit notice, indicates provider rate-limit or quota exhaustion (used for automatic failover and cooldown). The engine never applies it to a long report. |
+| `session_quota(session_id)` (optional) | Whether the session's latest turn ended on the provider's usage limit, read from the error the tool recorded, never from words in an answer. Preferred over `is_quota_error` when present. |
 | `spend(since)` | `({session_id: totals}, {model: totals})` for everything after `since`. Each totals has `input`, `cache_write`, `cache_read`, `output`, `calls` and `iet`: input-equivalent tokens, each kind of token weighted by its price relative to a fresh input token. A helper a session starts counts against that session. |
 | `playbook_prompt(role)` | The prompt that starts Zuuba's own playbook for `manager` or `relay` in this tool. |
 | `watch_hint(name)` | What a person types to watch a session. |

@@ -521,6 +521,42 @@ class ProviderSwitchingAndFailover(unittest.TestCase):
         self.assertTrue(row["ask"].get("quota_exhausted"))
         self.assertIn("codex", a.run("provider", "status").json["cooldowns"])
 
+    def test_a_report_that_mentions_a_limit_is_work_not_an_outage(self):
+        w = World(self, **{"ai_tool.fallback": ["antigravity"]})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        report = ("DONE: the AI endpoint now answers 429 AI_COST_CAP_REACHED once a store passes its cap, "
+                  "the login rate limit test is fixed, and the usage limit banner ships. " + "Details. " * 40)
+        k.write_stub(os.path.join(a.bin, "codex"),
+                     "#!/usr/bin/env python3\nimport json, sys\n"
+                     "print(json.dumps({'type': 'thread.started', 'thread_id': 'codex-r-1'}), flush=True)\n"
+                     "print(json.dumps({'type': 'item.completed', 'item': {'id': 'm1', 'type': 'agent_message', "
+                     "'text': %r}}), flush=True)\n" % report)
+        sp = a.run("spawn", "demo-w-8-cap", "--brief", a.brief(), "--driver", "codex")
+        self.assertTrue(sp.json["ok"], sp)
+        time.sleep(0.2)
+        row = next(x for x in a.run("pending").json["waiting"] if x["name"] == "demo-w-8-cap")
+        self.assertFalse(row["ask"].get("quota_exhausted"))
+        self.assertNotIn("codex", a.run("provider", "status").json["cooldowns"])
+
+    def test_quota_is_read_from_the_providers_record_before_any_words(self):
+        import providers
+
+        class Words:
+            def is_quota_error(self, text):
+                return "limit" in text
+
+        class Record(Words):
+            def __init__(self, hit):
+                self.hit = hit
+
+            def session_quota(self, sid):
+                return self.hit
+
+        self.assertTrue(providers.quota_in_final(Words(), "s", "You've hit your usage limit."))
+        self.assertFalse(providers.quota_in_final(Words(), "s", "Fixed the rate limit. " * 30))
+        self.assertFalse(providers.quota_in_final(Record(False), "s", "You've hit your usage limit."))
+        self.assertTrue(providers.quota_in_final(Record(True), "s", "a long report " * 50))
+
     def test_automatic_failover_skips_unstarted_missing_binary_driver(self):
         w = World(self, **{"ai_tool.fallback": ["codex", "antigravity"]})
         a = with_all_tools(stand_ins(w.machine("maca")))
