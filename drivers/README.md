@@ -71,7 +71,7 @@ Every function takes `state_dir`, the folder the AI tool's bridge reads. The cha
 | `secret_status(state_dir)` | Does this machine hold a secret the channel accepts? `{"ok", "account", "problem"}`: `ok` is true with the name the channel knows the account by, false when none is saved or the channel refused it, `None` when the channel could not be asked. Never return the secret. |
 | `save_secret(secret, state_dir)` | Keep the secret the user typed, in `state_dir` and nowhere else, readable by the user alone. Raise `ValueError` for something that is not one at all. |
 | `instructions(state_dir, account=None)` | What to tell the user at the machine: `{"secret": how to get the channel's secret, "pair": how to get a pairing code}`. `account` is the name `secret_status` gave. It asks the channel nothing. |
-| `shared_key(state_dir)` | 32 bytes derived from the channel's secret (such as HMAC-SHA256 of the secret over a fixed label), the same on every one of the owner's machines that saved it; `None` when this machine holds no secret. The engine seals what machines leave each other on the code host with it (decision 0051). Never return the secret itself. |
+| `shared_key(state_dir)` | 32 bytes derived from the channel's secret (such as HMAC-SHA256 of the secret over a fixed label), the same on every one of the owner's machines that saved it; `None` when this machine holds no secret. The engine seals what machines leave each other on the code host with it (decisions 0051 and 0053). Never return the secret itself. |
 
 The engine hands `save_secret` and `pair` only what the user typed at the machine's own terminal. A driver must never take either from anywhere else: not from a message on the channel, and not from a file.
 

@@ -5,15 +5,21 @@ import os
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import types
 import unittest
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import delegate
+import refs
+import seal
 from test_drivers_multi import with_all_tools
 from test_failover import access
+from test_orders import project_key
 from test_up import call, stand_ins
 import testkit as k
 from testkit import T0, World, plus, write_stub
@@ -1130,12 +1136,14 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         self.assertTrue(any(m.get("text", "").startswith("<b>Answered - Billing fix</b>") and "Delivered your answer" in m["text"]
                             and "on macb" in m.get("text", "") for m in tg.messages), tg.messages)
 
-        # Inbox ref is pruned and open_escalations is cleared
-        inbox_raw = subprocess.run(
-            ["git", "-C", w.origin, "log", "-1", "--format=%B", "refs/zuuba/inbox/macb"],
-            capture_output=True, text=True, check=True,
-        ).stdout
-        self.assertEqual(json.loads(inbox_raw)["replies"], [])
+        # Inbox ref is sealed, pruned, and open_escalations is cleared
+        inbox = w.ref("refs/zuuba/inbox/macb")
+        self.assertEqual(sorted(inbox), ["sealed", "v"])
+        self.assertNotIn("Approve after checking ledger", json.dumps(inbox))
+        self.assertEqual(seal.unseal(project_key("123:fake"), "refs/zuuba/inbox/macb", inbox), {"replies": []})
+        parents = subprocess.run(["git", "--git-dir", w.origin, "rev-list", "--parents", "-n", "1", "refs/zuuba/inbox/macb"],
+                                 capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(len(parents), 1, parents)                                          # no history kept
         self.assertEqual(a.at(plus(6), "delegate", "status").json["open_escalations"], [])
 
     def _escalated_on_macb(self):
@@ -1188,6 +1196,280 @@ class CrossMachineEscalationAndTelegramInbox(unittest.TestCase):
         self.assertEqual(len(told), 1, tg.messages)
         a.at(plus(15))  # macb took it, so maca has nothing more to say
         self.assertFalse(any("never took it" in m.get("text", "") for m in tg.messages), tg.messages)
+
+
+class SealedOwnerReplies(unittest.TestCase):
+    """Owner replies cross machines sealed with the orders' key, bound to the inbox they sit on (decision 0053)."""
+    TEXT, OWNER, EID = "Approve after the ledger", "owner-id-1", "q1abc"
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.home, True)
+        self.store, self.given, self.writes, self.then_raise, self.cannot_make = {}, [], 0, False, False
+        self.hook_hangs = None   # (started, release): the hook thread's push hangs, then fails without landing
+        self.write_error = None  # (error, landed first): what the push step raises
+
+        def make_value(root, doc):
+            if self.cannot_make:
+                raise RuntimeError("git commit-tree failed: no space left")
+            return doc                                       # the fake commit id is the document itself
+
+        def read_inbox(root, name, timeout=None):
+            self.given.append(timeout)
+            return self.store.get(name, (None, None))
+
+        def write_inbox(root, name, expected, doc, timeout=None):
+            self.given.append(timeout)
+            if self.hook_hangs and threading.current_thread().name == "hook":
+                self.hook_hangs[0].set()
+                self.hook_hangs[1].wait(10)
+                raise RuntimeError("cannot reach origin: no answer within 5 s")
+            if self.write_error and not self.write_error[1]:
+                raise self.write_error[0]
+            if self.store.get(name, (None, None))[0] != expected:
+                return False
+            self.writes += 1
+            self.store[name] = ("s%d" % self.writes, doc)
+            if self.then_raise:                              # landed, but the push was killed at its limit
+                raise RuntimeError("cannot reach origin: no answer within 5 s")
+            if self.write_error:
+                raise self.write_error[0]
+            return True
+        for name, fake in (("read_inbox", read_inbox), ("write_inbox", write_inbox), ("make_value", make_value)):
+            p = patch.object(refs, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+        p = patch.object(delegate, "_load_escalations", lambda ctx: {self.EID: {"id": self.EID, "status": "open"}})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def ctx(self, name, secret=b"s" * 32):
+        return SimpleNamespace(name=name, checkout="/nowhere", slug="demo", chat_dir="", listen_until=None,
+                               chat=SimpleNamespace(owner=lambda d: self.OWNER, shared_key=lambda d: secret),
+                               path=lambda f: os.path.join(self.home, f))
+
+    def queue(self, to="macb"):
+        return delegate._queue_remote_reply(self.ctx("maca"), to, self.EID, self.OWNER, self.TEXT)
+
+    def opened(self, name="macb"):
+        k = seal.project_key(b"s" * 32, "demo")
+        return seal.unseal(k, refs.INBOX_PREFIX + name, self.store[name][1])
+
+    def outcome(self, call):
+        """What `call` returned, or what it raised: a missing guard fails an assertion, not with an error."""
+        try:
+            return call()
+        except Exception as why:
+            return {"raised": repr(why)}
+
+    def forward(self, holder, sealed_replies=True):
+        target = {"id": self.EID, "machine": "macb", "title": "Billing fix", "local": False,
+                  "sealed_replies": sealed_replies}
+        with patch.object(delegate, "_all_open_escalations", lambda ctx: [target]), \
+                patch.object(delegate, "_load_escalations", lambda ctx: {}):                # open on macb, not here
+            return self.outcome(lambda: delegate.handle_owner_reply(holder, self.EID, self.TEXT, owner=self.OWNER))
+
+    def dropped(self):
+        path = os.path.join(self.home, "watch.log")
+        lines = Path(path).read_text() if os.path.exists(path) else ""
+        self.assertNotIn(self.TEXT, lines)
+        return [json.loads(line) for line in lines.splitlines() if line.strip()]
+
+    def test_a_reply_goes_sealed_and_is_delivered_and_the_ref_holds_no_text_or_owner_in_the_clear(self):
+        self.assertTrue(self.queue())
+        doc = self.store["macb"][1]
+        self.assertEqual(sorted(doc), ["sealed", "v"])
+        for clear in (self.TEXT, self.OWNER, '"replies"'):
+            self.assertNotIn(clear, json.dumps(doc))
+        got = delegate._pull_remote_reply(self.ctx("macb"))
+        self.assertEqual([(r["id"], r["owner"], r["text"]) for r in got], [(self.EID, self.OWNER, self.TEXT)])
+        self.assertEqual(self.opened(), {"replies": []})                                  # taken off the inbox
+
+    def test_an_unsealed_or_changed_entry_is_dropped_never_delivered_and_logged_once_without_its_text(self):
+        entry = {"id": self.EID, "owner": self.OWNER, "text": self.TEXT, "at": delegate.now_utc().isoformat()}
+        sealed = seal.seal(seal.project_key(b"s" * 32, "demo"), refs.INBOX_PREFIX + "macb", {"replies": [entry]})
+        raw = bytearray(__import__("base64").b64decode(sealed["sealed"]))
+        raw[seal.NONCE] ^= 1
+        changed = dict(sealed, sealed=__import__("base64").b64encode(bytes(raw)).decode("ascii"))
+        for n, doc in enumerate(({"replies": [entry]}, changed)):
+            self.store["macb"] = ("bad%d" % n, doc)
+            for _ in range(2):
+                self.assertEqual(delegate._pull_remote_reply(self.ctx("macb")), [])
+            self.assertEqual(self.outcome(self.opened), {"replies": []})                  # replaced, not delivered
+        logged = self.dropped()
+        self.assertEqual([(e["unopened"], e["sha"]) for e in logged],
+                         [(refs.INBOX_PREFIX + "macb", "bad0"), (refs.INBOX_PREFIX + "macb", "bad1")])
+        self.assertIn("not sealed", logged[0]["note"])
+        self.assertIn("changed", logged[1]["note"])
+        self.assertTrue(self.queue())
+        self.assertEqual([r["text"] for r in self.opened()["replies"]], [self.TEXT])
+
+    def test_a_sealed_reply_moved_to_another_machines_inbox_does_not_open(self):
+        self.assertTrue(self.queue())
+        self.store["macc"] = self.store["macb"]
+        self.assertEqual(delegate._pull_remote_reply(self.ctx("macc")), [])
+        self.assertIn("another ref", self.dropped()[0]["note"])
+
+    def test_a_machine_without_the_chat_channel_secret_neither_queues_nor_delivers(self):
+        res = self.forward(self.ctx("maca", secret=None))
+        self.assertIn("secret is missing on maca", res.get("reply", res))
+        self.assertIn("run zuuba up there", res.get("reply", res))
+        self.assertNotIn("macb", self.store)
+        self.assertTrue(self.queue())
+        calls = len(self.given)
+        self.assertEqual(self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb", secret=None))), [])
+        self.assertEqual(len(self.given), calls)                                            # not even a look
+        self.assertEqual(len(self.opened()["replies"]), 1)                                  # still waiting for it
+
+    def test_no_answer_is_queued_for_a_machine_whose_check_in_does_not_say_it_opens_sealed_replies(self):
+        res = self.forward(self.ctx("maca"), sealed_replies=False)
+        self.assertIn("macb cannot open sealed replies", res.get("reply", res))
+        self.assertIn("run zuuba up there", res.get("reply", res))
+        self.assertNotIn("macb", self.store)
+        self.assertTrue(delegate.opens_sealed_replies(self.ctx("macb")))
+        self.assertFalse(delegate.opens_sealed_replies(self.ctx("macb", secret=None)))
+
+    def test_a_write_that_lands_and_then_fails_delivers_what_it_took_and_says_the_answer_may_have_been_sent(self):
+        self.then_raise = True
+        res = self.forward(self.ctx("maca"))
+        self.assertIn("may have been sent to macb", res.get("reply", res))
+        self.assertEqual([r["text"] for r in self.opened()["replies"]], [self.TEXT])
+        got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
+        self.assertEqual([r["text"] for r in got], [self.TEXT])                            # taken off, so delivered
+        self.assertEqual(self.opened(), {"replies": []})
+
+    def test_a_failure_before_any_push_leaves_the_reply_on_the_inbox_and_says_it_was_not_sent(self):
+        self.assertTrue(self.queue())
+        self.cannot_make = True
+        self.assertEqual(self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb"))), [])
+        self.assertEqual(len(self.opened()["replies"]), 1)                                  # there for the next look
+        res = self.forward(self.ctx("maca"))
+        self.assertIn("was not sent to macb", res.get("reply", res))
+
+    def test_the_hook_and_the_watcher_racing_for_one_reply_deliver_it_once(self):
+        """The hook's push hangs and then fails without landing; meanwhile the watcher's compare-and-swap wins."""
+        esc = {self.EID: {"id": self.EID, "status": "open", "title": "Billing fix", "provider": "p", "session_id": "sid"}}
+        deliveries, got = [], {}
+        self.hook_hangs = (threading.Event(), threading.Event())
+        target = self.ctx("macb")
+        target.__dict__.update(manager="m", chat=SimpleNamespace(owner=lambda d: self.OWNER, send=lambda *a: None,
+                                                                 shared_key=lambda d: b"s" * 32))
+        self.assertTrue(self.queue())
+        with patch.object(delegate, "_load_escalations", lambda c: esc), \
+                patch.object(delegate, "_mark_escalation", lambda c, e, st, n=None: esc[e].update(status=st)), \
+                patch.object(delegate, "_refresh_checkin", lambda c: None), \
+                patch.object(delegate, "_owner_id", lambda c: None), \
+                patch.object(delegate, "_deliver_to_existing_session",
+                             lambda c, e, t: (deliveries.append(("watcher", t)), (True, "sent"))[1]):
+            hook = threading.Thread(name="hook", target=lambda: got.update(
+                hook=self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb"), eid=self.EID))))
+            hook.start()
+            self.assertTrue(self.hook_hangs[0].wait(5))                # the race really ran
+            delegate.service_remote_inbox(target)                    # the watcher's pass while the hook's push hangs
+            self.hook_hangs[1].set()
+            hook.join()
+        deliveries += [("hook", r["text"]) for r in got["hook"]]
+        self.assertEqual(deliveries, [("watcher", self.TEXT)])
+
+    def test_an_answer_sent_again_is_claimed_afresh_when_the_claimer_of_the_first_died(self):
+        self.assertTrue(self.queue())
+        self.assertEqual(len(delegate._pull_remote_reply(self.ctx("macb"))), 1)          # claimed; then it died
+        self.assertTrue(self.queue())                                                       # the owner sends it again
+        got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
+        self.assertEqual([r["text"] for r in got], [self.TEXT])
+
+    def push_then_check_cannot_start(self, push_fails):
+        """What push_value raises when the push started and failed, then its landing check's ls-remote cannot start."""
+        def call(args, timeout, env=None):
+            if "ls-remote" in args:
+                raise OSError(11, "Resource temporarily unavailable")
+            if push_fails == "exit 1":
+                return subprocess.CompletedProcess(args, 1, "", "connection reset")
+            raise RuntimeError("cannot reach origin: no answer within 5 s")
+        with patch.object(refs, "_origin", call):
+            return self.outcome(lambda: refs.push_value("/nowhere", refs.INBOX_PREFIX + "macb", None, "abc", 5))
+
+    def test_a_push_that_exits_1_then_cannot_check_its_landing_may_have_landed(self):
+        raised = self.push_then_check_cannot_start("exit 1").get("raised", "")
+        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+
+    def test_a_push_that_timed_out_then_cannot_check_its_landing_may_have_landed(self):
+        raised = self.push_then_check_cannot_start("timeout").get("raised", "")
+        self.assertTrue(raised.startswith("OSError"), raised)                              # never NotSent
+
+    def test_only_a_push_that_never_started_counts_as_not_sent(self):
+        with patch.object(refs, "_origin", side_effect=OSError(11, "Resource temporarily unavailable")):
+            raised = self.outcome(lambda: refs.push_value("/nowhere", refs.INBOX_PREFIX + "macb", None, "abc", 5))
+        self.assertIn("NotSent", raised.get("raised", ""))
+        self.assertTrue(self.queue())
+        self.write_error = (refs.NotSent("git push could not start"), False)
+        self.assertEqual(self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb"))), [])
+        self.assertEqual(len(self.opened()["replies"]), 1)                                  # still there: not sent
+        self.write_error = (OSError(11, "ls-remote could not start"), True)                 # after the push landed
+        got = self.outcome(lambda: delegate._pull_remote_reply(self.ctx("macb")))
+        self.assertIsInstance(got, list, got)
+        self.assertEqual([r["text"] for r in got], [self.TEXT])                             # may have landed: delivered
+
+    def test_a_local_answer_the_hook_took_at_the_last_moment_is_not_delivered_again(self):
+        delivered = []
+        with patch.object(delegate, "_consume_local_reply", lambda c, e: None), \
+                patch.object(delegate, "_mark_escalation", lambda *a: None), \
+                patch.object(delegate, "_refresh_checkin", lambda c: None), \
+                patch.object(delegate, "_deliver_to_existing_session",
+                             lambda c, e, t: (delivered.append(t), (True, "sent"))[1]):
+            res = self.outcome(lambda: delegate.handle_owner_reply(self.ctx("macb"), self.EID, self.TEXT, owner=self.OWNER))
+        self.assertEqual(delivered, [])
+        self.assertTrue(res.get("ok"), res)
+
+    def test_a_reply_file_the_hook_took_first_is_not_delivered_again_by_the_watcher(self):
+        target = self.ctx("macb")
+        os.makedirs(delegate._reply_dir(target))
+        Path(delegate._reply_path(target, self.EID)).write_text(json.dumps({"id": self.EID, "text": self.TEXT}))
+        with patch.object(delegate.os, "unlink", side_effect=FileNotFoundError):              # gone between read and unlink
+            self.assertIsNone(delegate._consume_local_reply(target, self.EID))
+        delivered = []
+        with patch.object(delegate, "_pull_remote_reply", lambda c: [{"id": self.EID, "text": self.TEXT}]), \
+                patch.object(delegate, "_consume_local_reply", lambda c, e: None), \
+                patch.object(delegate, "_mark_escalation", lambda *a: None), \
+                patch.object(delegate, "_refresh_checkin", lambda c: None), \
+                patch.object(delegate, "_owner_id", lambda c: None), \
+                patch.object(delegate, "_deliver_to_existing_session",
+                             lambda c, e, t: (delivered.append(t), (True, "sent"))[1]):
+            self.assertEqual(delegate.service_remote_inbox(target), 1)
+        self.assertEqual(delivered, [])
+
+    def test_the_hooks_wait_holds_each_look_at_the_inbox_to_the_end_of_the_hold(self):
+        self.assertTrue(self.queue())
+        self.given.clear()
+        target = self.ctx("macb")
+        with patch.object(delegate, "owner_present", lambda ctx: False), \
+                patch.object(delegate, "_idle_seconds", lambda ctx: None), \
+                patch.object(delegate, "load_state", lambda ctx, fetch=False: {"mode": "on"}):
+            got = delegate._wait_for_owner_reply(target, self.EID, "on", 20)
+        self.assertEqual(got, (self.TEXT, True))
+        self.assertTrue(self.given)
+        for timeout in self.given:
+            self.assertLessEqual(timeout, 15)
+        self.assertIsNone(target.listen_until)                                              # as it was before the hold
+
+    def test_every_call_to_origin_for_the_inbox_is_held_to_the_time_left(self):
+        holder, target = self.ctx("maca"), self.ctx("macb")
+        holder.listen_until = target.listen_until = time.monotonic() + 40
+        self.assertTrue(delegate._queue_remote_reply(holder, "macb", self.EID, self.OWNER, self.TEXT))
+        self.assertEqual(len(delegate._pull_remote_reply(target)), 1)
+        self.assertEqual(len(self.given), 4)
+        for timeout in self.given:
+            self.assertIsInstance(timeout, int)
+            self.assertLessEqual(timeout, 35)
+        self.given.clear()
+        holder.listen_until = target.listen_until = time.monotonic() + 8                  # too little left to start one
+        with self.assertRaisesRegex(RuntimeError, "send it again in a minute"):
+            delegate._queue_remote_reply(holder, "macb", self.EID, self.OWNER, self.TEXT)
+        self.assertEqual(delegate._pull_remote_reply(target), [])
+        self.assertEqual(self.given, [])
+        holder.listen_until = None                                                        # the watch's own pass
+        self.assertTrue(delegate._queue_remote_reply(holder, "macb", self.EID, self.OWNER, self.TEXT))
+        self.assertEqual(self.given, [refs.NET_TIMEOUT_S, refs.NET_TIMEOUT_S])
 
 
 if __name__ == "__main__":

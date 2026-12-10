@@ -108,6 +108,7 @@ def checkin_payload(ctx):
         # (the owner is away, or delegation is on), so the manager knows which
         # machines' sessions it may move along.
         payload["delegate_active"] = bool(delegate.is_active(ctx)[0])
+        payload["sealed_replies"] = delegate.opens_sealed_replies(ctx)   # decision 0053
     except (OSError, RuntimeError, AttributeError):
         pass
     return payload
@@ -199,6 +200,8 @@ def peer_snapshots(ctx):
                 entry["open_escalations"] = clean_escs
         if isinstance(r.get("delegate_active"), bool):
             entry["delegate_active"] = r["delegate_active"]
+        if r.get("sealed_replies") is True:
+            entry["sealed_replies"] = True
         newest[key] = (age, entry)
     return [entry for _age, entry in sorted(newest.values(), key=lambda pair: pair[0])], False
 
