@@ -80,6 +80,18 @@ def _last_assistant_text(transcript_path):
     return last_text
 
 
+def _is_subagent(transcript_path):
+    """A sub-agent's record opens with the parent's history and brief, never what the person typed."""
+    try:
+        with open(transcript_path, "rb") as fh:
+            meta = json.loads(fh.readline().decode("utf-8", errors="replace"))
+    except (OSError, ValueError, TypeError):
+        return False
+    payload = meta.get("payload") if isinstance(meta, dict) and meta.get("type") == "session_meta" else None
+    source = payload.get("source") if isinstance(payload, dict) else None
+    return isinstance(source, dict) and "subagent" in source
+
+
 def _read_task(transcript_path):
     """The first thing the person typed in this conversation, so the decision knows the task."""
     if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
@@ -171,7 +183,8 @@ def main():
         payload = {"questions": questions} if isinstance(questions, list) and questions else {
             "text": json.dumps(tool_input, ensure_ascii=False)
         }
-        task = _read_task(event.get("transcript_path") or "")
+        transcript = event.get("transcript_path") or ""
+        task = "" if _is_subagent(transcript) else _read_task(transcript)
         if task:
             payload["task"] = task
         result = _call_zuuba("dialog", session_id, title, cwd, payload)
@@ -190,7 +203,8 @@ def main():
         if not text or not text.strip():
             return
         payload = {"text": text.strip()}
-        task = _read_task(event.get("transcript_path") or "")
+        transcript = event.get("transcript_path") or ""
+        task = "" if _is_subagent(transcript) else _read_task(transcript)
         if task:
             payload["task"] = task
         result = _call_zuuba("stop", session_id, title, cwd, payload)

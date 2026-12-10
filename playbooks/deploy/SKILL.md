@@ -13,7 +13,7 @@ You run a procedure. **A situation this page does not cover is a stop with produ
 
 ## Two ways this runs
 
-- **In the user's own session.** The user's order is the go-ahead for the whole run: do not ask again at each step. Before anything else, `zuuba release check`, or `zuuba release check --urgent` when the release is a fix for a production fault. If `may_start` is false, show the user `why_not` and `next_open`, and go on only if they say to release anyway. Then `zuuba release record`, so the day's count is right on every machine.
+- **In the user's own session.** The user's order is the go-ahead for the whole run, the apps' half included ("The mobile apps"): do not ask again at each step. Before anything else, `zuuba release check`, or `zuuba release check --urgent` when the release is a fix for a production fault. If `may_start` is false, show the user `why_not` and `next_open`, and go on only if they say to release anyway. Then `zuuba release record`, so the day's count is right on every machine.
 - **As a worker under the manager.** The brief authorises the release. The manager has already asked the engine and counted the release: do not check or record again. Never ask the user anything. Message the manager and end your turn; the answer arrives as your next message. Report every hard stop to the manager, word for word.
 - **Asked for less, do less.** "Contents only" is step 1 and the contents line. "Prepare it" or "dry run" is steps 1 and 2. Either way start nothing, and say that nothing was started.
 
@@ -143,7 +143,7 @@ This playbook does not release the apps. It says whether the release changed the
 
 - **The apps go out after the server side has landed, never before.** An app that reaches a phone before the server it calls is calling something production does not have. A website can be put back in minutes; an app on a phone cannot be taken back.
 - **As a worker:** end with the line. The manager's release hat decides what happens next.
-- **In the user's own session:** tell the user what the apps need. If they want it now and the profile routes a mobile release (`routing.procedures`, `mobile_release`), follow that playbook. Notes for the stores come from the release notes playbook (`routing.procedures`). Without a routed playbook, stop there and say that the apps' half of this release has reached no user.
+- **In the user's own session:** the user's order covers the apps' half too, unless they said to release the server only or asked for less ("Two ways this runs"). Once the server side has landed and `release.commands.health` passed, follow the mobile release playbook the profile routes (`routing.procedures`, `mobile_release`), the way step 1 said the apps must go. The order is that playbook's go-ahead: it asks nothing more for an update sent to installed apps, and a store build, which spends money, still asks its own question with the cost. Notes for the stores come from the release notes playbook (`routing.procedures`). A release that did not land, or landed not healthy, sends no app; a project with no health command waits for the user's word. Without a routed playbook, stop there and say that the apps' half of this release has reached no user.
 
 ## Undoing a release
 
