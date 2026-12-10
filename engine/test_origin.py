@@ -8,6 +8,7 @@ Each test has a bare origin and machines cloned from it (testkit.World).
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -260,6 +261,12 @@ class ProfileOnMain(unittest.TestCase):
         self.assertRegex(refused.json["error"], "did not take the change.*pull request")
         self.assertEqual(subprocess.run(["git", "--git-dir", w.origin, "rev-parse", "main"], capture_output=True, text=True).stdout, tip)
         self.assertEqual(a.run("budget").json["day_budget_m"], 250)
+        # Refused, and the code host cannot then be asked: never said not taken, since it may have been.
+        k.write_stub(os.path.join(a.bin, "git"), "#!/bin/sh\ncase \" $* \" in *\" ls-remote \"*) exit 128;; esac\n"
+                                                 "exec \"%s\" \"$@\"\n" % shutil.which("git"))
+        unsure = a.run("budget", "--set-day", "300")
+        self.assertFalse(unsure.json["ok"])
+        self.assertRegex(unsure.json["error"], "could not be asked whether the main branch took it")
 
 
 class Shared(unittest.TestCase):

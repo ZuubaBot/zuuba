@@ -364,6 +364,7 @@ def watch_once(ctx, dry_run=False):
     owner = owner_id(ctx, lease)
     base = {"owner_chat_id": owner} if owner else {}
     holder_me = False
+    lease_confirmed = True   # False when this pass could not confirm what the lease holds
     tell_backup = False   # a backup outage began this pass and the owner has not been told of it
     max_fail = env_int("ZUUBA_START_FAILURES", 3)
     if action in ("renew", "start+renew"):
@@ -402,7 +403,15 @@ def watch_once(ctx, dry_run=False):
                     fresh["manager_outage"], tell_backup = manager_inbox.begin_outage(lease, now)
             if mine:
                 fresh["holder_install"] = mine
-            if not refs.write(root, refs.LEASE, sha, fresh):
+            try:
+                renewed = refs.write(root, refs.LEASE, sha, fresh)
+            except refs.Unconfirmed as e:
+                # It may have won: this machine stays the holder for the offline fence, but this pass is
+                # no confirmed look at the lease, so the fence's clock keeps the last one that was.
+                renewed, lease_confirmed = True, False
+                result.update(ok=False, error="the renewal may not have reached the code host (%s); the next watch "
+                                              "reads the lease again" % e)
+            if not renewed:
                 result.update(action="lost", note="the lease moved while renewing; the next watch reads it again")
                 holder_me = False
             else:
@@ -526,7 +535,9 @@ def watch_once(ctx, dry_run=False):
             cfg["last_checkin"] = {"ref": name, "at": checkin_data["at"]}
         cfg.pop("last_checkin_at", None)
     # What this machine last confirmed, for the offline fence above.
-    cfg.update(last_lease_ok=now.isoformat(), last_holder_me=holder_me)
+    cfg["last_holder_me"] = holder_me
+    if lease_confirmed:
+        cfg["last_lease_ok"] = now.isoformat()
     if not dry_run:
         ctx.save_state(cfg)
     log_watch(ctx, dict(result, at=now.isoformat()))
@@ -702,6 +713,9 @@ def cmd_rename(ctx, args):
 
 # --- the lease, by hand ---------------------------------------------------------------
 
+UNCONFIRMED_LEASE = "the change may have reached the lease (%s): check zuuba lease status before retrying"
+
+
 def cmd_lease(ctx, args):
     root, me, stale_s = ctx.checkout, ctx.name, ctx.stale_s
     sha, lease = refs.read(root, refs.LEASE)
@@ -727,7 +741,12 @@ def cmd_lease(ctx, args):
         if args.action == "resume":
             # Resume here: this machine takes the lease, its next watch starts the manager.
             claim.update(holder=me, term=int(lease.get("term") or 0) + 1, holder_install=mine)
-        if not refs.write(root, refs.LEASE, sha, claim):
+        try:
+            took = refs.write(root, refs.LEASE, sha, claim)
+        except refs.Unconfirmed as e:
+            out(ctx.answer({"ok": False, "error": UNCONFIRMED_LEASE % e}))
+            return
+        if not took:
             out(ctx.answer({"ok": False, "error": "the lease moved; read it again"}))
             return
         out(ctx.answer({"ok": True, "paused": claim["paused"], "holder": claim["holder"]}))
@@ -750,7 +769,12 @@ def cmd_lease(ctx, args):
         return
     claim = dict(lease, holder=args.to, term=int(lease.get("term") or 0) + 1,
                  renewed_at=now.isoformat(), taken_from=me, holder_install=None)
-    if not refs.write(root, refs.LEASE, sha, claim):
+    try:
+        took = refs.write(root, refs.LEASE, sha, claim)
+    except refs.Unconfirmed as e:
+        out(ctx.answer({"ok": False, "handed_off": None, "error": UNCONFIRMED_LEASE % e}))
+        return
+    if not took:
         out(ctx.answer({"ok": False, "handed_off": False, "error": "the lease moved; read it again"}))
         return
     out(ctx.answer({"ok": True, "handed_off": True, "to": args.to, "term": claim["term"],
