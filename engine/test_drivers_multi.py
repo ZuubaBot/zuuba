@@ -407,6 +407,20 @@ class AntigravityModelsAndFailedRuns(unittest.TestCase):
         again = [x for x in a.run("pending").json["waiting"] if x["name"] == "demo-w-6-quota"]
         self.assertEqual([x["ask"]["kind"] for x in again], ["failed"], again)
 
+    def test_the_managers_own_failed_run_is_not_a_failed_worker(self):
+        # The watcher restarts the manager and reads its usage limit itself; pending is for workers and sessions.
+        w = World(self, **{"ai_tool.jobs.manager": {"driver": "antigravity", "model": "pro", "effort": "medium"}})
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        manager = "zuuba-" + a.run("context").json["slug"]
+        open(os.path.join(a.env["STUB_DIR"], "agy-fail-after-start"), "w").close()
+        self.assertTrue(call(a, "antigravity", "start", manager, "/zuuba run", a.repo, "pro", "medium")["ok"])
+        time.sleep(2.5)
+        row = next(s for s in call(a, "antigravity", "sessions") if s["name"] == manager)
+        self.assertEqual(row["state"], "ended", row)
+        self.assertIn("out of quota", row["error"])
+        self.assertEqual([x for x in a.run("pending").json["waiting"] if x["name"] == manager], [])
+        self.assertNotIn("antigravity", a.run("provider", "status").json["cooldowns"])
+
 
 class MultiToolIntegration(unittest.TestCase):
     def test_up_installs_skills_and_hooks_for_all_installed_tools(self):

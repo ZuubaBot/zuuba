@@ -292,9 +292,9 @@ class FollowingAnAnswerSentToAnotherMachine(unittest.TestCase):
         delegate._write_private_json(delegate._sent_replies_path(self.ctx),
                                      {"q2ab": dict(self.rec, at=at, unconfirmed=True)})
 
-    def peers(self, open_ids):
+    def peers(self, open_ids, unavailable=False):
         rows = [] if open_ids is None else [{"machine": "macb", "open_escalations": [{"id": i} for i in open_ids]}]
-        return patch.object(delegate.session_inventory, "peer_snapshots", return_value=(rows, False))
+        return patch.object(delegate.session_inventory, "peer_snapshots", return_value=(rows, unavailable))
 
     def test_a_send_whose_push_was_not_confirmed_is_recorded_as_such(self):
         target = {"id": "q2ab", "machine": "macb", "title": "Spec", "local": False, "sealed_replies": True}
@@ -314,19 +314,31 @@ class FollowingAnAnswerSentToAnotherMachine(unittest.TestCase):
         self.unconfirmed(minutes=11)
         with self.peers(["q2ab"]):
             self.assertEqual(self.follow(held=False), 1)
-        self.assertIn("its question is still open, so it never arrived", self.chat.send.call_args[0][0])
+        self.assertIn("its question is still open there, so it never arrived", self.chat.send.call_args[0][0])
         self.assertEqual(self.sent(), {})
 
-    def test_an_unconfirmed_send_answered_there_or_with_no_word_from_there(self):
+    def test_an_unconfirmed_send_whose_question_is_gone_there_is_never_dropped_unsaid(self):
+        # Gone from the check-in: answered there (and reported), or expired there with nothing sent to anyone.
         self.unconfirmed(minutes=11)
-        with self.peers([]):   # closed there: that machine reports what it did
-            self.assertEqual(self.follow(held=False), 0)
+        with self.peers([]):
+            self.assertEqual(self.follow(held=False), 1)
+        said = self.chat.send.call_args[0][0]
+        self.assertIn("may not have been delivered: its question is no longer open on macb", said)
+        self.assertIn("If macb did not tell you it delivered your answer, it was not delivered", said)
         self.assertEqual(self.sent(), {})
-        self.chat.send.assert_not_called()
+
+    def test_an_unconfirmed_send_with_no_word_from_there_says_it_cannot_be_told(self):
         self.unconfirmed(minutes=11)
+        with self.peers(None, unavailable=True):   # check-ins unreadable: looked at again next pass
+            self.assertEqual(self.follow(held=False), 0)
+        self.assertIn("q2ab", self.sent())
+        self.chat.send.assert_not_called()
         with self.peers(None):
             self.assertEqual(self.follow(held=False), 1)
-        self.assertIn("whether it was taken cannot be told", self.chat.send.call_args[0][0])
+        said = self.chat.send.call_args[0][0]
+        self.assertIn("may not have been delivered", said)
+        self.assertIn("whether it was taken cannot be told", said)
+        self.assertEqual(self.sent(), {})
 
     def test_an_answer_remembered_during_a_pass_is_kept(self):
         def holds(*_a):
