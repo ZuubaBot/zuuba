@@ -117,18 +117,35 @@ class ShippedFiles(unittest.TestCase):
             walk(sub, "$defs." + name)
 
     def test_every_list_of_ai_tools_in_the_format_is_the_same(self):
-        ai = SCHEMA["properties"]["ai_tool"]["properties"]
-        defs = SCHEMA["$defs"]
-        lists = {
-            "ai_tool.driver": ai["driver"]["enum"],
-            "ai_tool.also_install.items": ai["also_install"]["items"]["enum"],
-            "ai_tool.fallback.items": ai["fallback"]["items"]["enum"],
-            "$defs.job.driver": defs["job"]["properties"]["driver"]["enum"],
-            "$defs.stage.driver": defs["stage"]["properties"]["driver"]["enum"],
-            "$defs.build_stage.driver": defs["build_stage"]["properties"]["driver"]["enum"],
-        }
-        expected = lists["ai_tool.driver"]
-        for where, values in lists.items():
+        expected = SCHEMA["properties"]["ai_tool"]["properties"]["driver"]["enum"]
+        tools = set(expected)
+        found = {}
+
+        def walk(node, where):
+            if not isinstance(node, dict):
+                return
+            if isinstance(node.get("enum"), list) and (set(node["enum"]) & tools):
+                found[where] = node["enum"]
+            for key in ("properties", "$defs"):
+                if isinstance(node.get(key), dict):
+                    prefix = "$defs" if key == "$defs" else where
+                    for name, sub in node[key].items():
+                        walk(sub, check.at(prefix, name))
+            for key in ("items", "propertyNames", "additionalProperties"):
+                if isinstance(node.get(key), dict):
+                    walk(node[key], check.at(where, key))
+
+        walk(SCHEMA, "")
+        self.assertGreaterEqual(set(found), {
+            "ai_tool.driver",
+            "ai_tool.also_install.items",
+            "ai_tool.fallback.items",
+            "budget.ai.by_driver.propertyNames",
+            "$defs.job.driver",
+            "$defs.stage.driver",
+            "$defs.build_stage.driver",
+        })
+        for where, values in found.items():
             self.assertEqual(values, expected, where)
 
 
@@ -219,8 +236,9 @@ class SchemaPass(unittest.TestCase):
         self.assertEqual(broken(strip), [])
 
     def test_stages_shape_is_checked(self):
-        errors = broken(lambda p: p["ai_tool"]["stages"]["plan"].update(advisor="opus"))
-        self.assertTrue(any(e.startswith("ai_tool.stages.plan.advisor: is not a setting") for e in errors), errors)
+        for where in ("plan", "build"):
+            errors = broken(lambda p, w=where: p["ai_tool"]["stages"][w].update(advisor="opus"))
+            self.assertTrue(any(e.startswith("ai_tool.stages.%s.advisor: is not a setting" % where) for e in errors), errors)
         hard = {"driver": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"}
         for where in ("plan", "review"):
             errors = broken(lambda p, w=where: p["ai_tool"]["stages"][w].update(hard=hard))
