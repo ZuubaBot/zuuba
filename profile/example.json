@@ -127,6 +127,33 @@
       "research": {
         "model": "opus",
         "effort": "high"
+      },
+      "fix": {
+        "model": "opus",
+        "effort": "high"
+      }
+    },
+    "stages": {
+      "on": false,
+      "plan": {
+        "driver": "claude-code",
+        "model": "opus",
+        "effort": "xhigh"
+      },
+      "build": {
+        "driver": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "hard": {
+          "driver": "codex",
+          "model": "gpt-6.2-sol",
+          "effort": "xhigh"
+        }
+      },
+      "review": {
+        "driver": "claude-code",
+        "model": "opus",
+        "effort": "xhigh"
       }
     }
   },

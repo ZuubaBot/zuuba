@@ -403,6 +403,36 @@
             "research": {
               "$ref": "#/$defs/job",
               "description": "Research and judgement that changes nothing: market research, vetting a roadmap or an idea and writing its spec, reviewing how well a screen or a flow does its job. Falls back to build."
+            },
+            "fix": {
+              "$ref": "#/$defs/job",
+              "description": "A round of fixes given to a fresh worker instead of the change's builder: in staged mode, every round after an independent review and every red from the merge batch, on the review stage. Falls back to build."
+            }
+          }
+        },
+        "stages": {
+          "type": "object",
+          "description": "Optional. Staged mode: plan, build and review each run on a tool, model and effort of the user's choosing, each as workers of their own. While on is true, a stage's settings take the place of jobs for the kinds of job it covers (plan: plan and research; build: build, build_small, and build_hard unless hard is set; review: review and fix); manager, procedure, log_reading and relay always run on jobs. Set and switched with zuuba stages, and kept when it is switched off. Which work runs in which stage is the workflow rulebook's section \"Staged mode\".",
+          "additionalProperties": false,
+          "required": [
+            "on"
+          ],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "description": "Whether staged mode is in force. It needs plan, build and review all set."
+            },
+            "plan": {
+              "$ref": "#/$defs/stage",
+              "description": "Stage 1: the product spec and the plan. Covers the plan and research jobs."
+            },
+            "build": {
+              "$ref": "#/$defs/build_stage",
+              "description": "Stage 2: building one change, its author's own review and its run before review, up to its pull request. Covers build and build_small, and build_hard unless hard is set."
+            },
+            "review": {
+              "$ref": "#/$defs/stage",
+              "description": "Stage 3: the independent review of a change, every round of its fixes, and the re-reviews of those fixes. Covers the review and fix jobs."
             }
           }
         }
@@ -1464,6 +1494,68 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional. A stronger model this one may consult when it is unsure, by the name the AI tool gives it. For AI tools that can pair two models; a way to do most of the work on a cheaper one."
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "description": "The tool, model and effort one stage of staged mode runs on.",
+      "additionalProperties": false,
+      "required": [
+        "driver",
+        "model"
+      ],
+      "properties": {
+        "driver": {
+          "enum": [
+            "claude-code",
+            "codex",
+            "antigravity"
+          ],
+          "description": "The AI tool this stage runs on."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model, by the name the tool gives it: one its driver lists (zuuba tools)."
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. How hard the model should think, by the tool's own name for it: one that model takes (zuuba tools)."
+        }
+      }
+    },
+    "build_stage": {
+      "type": "object",
+      "description": "The tool, model and effort building runs on in staged mode, and optionally another for hard tasks.",
+      "additionalProperties": false,
+      "required": [
+        "driver",
+        "model"
+      ],
+      "properties": {
+        "driver": {
+          "enum": [
+            "claude-code",
+            "codex",
+            "antigravity"
+          ],
+          "description": "The AI tool building runs on."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model, by the name the tool gives it: one its driver lists (zuuba tools)."
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. How hard the model should think, by the tool's own name for it: one that model takes (zuuba tools)."
+        },
+        "hard": {
+          "$ref": "#/$defs/stage",
+          "description": "Optional. What a hard building task runs on instead (build_hard): one that is large or risky, or that a worker already failed at. Left out, hard tasks run on the build stage."
         }
       }
     },

@@ -272,6 +272,13 @@ def cross_checks(p):
                 errors.append("routing.procedures.%s: is needed when Zuuba drafts announcements" % key)
         if "announcements" not in p["code_home"]["documents"]:
             errors.append("code_home.documents.announcements: is needed when Zuuba drafts announcements")
+
+    stages = p["ai_tool"].get("stages")
+    if stages and stages["on"]:
+        missing = [s for s in ("plan", "build", "review") if s not in stages]
+        if missing:
+            errors.append("ai_tool.stages.on: staged mode is on, but %s %s not set"
+                          % (", ".join(missing), "is" if len(missing) == 1 else "are"))
     return errors
 
 

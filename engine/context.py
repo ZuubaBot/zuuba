@@ -21,9 +21,9 @@ from profilestore import ROOT, profile_check
 # Every kind of job a profile can give a model, and the one a kind takes when
 # the profile leaves it out.
 JOBS = ("manager", "plan", "build", "build_small", "build_hard", "review", "procedure", "log_reading", "relay",
-        "research")
+        "research", "fix")
 JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay": "procedure",
-                "build_small": "build", "build_hard": "build"}
+                "build_small": "build", "build_hard": "build", "fix": "build"}
 
 
 # What a driver of each kind must provide. What each function must do is in
