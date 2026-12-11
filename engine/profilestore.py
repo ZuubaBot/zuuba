@@ -131,13 +131,19 @@ def canonical(profile):
     return json.dumps(profile, indent=2, ensure_ascii=False) + "\n"
 
 
+def fetch(checkout, branch):
+    """Fetch `branch` from origin so `in_force` sees its latest tip.
+    Raises RuntimeError when origin cannot be reached."""
+    f = sh(["git", "-C", checkout, "fetch", "-q", "--no-tags", "origin", branch], check=False)
+    if f.returncode != 0:
+        raise RuntimeError("cannot reach origin: " + f.stderr.strip()[:200])
+
+
 def save(checkout, branch, changes, why):
     """Commit `changes` ({"a.b.c": value}) to the profile on the main branch.
     Returns {"ok", ...}; ok False with "error" when the change was not saved.
     Raises RuntimeError when origin can't be reached."""
-    f = sh(["git", "-C", checkout, "fetch", "-q", "--no-tags", "origin", branch], check=False)
-    if f.returncode != 0:
-        raise RuntimeError("cannot reach origin: " + f.stderr.strip()[:200])
+    fetch(checkout, branch)
     tip = sh(["git", "-C", checkout, "rev-parse", "refs/remotes/origin/" + branch]).stdout.strip()
     text = _on_main(checkout, branch)
     if text is None:

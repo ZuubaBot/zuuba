@@ -15,6 +15,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import profilestore  # noqa: E402
 import testkit as k  # noqa: E402
 from test_drivers_multi import with_all_tools  # noqa: E402
 from test_engine import said  # noqa: E402
@@ -459,13 +460,14 @@ def write_codex_catalog(box, models):
         json.dump({"models": models}, fh)
 
 
-def wait_for_finished(box, name, timeout=5.0):
+def wait_for_finished(case, box, name, timeout=5.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         peek = box.run("pending", "--peek")
         if peek.status == 0 and any(w["name"] == name for w in peek.json.get("waiting", ())):
             return
         time.sleep(0.05)
+    case.fail("timed out waiting for %s to appear in pending" % name)
 
 
 class StagesCommand(unittest.TestCase):
@@ -691,6 +693,8 @@ class StagesCommand(unittest.TestCase):
              "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}, {"effort": "max"}]},
             {"slug": "gpt-6.3-preview", "visibility": "list", "default_reasoning_level": "high",
              "supported_reasoning_levels": [{"effort": "medium"}, {"effort": "high"}]},
+            {"slug": "gpt-6.3-maxonly", "visibility": "list", "default_reasoning_level": "max",
+             "supported_reasoning_levels": [{"effort": "max"}]},
         ])
         assert_refused(
             ["stages", "set", "build", "--driver", "codex", "--model", "gpt-6.2-sol", "--effort", "xhigh"],
@@ -699,6 +703,10 @@ class StagesCommand(unittest.TestCase):
         assert_refused(
             ["stages", "set", "build", "--driver", "codex", "--model", "gpt-6.2-sol", "--effort", "max"],
             r"build: gpt-6\.2-sol on codex takes the efforts low, high, not max",
+        )
+        assert_refused(
+            ["stages", "set", "build", "--driver", "codex", "--model", "gpt-6.3-maxonly", "--effort", "high"],
+            r"build: gpt-6\.3-maxonly on codex takes no effort Zuuba offers \(leave --effort out\), not high",
         )
         # build-hard before build is set.
         assert_refused(
@@ -771,6 +779,7 @@ class StagesCommand(unittest.TestCase):
             ("stages", "set", "--driver", "codex", "--model", "gpt-6.2-sol"),
             ("stages", "set", "build", "--driver", "codex"),
             ("stages", "set", "build", "--model", "gpt-6.2-sol"),
+            ("stages", "set", "build", "--driver", "codex", "--model", "gpt-6.2-sol", "--effort", ""),
             ("stages", "clear", "plan"),
             ("stages", "clear"),
             ("stages", "on", "build"),
@@ -798,6 +807,91 @@ class StagesCommand(unittest.TestCase):
         self.assertEqual((offline.status, offline.json["ok"]), (1, False), offline)
         self.assertRegex(offline.json["error"], "cannot reach origin")
 
+        # Direct test of profilestore.DELETE on absent and non-dict intermediate paths: creates nothing and changes nothing.
+        w_del = World(self)
+        m_del = w_del.machine("maca")
+        self.assertTrue(profilestore.save(m_del.repo, "main", {}, "zuuba: canonical")["ok"])
+        tip_del = origin_tip(w_del)
+        res = profilestore.save(
+            m_del.repo, "main",
+            {"ai_tool.stages.build.hard": profilestore.DELETE, "ai_tool.driver.sub": profilestore.DELETE},
+            "zuuba: no-op",
+        )
+        self.assertEqual((res["ok"], res["changed"]), (True, False), res)
+        self.assertEqual(origin_tip(w_del), tip_del)
+        self.assertNotIn("stages", origin_profile(w_del)["ai_tool"])
+
+    def test_saving_actions_fetch_main_first_so_a_stale_machine_never_reverses_another(self):
+        # 1. maca sets all three stages and switches staged mode on; stale macb (no watch pass yet) runs `set`,
+        # `clear build-hard`, and `off` without reversing `on` or silently no-oping against stale local state.
+        w = World(self)
+        a = with_all_tools(stand_ins(w.machine("maca")))
+        b = with_all_tools(stand_ins(w.machine("macb")))
+
+        self.assertEqual(a.run("stages", "set", "plan", "--driver", "codex", "--model", "gpt-6.2-astra", "--effort", "high").status, 0)
+        self.assertEqual(a.run("stages", "set", "build", "--driver", "codex", "--model", "gpt-6.2-sol", "--effort", "high").status, 0)
+        self.assertEqual(a.run("stages", "set", "review", "--driver", "claude-code", "--model", "opus", "--effort", "xhigh").status, 0)
+        self.assertEqual(a.run("stages", "on").status, 0)
+        self.assertTrue(origin_profile(w)["ai_tool"]["stages"]["on"])
+        # macb's read-only view is still stale (no stages block).
+        self.assertFalse(b.run("stages").json["on"])
+        self.assertIsNone(b.run("stages").json["stages"]["build"])
+
+        # Stale macb sets build: must NOT overwrite `on: true` with `on: false`.
+        r_set = b.run("stages", "set", "build", "--driver", "codex", "--model", "gpt-6.2-sol")
+        self.assertEqual((r_set.status, r_set.json["saved"], r_set.json["changed"], r_set.json["on"]),
+                         (0, True, True, True), r_set)
+        self.assertTrue(origin_profile(w)["ai_tool"]["stages"]["on"])
+
+        # maca adds build-hard; stale macb clears it without a prior watch pass.
+        self.assertEqual(a.run("stages", "set", "build-hard", "--driver", "antigravity", "--model", "gemini-4-neon", "--effort", "high").status, 0)
+        self.assertIn("hard", origin_profile(w)["ai_tool"]["stages"]["build"])
+        r_clr = b.run("stages", "clear", "build-hard")
+        self.assertEqual((r_clr.status, r_clr.json["saved"], r_clr.json["changed"]), (0, True, True), r_clr)
+        self.assertNotIn("hard", origin_profile(w)["ai_tool"]["stages"]["build"])
+
+        # 2. Stale macb running `stages off` against an `on: true` origin must actually turn it off.
+        w2 = World(self)
+        b2 = with_all_tools(stand_ins(w2.machine("macb")))
+        w2.push_profile(**{"ai_tool.stages": STAGES_BASE})
+        r_off = b2.run("stages", "off")
+        self.assertEqual((r_off.status, r_off.json["saved"], r_off.json["changed"], r_off.json["on"]),
+                         (0, True, True, False), r_off)
+        self.assertFalse(origin_profile(w2)["ai_tool"]["stages"]["on"])
+
+        # 3. Stale macb without antigravity running `set build --driver antigravity` while origin is `on: true`
+        # must fetch `on: true` first and refuse (exit 3) instead of saving an unready tool while on.
+        w3 = World(self)
+        b3 = with_all_tools(stand_ins(w3.machine("macb")))
+        os.unlink(os.path.join(b3.bin, "agy"))
+        w3.push_profile(**{"ai_tool.stages": {
+            "on": True,
+            "plan": {"driver": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            "build": {"driver": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+            "review": {"driver": "claude-code", "model": "opus", "effort": "xhigh"},
+        }})
+        tip3 = origin_tip(w3)
+        r_unready = b3.run("stages", "set", "build", "--driver", "antigravity", "--model", "gemini-4-neon", "--effort", "medium")
+        self.assertEqual((r_unready.status, r_unready.json["saved"]), (3, False), r_unready)
+        self.assertRegex(" ".join(r_unready.json["refused"]), r"build: antigravity is not ready")
+        self.assertEqual(origin_tip(w3), tip3)
+
+        # 4. Stale macb running `stages on` must check the latest origin stages, not its stale local copy.
+        w4 = World(self, **{"ai_tool.stages": dict(STAGES_BASE, on=False)})
+        b4 = with_all_tools(stand_ins(w4.machine("macb")))
+        # Locally b4 sees valid stages (off), while origin now has a broken build effort.
+        w4.push_profile(**{"ai_tool.stages": {
+            "on": False,
+            "plan": {"driver": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            "build": {"driver": "antigravity", "model": "gemini-4-carbon", "effort": "xhigh"},
+            "review": {"driver": "claude-code", "model": "opus", "effort": "xhigh"},
+        }})
+        tip4 = origin_tip(w4)
+        r_on = b4.run("stages", "on")
+        self.assertEqual((r_on.status, r_on.json["saved"]), (3, False), r_on)
+        self.assertRegex(" ".join(r_on.json["refused"]), r"build: gemini-4-carbon on antigravity takes")
+        self.assertEqual(origin_tip(w4), tip4)
+
 
 class EndToEnd(unittest.TestCase):
     def test_one_order_through_all_three_stages_to_landable_pr(self):
@@ -822,7 +916,7 @@ class EndToEnd(unittest.TestCase):
         p1 = a.run("spawn", "demo-w-7-plan", "--brief", brief, "--job", "plan")
         self.assertEqual((p1.status, p1.json["driver"], p1.json["model"], p1.json["effort"]),
                          (0, "codex", "gpt-6.2-astra", "high"), p1)
-        wait_for_finished(a, "demo-w-7-plan")
+        wait_for_finished(self, a, "demo-w-7-plan")
         pend1 = a.run("pending").json["waiting"]
         self.assertEqual([(x["name"], x["driver"], x["ask"]["kind"]) for x in pend1],
                          [("demo-w-7-plan", "codex", "finished")])
@@ -834,7 +928,7 @@ class EndToEnd(unittest.TestCase):
         b1 = a.run("spawn", "demo-w-7-build", "--brief", brief, "--size", "hard")
         self.assertEqual((b1.status, b1.json["driver"], b1.json["model"], b1.json["effort"]),
                          (0, "antigravity", "gemini-4-neon", "high"), b1)
-        wait_for_finished(a, "demo-w-7-build")
+        wait_for_finished(self, a, "demo-w-7-build")
         pend2 = a.run("pending").json["waiting"]
         self.assertEqual([(x["name"], x["driver"], x["ask"]["kind"]) for x in pend2],
                          [("demo-w-7-build", "antigravity", "finished")])

@@ -85,7 +85,10 @@ def stage_problems(where, stage):
         for e in raw_takes:
             if e in efforts_all and e not in takes:
                 takes.append(e)
-        if effort not in takes:
+        if not takes:
+            problems.append("%s: %s on %s takes no effort Zuuba offers (leave --effort out), not %s"
+                            % (where, model, driver_name, effort))
+        elif effort not in takes:
             problems.append("%s: %s on %s takes the efforts %s, not %s"
                             % (where, model, driver_name, ", ".join(takes), effort))
 
@@ -102,7 +105,7 @@ def driver_ready(name):
     not_ok = [r for r in rows if r.get("state") != "ok"]
     if not_ok:
         return {"ready": False, "found": str(not_ok[0].get("found") or "")}
-    return {"ready": bool(rows), "found": str(rows[0].get("found") or "") if rows else ""}
+    return {"ready": True, "found": str(rows[0].get("found") or "") if rows else ""}
 
 
 def _stage_not_ready(where, driver_name, info):
@@ -206,6 +209,11 @@ def _reload(ctx):
     ctx.entry = next(m for m in ctx.profile["machines"]["list"] if m["name"] == ctx.name)
 
 
+def _refresh(ctx):
+    profilestore.fetch(ctx.checkout, ctx.main)
+    _reload(ctx)
+
+
 def _save_and_reply(ctx, changes, why, add_next=False):
     saved = profilestore.save(ctx.checkout, ctx.main, changes, why)
     if not saved["ok"]:
@@ -229,6 +237,7 @@ def cmd_stages(ctx, args):
     if action == "on":
         if args.stage or _has_options(args):
             fail("stages on takes no stage or options", 2)
+        _refresh(ctx)
         view = status_view(ctx)
         if view["why_not"]:
             out(ctx.answer(dict(view, saved=False, refused=list(view["why_not"]))))
@@ -239,6 +248,7 @@ def cmd_stages(ctx, args):
     if action == "off":
         if args.stage or _has_options(args):
             fail("stages off takes no stage or options", 2)
+        _refresh(ctx)
         if "stages" not in ctx.profile["ai_tool"]:
             out(ctx.answer(dict(status_view(ctx), saved=True, changed=False, commit=None)))
             return
@@ -248,6 +258,7 @@ def cmd_stages(ctx, args):
     if action == "clear":
         if args.stage != "build-hard" or _has_options(args):
             fail("stages clear takes only build-hard, with no options", 2)
+        _refresh(ctx)
         build = ctx.stages().get("build")
         if not isinstance(build, dict) or "hard" not in build:
             out(ctx.answer(dict(status_view(ctx), saved=True, changed=False, commit=None)))
@@ -269,6 +280,8 @@ def cmd_stages(ctx, args):
         fail("name a model with --model", 2)
     if args.effort is not None and not args.effort:
         fail("name an effort with --effort, or leave it out", 2)
+
+    _refresh(ctx)
 
     where = "build.hard" if args.stage == "build-hard" else args.stage
     candidate = {"driver": args.driver, "model": args.model}
