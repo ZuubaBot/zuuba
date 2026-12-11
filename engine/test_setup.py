@@ -251,6 +251,46 @@ class Check(unittest.TestCase):
             self.assertRegex(" ".join(r.json["errors"]), why)
         self.assertEqual(a.run("setup", "check", os.path.join(a.dir, "nowhere.json")).status, 2)
 
+    def test_stages_in_a_proposed_profile_are_checked_against_their_drivers_not_readiness(self):
+        bad = k.change(k.profile(), {"ai_tool.stages": {
+            "on": False,
+            "plan": {"driver": "codex", "model": "no-such-model", "effort": "high"},
+            "build": {
+                "driver": "antigravity",
+                "model": "gemini-4-neon",
+                "effort": "medium",
+                "hard": {"driver": "antigravity", "model": "gemini-4-carbon", "effort": "xhigh"},
+            },
+            "review": {"driver": "claude-code", "model": "opus", "effort": "xhigh"},
+        }})
+        a, path = self.tree(bad)
+        with open(path) as fh:
+            before = fh.read()
+        r = a.run("setup", "check")
+        self.assertEqual((r.status, r.json["valid"], r.json["rewritten"]), (3, False, False), r)
+        self.assertEqual(len(r.json["errors"]), 2, r.json["errors"])
+        self.assertTrue(all(e.startswith("ai_tool.stages.") for e in r.json["errors"]), r.json["errors"])
+        self.assertRegex(r.json["errors"][0], r"^ai_tool\.stages\.plan: codex does not list the model no-such-model")
+        self.assertRegex(r.json["errors"][1], r"^ai_tool\.stages\.build\.hard: gemini-4-carbon on antigravity takes")
+        with open(path) as fh:
+            self.assertEqual(fh.read(), before)
+
+        # Valid stages pass even though codex and antigravity are not installed on this sealed machine.
+        good = k.change(k.profile(), {"ai_tool.stages": {
+            "on": True,
+            "plan": {"driver": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            "build": {
+                "driver": "antigravity",
+                "model": "gemini-4-neon",
+                "effort": "medium",
+                "hard": {"driver": "antigravity", "model": "gemini-4-neon", "effort": "high"},
+            },
+            "review": {"driver": "claude-code", "model": "opus", "effort": "xhigh"},
+        }})
+        a2, _ = self.tree(good)
+        ok = a2.run("setup", "check")
+        self.assertEqual((ok.status, ok.json["valid"], ok.json["errors"]), (0, True, []), ok)
+
     def test_what_the_profile_points_at_that_the_tree_does_not_hold_is_listed(self):
         with open(os.path.join(k.ROOT, "profile", "example.json")) as fh:
             example = json.load(fh)
