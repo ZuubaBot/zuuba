@@ -209,9 +209,10 @@ def profile(**changes):
     p["ai_tool"].pop("also_install", None)
     p["ai_tool"].pop("fallback", None)
     p["ai_tool"].pop("cooldown_minutes", None)
+    p["ai_tool"].pop("stages", None)
     p["budget"]["ai"].pop("by_driver", None)
-    for sized in ("build_small", "build_hard"):   # tests that want them add them
-        p["ai_tool"]["jobs"].pop(sized)
+    for opt in ("build_small", "build_hard", "fix"):   # tests that want them add them
+        p["ai_tool"]["jobs"].pop(opt)
     merge = p["code_home"]["merge"]
     merge.pop("prepare_command")
     # A stand-in guard: red while migration 700 is in the tree (or when the

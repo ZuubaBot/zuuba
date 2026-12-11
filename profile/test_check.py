@@ -116,6 +116,38 @@ class ShippedFiles(unittest.TestCase):
         for name, sub in SCHEMA["$defs"].items():
             walk(sub, "$defs." + name)
 
+    def test_every_list_of_ai_tools_in_the_format_is_the_same(self):
+        expected = SCHEMA["properties"]["ai_tool"]["properties"]["driver"]["enum"]
+        tools = set(expected)
+        found = {}
+
+        def walk(node, where):
+            if not isinstance(node, dict):
+                return
+            if isinstance(node.get("enum"), list) and (set(node["enum"]) & tools):
+                found[where] = node["enum"]
+            for key in ("properties", "$defs"):
+                if isinstance(node.get(key), dict):
+                    prefix = "$defs" if key == "$defs" else where
+                    for name, sub in node[key].items():
+                        walk(sub, check.at(prefix, name))
+            for key in ("items", "propertyNames", "additionalProperties"):
+                if isinstance(node.get(key), dict):
+                    walk(node[key], check.at(where, key))
+
+        walk(SCHEMA, "")
+        self.assertGreaterEqual(set(found), {
+            "ai_tool.driver",
+            "ai_tool.also_install.items",
+            "ai_tool.fallback.items",
+            "budget.ai.by_driver.propertyNames",
+            "$defs.job.driver",
+            "$defs.stage.driver",
+            "$defs.build_stage.driver",
+        })
+        for where, values in found.items():
+            self.assertEqual(values, expected, where)
+
 
 class SchemaPass(unittest.TestCase):
     def test_unknown_setting_is_refused_with_a_suggestion(self):
@@ -198,9 +230,44 @@ class SchemaPass(unittest.TestCase):
             p["code_home"]["merge"].pop("prepare_command")
             p["code_home"]["checks"].pop("before_review")
             p["code_home"]["checks"].pop("release")
-            for job in ("plan", "build_small", "build_hard", "review", "research"):
+            p["ai_tool"].pop("stages")
+            for job in ("plan", "build_small", "build_hard", "review", "research", "fix"):
                 p["ai_tool"]["jobs"].pop(job)
         self.assertEqual(broken(strip), [])
+
+    def test_stages_shape_is_checked(self):
+        for where in ("plan", "build"):
+            errors = broken(lambda p, w=where: p["ai_tool"]["stages"][w].update(advisor="opus"))
+            self.assertTrue(any(e.startswith("ai_tool.stages.%s.advisor: is not a setting" % where) for e in errors), errors)
+        hard = {"driver": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"}
+        for where in ("plan", "review"):
+            errors = broken(lambda p, w=where: p["ai_tool"]["stages"][w].update(hard=hard))
+            self.assertTrue(any(e.startswith("ai_tool.stages.%s.hard: is not a setting" % where) for e in errors), errors)
+        errors = broken(lambda p: p["ai_tool"]["stages"]["build"]["hard"].update(hard=hard))
+        self.assertTrue(any(e.startswith("ai_tool.stages.build.hard.hard: is not a setting") for e in errors), errors)
+        for path, change in (
+            ("ai_tool.stages.plan.driver:", lambda p: p["ai_tool"]["stages"]["plan"].update(driver="abacus")),
+            ("ai_tool.stages.build.driver:", lambda p: p["ai_tool"]["stages"]["build"].update(driver="abacus")),
+            ("ai_tool.stages.build.hard.driver:", lambda p: p["ai_tool"]["stages"]["build"]["hard"].update(driver="abacus")),
+            ("ai_tool.stages.review.driver:", lambda p: p["ai_tool"]["stages"]["review"].update(driver="abacus")),
+        ):
+            errors = broken(change)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertTrue(errors[0].startswith(path), errors)
+        errors = broken(lambda p: p["ai_tool"]["stages"].update(on="yes"))
+        self.assertEqual(errors, ['ai_tool.stages.on: must be true or false, not "yes"'])
+        self.assertEqual(broken(lambda p: p["ai_tool"]["stages"].pop("on")), ["ai_tool.stages.on: is missing"])
+        self.assertEqual(broken(lambda p: p["ai_tool"]["stages"]["plan"].pop("driver")),
+                         ["ai_tool.stages.plan.driver: is missing"])
+        self.assertEqual(broken(lambda p: p["ai_tool"]["stages"]["plan"].pop("model")),
+                         ["ai_tool.stages.plan.model: is missing"])
+
+        def minimal_stages(p):
+            p["ai_tool"]["stages"]["plan"].pop("effort")
+            p["ai_tool"]["stages"]["build"].pop("hard")
+            p["ai_tool"]["stages"]["build"].pop("effort")
+            p["ai_tool"]["stages"]["review"].pop("effort")
+        self.assertEqual(broken(minimal_stages), [])
 
 
 class CrossChecks(unittest.TestCase):
@@ -254,6 +321,20 @@ class CrossChecks(unittest.TestCase):
         self.one(lambda p: p["routing"]["procedures"].pop("announcement_send"),
                  "routing.procedures.announcement_send:")
         self.assertEqual(broken(lambda p: p.update(marketing={"drafts_announcements": False})), [])
+
+    def test_staged_mode_on_needs_plan_build_and_review(self):
+        def enable(p, *drop):
+            p["ai_tool"]["stages"]["on"] = True
+            for name in drop:
+                p["ai_tool"]["stages"].pop(name)
+        self.assertEqual(broken(lambda p: enable(p, "review")),
+                         ["ai_tool.stages.on: staged mode is on, but review is not set"])
+        self.assertEqual(broken(lambda p: enable(p, "plan", "review")),
+                         ["ai_tool.stages.on: staged mode is on, but plan, review are not set"])
+        self.assertEqual(broken(lambda p: enable(p, "plan", "build", "review")),
+                         ["ai_tool.stages.on: staged mode is on, but plan, build, review are not set"])
+        self.assertEqual(broken(lambda p: enable(p)), [])
+        self.assertEqual(broken(lambda p: p["ai_tool"].update(stages={"on": False})), [])
 
 
 class MachineFile(unittest.TestCase):
