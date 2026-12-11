@@ -158,6 +158,10 @@ def cmd_resume(ctx, args):
     if not sid:
         out(ctx.answer({"ok": False, "resumed": False, "error": "no session id recorded for %s" % args.name}))
         return
+    expected = getattr(args, "expect_session", None)
+    if expected is not None and sid != expected:
+        out(ctx.answer({"ok": False, "resumed": False, "error": "the worker's session changed"}))
+        return
     drv_name = (entry or {}).get("driver") or ctx.profile["ai_tool"]["driver"]
     drv = ctx.driver(drv_name)
     if any(s["session_id"] == sid and live(s) for s in drv.sessions()):
@@ -201,6 +205,10 @@ def in_project(ctx, session, trees):
         return False
     cwd = os.path.realpath(cwd)
     return any(cwd == t or cwd.startswith(t + os.sep) for t in trees)
+
+
+def is_worker_exchange(text):
+    return isinstance(text, str) and text.lstrip().startswith(("ASK WORKER ", "WORKER ANSWER "))
 
 
 def cmd_pending(ctx, args):
@@ -282,7 +290,8 @@ def cmd_pending(ctx, args):
         rows.append(dict(base, session_id=sid, key=key, driver=s.get("driver"), ask=ask))
         if sid:
             handled_sids.add(sid)
-        newly_seen[sid] = key
+        if not (base["worker"] and is_worker_exchange(text)):
+            newly_seen[sid] = key
     for provider, drv in ctx.ai_drivers():
         if not hasattr(drv, "external_sessions"):
             continue

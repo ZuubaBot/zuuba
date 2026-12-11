@@ -41,11 +41,13 @@ import subprocess
 import sys
 import time
 
+import order_ssh
 import refs
 import seal
+import workers
 from base import fail, now_utc, out, read_json
 
-OPS = ("spawn", "load", "pending", "ack", "resume", "stop", "desktop")
+OPS = ("spawn", "load", "pending", "ack", "resume", "resume-session", "stop", "desktop")
 SPAWN_JOBS = ("plan", "build", "review", "procedure", "log_reading", "research", "fix")
 SIZES = ("small", "standard", "hard")
 EXPIRY_S = 15 * 60          # an order not taken by then is refused, and dropped by the next post
@@ -225,6 +227,25 @@ def post(ctx, machine, op, args):
              "to": machine, "to_install": to_install}
     if len(json.dumps(order).encode("utf-8")) > MAX_BRIEF + MAX_TEXT:
         return {"ok": False, "error": "the order is too large to send to another machine"}
+    try:
+        tried_ssh, direct = order_ssh.send(ctx, k, order)
+    except order_ssh.SSHRejected as error:
+        return {"ok": False, "error": str(error), "id": order["id"]}
+    if direct is not None:
+        return {"ok": True, "id": order["id"], "machine": machine, "op": op, "result": direct}
+    try:
+        posted = _post_git(ctx, k, order, now)
+    except RuntimeError as error:
+        if tried_ssh and not isinstance(error, MaybeSent):
+            raise MaybeSent(machine, order["id"], str(error)) from error
+        raise
+    if tried_ssh and not posted["ok"]:
+        raise MaybeSent(machine, order["id"], posted["error"])
+    return posted
+
+
+def _post_git(ctx, k, order, now):
+    machine, op = order["to"], order["op"]
     for _attempt in range(5):
         sha, data, _opened = read_orders(ctx, k, machine)   # one that does not open is replaced
         waiting = [o for o in data.get("orders") or [] if isinstance(o, dict) and _age_s(o.get("at"), now) < EXPIRY_S]
@@ -387,6 +408,8 @@ def refusal(order, lease, now):
                 "Zuuba may send it again" % (order.get("from"), order.get("term"), lease.get("holder"), lease.get("term")))
     if order.get("install") != lease.get("holder_install"):
         return "it came from an install of %s other than the one that holds the lease" % order.get("from")
+    if lease.get("paused"):
+        return "Zuuba is paused"
     age = _age_s(order.get("at"), now)
     if age >= EXPIRY_S or age < -FUTURE_S:
         return ("it was posted at %s; an order is taken within %d min or not at all: send it again if it is still "
@@ -506,9 +529,13 @@ def execute(ctx, order):
                     isinstance(p, str) and ACK_PAIR.match(p) for p in pairs):
                 raise ValueError("ack takes up to 50 pairs of ID=KEY")
             return _engine(ctx, "pending", "--ack", *pairs)
-        if op == "resume":
+        if op in ("resume", "resume-session"):
             name = _worker(ctx, args.get("name"))
-            return _engine(ctx, "resume", name, "--message=" + _text(args.get("message"), MAX_TEXT, "the message"))
+            argv = ["resume", name, "--message=" + _text(args.get("message"), MAX_TEXT, "the message")]
+            if op == "resume-session":
+                expected = _text(args.get("session_id"), 256, "the expected session ID")
+                argv.append("--expect-session=" + expected)
+            return _engine(ctx, *argv)
         if op == "stop":
             return _engine(ctx, "stop", _worker(ctx, args.get("name")))
         if op == "desktop":
@@ -624,6 +651,34 @@ def service(ctx, lease=None):
         return {"ok": False, "error": _scrub(str(error))[:200]}
 
 
+def _take(ctx, order, lease, now, book):
+    """Execute once under the watch lock, shared by SSH and Git delivery."""
+    done = book["done"]
+    oid = order["id"]
+    rec = done.get(oid)
+    if rec is None:
+        why = refusal(order, lease, now)
+        if why:
+            result = _result(order, {"ok": False, "error": "refused: " + why}, refused=why)
+        else:
+            left = time_left(ctx)
+            if left is not None and left < MIN_ORDER_S:
+                return None  # the next watch pass takes it
+            done[oid] = {"at": now.isoformat(), "result": None}
+            _save_book(ctx, book)   # before it runs: a watcher stopped mid-way never runs it again
+            result = _result(order, _execute(ctx, order))
+        done[oid] = {"at": now.isoformat(), "result": result}
+        _save_book(ctx, book)
+    elif rec.get("result") is None:
+        result = _result(order, {"ok": False, "error": "%s stopped while carrying this out, so it may be half "
+                                                       "done: check before ordering it again" % ctx.name})
+        rec["result"] = result
+        _save_book(ctx, book)
+    else:
+        result = rec["result"]
+    return result
+
+
 def _service(ctx, lease):
     me = ref_name(ctx.name)
     k = key(ctx)
@@ -643,35 +698,17 @@ def _service(ctx, lease):
     mine = ctx.state().get("install_id")
     now = now_utc()
     book = _book(ctx)
-    done, results, answered, deferred = book["done"], [], set(), False
+    results, answered, deferred = [], set(), False
     for order in orders:
         if not isinstance(order, dict) or not isinstance(order.get("id"), str):
             continue   # nothing to answer it by: taken off the ref below
         if not mine or order.get("to_install") != mine:
             continue   # for another install under this machine's name: left for it
         oid = order["id"]
-        rec = done.get(oid)
-        if rec is None:
-            why = refusal(order, lease, now)
-            if why:
-                result = _result(order, {"ok": False, "error": "refused: " + why}, refused=why)
-            else:
-                left = time_left(ctx)
-                if left is not None and left < MIN_ORDER_S:
-                    deferred = True   # too close to this watch's deadline: the next pass takes it
-                    continue
-                done[oid] = {"at": now.isoformat(), "result": None}
-                _save_book(ctx, book)   # before it runs: a watcher stopped mid-way never runs it again
-                result = _result(order, _execute(ctx, order))
-            done[oid] = {"at": now.isoformat(), "result": result}
-            _save_book(ctx, book)
-        elif rec.get("result") is None:
-            result = _result(order, {"ok": False, "error": "%s stopped while carrying this out, so it may be half "
-                                                           "done: check before ordering it again" % ctx.name})
-            rec["result"] = result
-            _save_book(ctx, book)
-        else:
-            result = rec["result"]
+        result = _take(ctx, order, lease, now, book)
+        if result is None:
+            deferred = True
+            continue
         answered.add(oid)
         results.append(result)
     found = {"ok": True, "taken": _summary(results)}
@@ -684,6 +721,18 @@ def _service(ctx, lease):
     return found
 
 
+def _snapshot_answer(answer):
+    """Advertise a worker exchange without putting its contents in every check-in."""
+    waiting = []
+    for row in answer.get("waiting", []):
+        ask = row.get("ask") or {}
+        if (row.get("worker") and ask.get("kind") == "finished"
+                and workers.is_worker_exchange(ask.get("text"))):
+            row = dict(row, ask=dict(ask, worker_exchange=True, text="Worker question or reply ready to fetch."))
+        waiting.append(row)
+    return dict(answer, waiting=waiting)
+
+
 def publish_pending(ctx):
     """Post what waits on this machine (`pending --peek`: marks nothing seen)
     when it differs from what was posted last. Says what it did."""
@@ -693,7 +742,7 @@ def publish_pending(ctx):
     answer = _engine(ctx, "pending", "--peek")
     if not answer.get("ok"):
         return "unavailable"
-    snap = fit(answer, MAX_SNAPSHOT)
+    snap = fit(_snapshot_answer(answer), MAX_SNAPSHOT)
     digest = hashlib.sha1(json.dumps(snap, sort_keys=True).encode("utf-8")).hexdigest()
     book = _book(ctx)
     if book.get("pending_digest") == digest:
@@ -787,11 +836,16 @@ def _cli_args(ctx, args):
         if not words or not all(ACK_PAIR.match(w) for w in words):
             fail("ack takes the ID=KEY pairs to mark seen", 2)
         return {"pairs": words}
-    if op == "resume":
+    if op in ("resume", "resume-session"):
         name = one("the worker's name")
         if not args.message:
             fail("--message is what to tell it", 2)
-        return {"name": name, "message": text(args.message, "--message")}
+        found = {"name": name, "message": text(args.message, "--message")}
+        if op == "resume-session":
+            if not args.expect_session or len(args.expect_session.encode("utf-8")) > 256:
+                fail("resume-session takes --expect-session with the expected session ID", 2)
+            found["session_id"] = args.expect_session
+        return found
     if op == "stop":
         return {"name": one("the worker's name")}
     command = (" ".join(words) if words else sys.stdin.read()).strip()   # desktop: the owner's own message
@@ -824,7 +878,7 @@ def cmd_remote(ctx, args):
     if not posted["ok"]:
         out(ctx.answer(posted))
         return
-    result = wait_result(ctx, machine, posted["id"], args.wait)
+    result = posted.get("result") or wait_result(ctx, machine, posted["id"], args.wait)
     if result is None:
         out(ctx.answer({"ok": True, "queued": True, "id": posted["id"], "machine": machine, "op": args.op,
                         "note": "no answer within %d s: zuuba remote %s result %s reads it later"

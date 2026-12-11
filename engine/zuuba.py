@@ -39,6 +39,7 @@ instead of in a model's judgement:
                        command on standard input); waits up to S seconds
                        (default 60) for the answer, else says it is queued;
                        result ID reads an answer later
+  receive-order        accept one sealed worker order via a restricted SSH key
   desktop [TEXT]       the owner's session command (session progress, send,
                        stop, resume), TEXT or standard input, against open
                        desktop sessions here or on another checked-in machine
@@ -235,7 +236,7 @@ def cmd_say(ctx, args):
 HANDLERS = {
     "context": cmd_context, "profile": cmd_profile, "clock": timing.cmd_clock, "health": health.cmd_health,
     "load": cmd_load, "sessions": session_inventory.cmd_sessions, "desktop": cmd_desktop,
-    "release": timing.cmd_release, "spawn": workers.cmd_spawn, "remote": orders.cmd_remote,
+    "release": timing.cmd_release, "spawn": workers.cmd_spawn, "remote": orders.cmd_remote, "receive-order": orders.order_ssh.cmd_receive,
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
     "power": shared.cmd_power, "hold": shared.cmd_hold, "provider": providers.cmd_provider,
@@ -288,6 +289,7 @@ def parser():
     rp = sub.add_parser("resume")
     rp.add_argument("name")
     rp.add_argument("--message", required=True)
+    rp.add_argument("--expect-session", help="refuse if the named worker has a different session ID")
     sw = sub.add_parser("stop")
     sw.add_argument("name")
     pd = sub.add_parser("pending")
@@ -304,10 +306,12 @@ def parser():
     ro.add_argument("--job", default="build", choices=list(orders.SPAWN_JOBS), help="spawn: the kind of job")
     ro.add_argument("--size", default="standard", choices=list(orders.SIZES), help="spawn: for a building job")
     ro.add_argument("--driver", help="spawn: override the AI tool driver for this worker")
-    ro.add_argument("--message", help="resume: what to tell the worker")
+    ro.add_argument("--message", help="resume or resume-session: what to tell the worker")
+    ro.add_argument("--expect-session", help="resume-session: the exact session to resume")
     ro.add_argument("--wait", type=int, default=60, help="seconds to wait for the answer (default 60)")
     ro.add_argument("--cached", action="store_true",
                     help="pending: what the machine's watcher last posted, without sending an order")
+    sub.add_parser("receive-order", help="receive one sealed order from a restricted SSH key")
     up = sub.add_parser("usage")
     up.add_argument("--hours", type=float, default=24)
     up.add_argument("--top", type=int, default=12)

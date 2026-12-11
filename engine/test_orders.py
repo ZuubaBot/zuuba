@@ -212,6 +212,110 @@ def find(data, oid):
     return orders.find_result(data, oid)
 
 
+class SSHDelivery(unittest.TestCase):
+    def configured_pair(self, mode):
+        world, sender, receiver = pair(self)
+        with open(os.path.join(sender.home, "order-ssh.json"), "w") as fh:
+            json.dump({"macb": "demo-ssh"}, fh)
+        ssh = os.path.join(world.root, "ssh")
+        with open(ssh, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + "\n".join([
+                "import os, subprocess, sys",
+                f"mode = {mode!r}",
+                'assert "-oStrictHostKeyChecking=yes" in sys.argv',
+                'if mode == "host-key":',
+                '    print("Host key verification failed.", file=sys.stderr)',
+                '    sys.exit(255)',
+                'if mode == "offline":',
+                '    print("Connection refused", file=sys.stderr)',
+                '    sys.exit(255)',
+                f"env = {dict(receiver.env, ZUUBA_TEST_NOW=plus(2))!r}",
+                f"args = {[sys.executable, k.ZUUBA, 'receive-order']!r}",
+                f"reply = subprocess.run(args, cwd={receiver.repo!r}, env=env, capture_output=True, input=sys.stdin.buffer.read())",
+                'if mode == "lost" and reply.returncode == 0:',
+                '    print("Connection reset by peer", file=sys.stderr)',
+                '    sys.exit(255)',
+                "sys.stdout.buffer.write(reply.stdout)",
+                "sys.stderr.buffer.write(reply.stderr)",
+                "sys.exit(reply.returncode)",
+            ]))
+        os.chmod(ssh, 0o700)
+        sender.env["PATH"] = world.root + os.pathsep + sender.env["PATH"]
+        return world, sender, receiver
+
+    def test_ssh_delivers_a_sealed_order_and_reply_without_posting_an_order_ref(self):
+        world, sender, _ = self.configured_pair("direct")
+        reply = sender.at(plus(2), "remote", "macb", "pending", "--wait", "0")
+        self.assertTrue(reply.json["ok"], reply)
+        self.assertEqual(reply.json["answer"]["waiting"], [])
+        self.assertIsNone(world.ref(ORDERS))
+
+    def test_cached_pending_marks_an_exchange_without_sending_its_text(self):
+        question = {"worker": True, "ask": {"kind": "finished", "text": "ASK WORKER #3\nPrivate question"}}
+        ordinary = {"worker": True, "ask": {"kind": "finished", "text": "DONE"}}
+        snap = orders._snapshot_answer({"waiting": [question, ordinary]})
+        self.assertTrue(snap["waiting"][0]["ask"]["worker_exchange"])
+        self.assertNotIn("Private question", snap["waiting"][0]["ask"]["text"])
+        self.assertEqual(snap["waiting"][1], ordinary)
+        self.assertIn("Private question", question["ask"]["text"])
+
+    def test_worker_exchange_stays_pending_until_ack_and_ssh_fetches_the_text(self):
+        world, sender, receiver = self.configured_pair("direct")
+        worker = "demo-w-7-x"
+        session_id = "worker-session"
+        question = "ASK WORKER #3\nWhere is the evidence?"
+        receiver.set_sessions([k.session(worker, sessionId=session_id, status="idle", cwd=receiver.repo)])
+        receiver.transcript(session_id, [said("question-key", question)])
+        for _ in range(2):
+            rows = receiver.at(plus(2), "pending").json["waiting"]
+            self.assertEqual([row["ask"]["text"] for row in rows], [question])
+        receiver.at(plus(3))
+        snap = opened(world, RESULTS)["pending"]["waiting"]
+        self.assertTrue(snap[0]["ask"]["worker_exchange"])
+        self.assertNotIn(question, json.dumps(snap))
+        reply = sender.at(plus(3), "remote", "macb", "pending", "--wait", "0")
+        self.assertEqual(reply.json["answer"]["waiting"][0]["ask"]["text"], question)
+        ack = sender.at(plus(3), "remote", "macb", "ack", session_id + "=question-key", "--wait", "0")
+        self.assertTrue(ack.json["ok"], ack)
+        self.assertEqual(receiver.at(plus(4), "pending").json["waiting"], [])
+        self.assertIsNone(world.ref(ORDERS))
+
+    def test_delivery_refuses_a_replaced_worker_session(self):
+        world, sender, receiver = self.configured_pair("direct")
+        worker = "demo-w-7-x"
+        spawned = receiver.at(plus(2), "spawn", worker, "--brief", receiver.brief())
+        self.assertTrue(spawned.json["ok"], spawned)
+        reply = sender.at(plus(2), "remote", "macb", "resume-session", worker,
+                          "--expect-session", "replaced-id", "--message", "question", "--wait", "0")
+        self.assertFalse(reply.json["ok"], reply)
+        self.assertIn("session changed", reply.json["answer"]["error"])
+        self.assertEqual(len(started(receiver, worker)), 1)
+        self.assertIsNone(world.ref(ORDERS))
+
+    def test_offline_ssh_uses_sealed_git(self):
+        world, sender, _ = self.configured_pair("offline")
+        reply = sender.at(plus(2), "remote", "macb", "pending", "--wait", "0")
+        self.assertTrue(reply.json["queued"], reply)
+        self.assertEqual(opened(world, ORDERS)["orders"][0]["id"], reply.json["id"])
+
+    def test_lost_ssh_reply_reuses_the_order_and_git_returns_its_original_result(self):
+        world, sender, receiver = self.configured_pair("lost")
+        queued = sender.at(plus(2), "remote", "macb", "pending", "--wait", "0")
+        oid = queued.json["id"]
+        self.assertEqual(opened(world, ORDERS)["orders"][0]["id"], oid)
+        with open(os.path.join(receiver.home, "orders.json")) as fh:
+            original = json.load(fh)["done"][oid]["result"]
+        receiver.at(plus(3))
+        self.assertEqual(find(opened(world, RESULTS), oid), original)
+
+    def test_changed_host_key_rejects_delivery_without_git_fallback(self):
+        world, sender, _ = self.configured_pair("host-key")
+        reply = sender.at(plus(2), "remote", "macb", "pending", "--wait", "0")
+        self.assertFalse(reply.json["ok"], reply)
+        self.assertIn("Host key verification failed", reply.json["error"])
+        self.assertIsNone(world.ref(ORDERS))
+
+
 class CarryOut(unittest.TestCase):
     def test_a_spawn_runs_once_even_when_the_watcher_stops_before_taking_it_off_the_ref(self):
         w, a, b = pair(self)
