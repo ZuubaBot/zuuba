@@ -4,9 +4,10 @@
 
 Runs with or without a project profile (it works inside Zuuba's own checkout
 and inside any project). Never calls the network: it reports the current
-declared models, efforts, default jobs, token weights, official documentation
-URLs (`sources`), local installation readiness, local model catalog when a
-driver exposes one, and when each driver's guide was last checked.
+declared models, efforts, per-model efforts (`model_efforts`), default jobs,
+token weights, official documentation URLs (`sources`), local installation
+readiness, local model catalog when a driver exposes one, when each driver's
+guide was last checked, and the project profile's jobs and stages.
 """
 
 import os
@@ -46,6 +47,8 @@ def inspect_driver(name):
         local = local_fn() if callable(local_fn) else None
     except Exception:
         local = None
+    raw_me = getattr(drv, "MODEL_EFFORTS", None)
+    model_efforts = {m: list(es) for m, es in raw_me.items()} if isinstance(raw_me, dict) else None
     return {
         "driver_file": driver_file,
         "guide_file": guide_file,
@@ -53,6 +56,7 @@ def inspect_driver(name):
         "ready": ready,
         "models": list(getattr(drv, "MODELS", ())),
         "efforts": list(getattr(drv, "EFFORTS", ())),
+        "model_efforts": model_efforts,
         "default_jobs": getattr(drv, "DEFAULT_JOBS", {}),
         "weights": getattr(drv, "WEIGHTS", None),
         "instruction_files": list(getattr(drv, "INSTRUCTION_FILES", ())),
@@ -76,6 +80,7 @@ def project_ai_tool(checkout):
         "driver": ai.get("driver"),
         "also_install": ai.get("also_install") or [],
         "jobs": ai.get("jobs") or {},
+        "stages": ai.get("stages"),
     }
 
 

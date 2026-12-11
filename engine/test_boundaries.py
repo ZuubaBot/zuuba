@@ -134,8 +134,11 @@ class Boundaries(unittest.TestCase):
     def test_the_kinds_of_job_the_engine_knows_are_the_ones_the_profile_format_has(self):
         with open(os.path.join(k.ROOT, "profile", "schema.json")) as fh:
             schema = json.load(fh)
-        self.assertEqual(set(context.JOBS), set(schema["properties"]["ai_tool"]["properties"]["jobs"]["properties"]))
+        ai = schema["properties"]["ai_tool"]["properties"]
+        self.assertEqual(set(context.JOBS), set(ai["jobs"]["properties"]))
         self.assertLessEqual(set(context.JOB_FALLBACK), set(context.JOBS))
+        self.assertLessEqual(set(context.STAGE_OF), set(context.JOBS))
+        self.assertEqual(set(context.STAGE_OF.values()), set(ai["stages"]["properties"]) - {"on"})
 
     def test_a_driver_missing_a_function_is_refused_by_name(self):
         with self.assertRaisesRegex(RuntimeError, "telegram driver does not provide: sessions, start"):

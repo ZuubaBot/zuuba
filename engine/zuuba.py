@@ -122,9 +122,10 @@ instead of in a model's judgement:
                        whether a proposed profile is valid, written in the
                        engine's own layout when it is
   tools [--tool NAME]  every shipped AI tool driver: its declared models,
-                       efforts, default jobs, token weights, official doc
-                       sources, local readiness, local model catalog, and when
-                       its guide was last checked
+                       efforts, per-model efforts, default jobs, token weights,
+                       official doc sources, local readiness, local model
+                       catalog, when its guide was last checked, and the
+                       project's jobs and stages
   rename NAME          give this machine another of the profile's names: the
                        lease and its orders follow, so nothing fails over
 
@@ -190,7 +191,8 @@ def cmd_context(ctx, _args):
                     "names": {"manager": ctx.manager, "relay": ctx.relay() if ctx.name else None,
                               "worker": "%s-w-<issue>-<words>" % ctx.slug},
                     # What to start a helper on: its kind of job's model and effort.
-                    "jobs": ctx.jobs()}))
+                    "jobs": ctx.jobs(),
+                    "stages": ctx.stages_summary()}))
 
 
 def cmd_profile(ctx, _args):
@@ -269,8 +271,7 @@ def parser():
     sp = sub.add_parser("spawn")
     sp.add_argument("name")
     sp.add_argument("--brief", required=True)
-    sp.add_argument("--job", default="build", choices=[j for j in ("plan", "build", "review", "procedure",
-                                                                   "log_reading", "research")],
+    sp.add_argument("--job", default="build", choices=list(orders.SPAWN_JOBS),
                     help="the kind of job, which picks the model from the profile")
     sp.add_argument("--size", default="standard", choices=["small", "standard", "hard"],
                     help="for a building job: how big and risky the task is")

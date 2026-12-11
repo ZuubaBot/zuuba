@@ -24,6 +24,9 @@ JOBS = ("manager", "plan", "build", "build_small", "build_hard", "review", "proc
         "research", "fix")
 JOB_FALLBACK = {"plan": "build", "review": "build", "research": "build", "relay": "procedure",
                 "build_small": "build", "build_hard": "build", "fix": "build"}
+# In staged mode, the stage whose tool, model and effort each kind of job runs on.
+STAGE_OF = {"plan": "plan", "research": "plan", "build": "build", "build_small": "build", "build_hard": "build",
+            "review": "review", "fix": "review"}
 
 
 # What a driver of each kind must provide. What each function must do is in
@@ -162,13 +165,17 @@ class Context:
 
     def ai_driver_names(self):
         """Every AI tool driver active for this project: primary first, then any
-        driver referenced by a job override, `fallback`, `also_install`, or a
-        recorded worker session on this machine, deduplicated."""
+        driver referenced by a job override, active stages, `fallback`,
+        `also_install`, or a recorded worker session on this machine,
+        deduplicated."""
         primary = self.profile["ai_tool"]["driver"]
         names = [primary]
         for job in (self.profile["ai_tool"].get("jobs") or {}).values():
             d = job.get("driver") if isinstance(job, dict) else None
             if d and d not in names:
+                names.append(d)
+        for d in self.stage_drivers():
+            if d not in names:
                 names.append(d)
         for key in ("fallback", "also_install"):
             for d in self.profile["ai_tool"].get(key) or ():
@@ -222,18 +229,70 @@ class Context:
         return bool(name) and (name == self.manager or name.startswith(self.manager + "-inbox-") or name.startswith(self.relay_prefix)
                                or bool(self.worker_re.match(name)))
 
+    def stages(self):
+        return self.profile["ai_tool"].get("stages") or {}
+
+    def staged(self):
+        return bool(self.stages().get("on"))
+
+    def stage_setting(self, kind):
+        if not self.staged() or kind not in STAGE_OF:
+            return None, None
+        stage_name = STAGE_OF[kind]
+        stage = self.stages().get(stage_name)
+        if not isinstance(stage, dict):
+            return None, None
+        if kind == "build_hard" and isinstance(stage.get("hard"), dict):
+            return "stages.build.hard", stage["hard"]
+        return "stages." + stage_name, stage
+
+    def stage_drivers(self):
+        if not self.staged():
+            return []
+        st = self.stages()
+        names = []
+        for key in ("plan", "build", "review"):
+            entry = st.get(key)
+            if not isinstance(entry, dict):
+                continue
+            d = entry.get("driver")
+            if d and d not in names:
+                names.append(d)
+            if key == "build":
+                hard = entry.get("hard")
+                hd = hard.get("driver") if isinstance(hard, dict) else None
+                if hd and hd not in names:
+                    names.append(hd)
+        return names
+
+    def stages_summary(self):
+        st = self.stages()
+        return {"on": self.staged(), "plan": st.get("plan"), "build": st.get("build"), "review": st.get("review")}
+
     def job(self, kind):
+        _where, stage = self.stage_setting(kind)
+        if stage is not None:
+            return {"driver": stage["driver"], "model": stage["model"], "effort": stage.get("effort")}
         jobs = self.profile["ai_tool"]["jobs"]
         return jobs.get(kind) or jobs[JOB_FALLBACK[kind]]
 
+    def job_source(self, kind):
+        where, _stage = self.stage_setting(kind)
+        if where is not None:
+            return where
+        jobs = self.profile["ai_tool"]["jobs"]
+        return ("jobs." + kind) if jobs.get(kind) else ("jobs." + JOB_FALLBACK[kind])
+
     def jobs(self):
         """The model, effort and advisor each kind of job runs on, the
-        profile's fallbacks already taken: what a session starting a helper
-        gives it. A job that overrides the primary driver also names it."""
+        profile's fallbacks and active stages already taken: what a session
+        starting a helper gives it. Each row also names `resolved_driver` and
+        `source`."""
         out_jobs = {}
         for kind in JOBS:
             job = self.job(kind)
-            row = {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor")}
+            row = {"model": job["model"], "effort": job.get("effort"), "advisor": job.get("advisor"),
+                   "resolved_driver": self.job_driver_name(kind), "source": self.job_source(kind)}
             if job.get("driver"):
                 row["driver"] = job["driver"]
             out_jobs[kind] = row

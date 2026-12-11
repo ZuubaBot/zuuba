@@ -657,9 +657,12 @@ class Profile(unittest.TestCase):
         # Every kind of job, with the profile's fallbacks taken, for whoever starts a helper.
         jobs = answer["jobs"]
         self.assertEqual(set(jobs), set(context.JOBS))
-        self.assertEqual(jobs["review"], {"model": "opus", "effort": "xhigh", "advisor": None})
+        self.assertEqual(jobs["review"], {"model": "opus", "effort": "xhigh", "advisor": None,
+                                          "resolved_driver": "claude-code", "source": "jobs.review"})
         self.assertEqual(jobs["build_hard"], jobs["build"])   # left out of this profile: building's
+        self.assertEqual(jobs["fix"], jobs["build"])          # left out of this profile: building's
         self.assertEqual(jobs["relay"], jobs["procedure"])   # unused since decision 0051: left out, the procedure's
+        self.assertEqual(answer["stages"], {"on": False, "plan": None, "build": None, "review": None})
 
     def test_the_project_is_found_from_a_worktree_or_from_its_state_folder(self):
         sb = sandbox(self)
