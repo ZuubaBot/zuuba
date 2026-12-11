@@ -290,9 +290,9 @@ def shipped_skills():
 
 def extra_ai_tools(run):
     """Additional AI tool drivers whose skills and guard hooks should be kept
-    synced on this machine: any driver referenced by the project profile
-    (job overrides or `also_install`), plus any other shipped AI tool that is
-    already installed and ready here."""
+    synced on this machine: any driver active in the project (job overrides,
+    active stages, `fallback`, `also_install`, or recorded workers), plus any
+    other shipped AI tool that is already installed and ready here."""
     cached = getattr(run, "_extra_ai_tools", None)
     if cached is not None:
         return cached

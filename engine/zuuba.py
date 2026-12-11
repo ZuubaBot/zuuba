@@ -122,9 +122,10 @@ instead of in a model's judgement:
                        whether a proposed profile is valid, written in the
                        engine's own layout when it is
   tools [--tool NAME]  every shipped AI tool driver: its declared models,
-                       efforts, default jobs, token weights, official doc
-                       sources, local readiness, local model catalog, and when
-                       its guide was last checked
+                       efforts, per-model efforts, default jobs, token weights,
+                       official doc sources, local readiness, local model
+                       catalog, when its guide was last checked, and the
+                       project's jobs and stages
   rename NAME          give this machine another of the profile's names: the
                        lease and its orders follow, so nothing fails over
 

@@ -4,9 +4,10 @@
 
 Runs with or without a project profile (it works inside Zuuba's own checkout
 and inside any project). Never calls the network: it reports the current
-declared models, efforts, default jobs, token weights, official documentation
-URLs (`sources`), local installation readiness, local model catalog when a
-driver exposes one, and when each driver's guide was last checked.
+declared models, efforts, per-model efforts (`model_efforts`), default jobs,
+token weights, official documentation URLs (`sources`), local installation
+readiness, local model catalog when a driver exposes one, when each driver's
+guide was last checked, and the project profile's jobs and stages.
 """
 
 import os

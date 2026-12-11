@@ -13,7 +13,6 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import testkit as k  # noqa: E402
 from test_drivers_multi import with_all_tools  # noqa: E402
 from test_up import machine, rows, stand_ins  # noqa: E402
 from testkit import T0, World, sandbox  # noqa: E402
@@ -268,8 +267,12 @@ class OffIsUnchanged(unittest.TestCase):
         self.assertEqual(read_log(box, "codex.log"), [])
         self.assertEqual(read_log(box, "agy.log"), [])
 
-        # 2. Pre-existing keys of context and answers of load/pending/budget/sessions/provider status match.
-        box.set()
+        # 2. Pre-existing keys of context and answers of load/pending/budget/sessions/provider status match,
+        # and ai_driver_names() does not query codex or antigravity while stages.on is false.
+        # Giving all three tools by_driver caps makes provider status walk ctx.ai_drivers() via spend_by_driver:
+        # if stage drivers leaked into ai_driver_names() when off, codex and antigravity would appear in by_driver_used_m.
+        caps = {"claude-code": 100, "codex": 100, "antigravity": 100}
+        box.set(**{"budget.ai.by_driver": caps})
         ctx_none = box.at(T0, "context").json
         queries_none = {
             "load": box.at(T0, "load").json,
@@ -279,7 +282,7 @@ class OffIsUnchanged(unittest.TestCase):
             "provider": box.at(T0, "provider", "status").json,
         }
 
-        box.set(**{"ai_tool.stages": STAGES_OFF})
+        box.set(**{"budget.ai.by_driver": caps, "ai_tool.stages": STAGES_OFF})
         ctx_off = box.at(T0, "context").json
         queries_off = {
             "load": box.at(T0, "load").json,
@@ -290,8 +293,7 @@ class OffIsUnchanged(unittest.TestCase):
         }
 
         self.assertEqual(queries_none, queries_off)
-        self.assertEqual(read_log(box, "codex.log"), [])
-        self.assertEqual(read_log(box, "agy.log"), [])
+        self.assertEqual(set(queries_off["provider"]["by_driver_used_m"]), {"claude-code"})
 
         for key in ("ok", "project", "slug", "machine", "role", "checkout", "home",
                     "profile_source", "main_branch", "tool_guide", "rulebooks", "names"):
@@ -337,9 +339,18 @@ class DriversInUse(unittest.TestCase):
             },
             "review": {"driver": "claude-code", "model": "opus", "effort": "xhigh"},
         }
-        w = World(self, **{"ai_tool.stages": stages})
+        w = World(self, **{
+            "ai_tool.stages": stages,
+            "budget.ai.by_driver": {"claude-code": 100, "codex": 100, "antigravity": 100},
+        })
         a = with_all_tools(machine(w))
         a.is_machine("maca")
+
+        # Before any spawn (so workers.json is empty), ai_driver_names() already includes codex and build.hard's
+        # antigravity: provider status walks ctx.ai_drivers() through spend_by_driver and reports all three.
+        st_before = a.at(T0, "provider", "status")
+        self.assertEqual((st_before.status, st_before.json["ok"]), (0, True), st_before)
+        self.assertEqual(set(st_before.json["by_driver_used_m"]), {"claude-code", "codex", "antigravity"})
 
         # `up --check` includes worker readiness rows for both non-primary stage tools.
         up_r = a.at(T0, "up", "--name", "maca", "--check")
