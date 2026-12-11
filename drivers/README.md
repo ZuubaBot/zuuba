@@ -49,7 +49,7 @@ An AI tool driver also has `guide.md` beside it: how the manager does, in that t
 
 An AI tool driver may also carry `hooks/`: thin wrappers that hand that tool's hook input to a guard. A wrapper holds no rule.
 
-An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It also carries `MODELS` and `EFFORTS`: the names the tool takes for a model and an effort, which setup shows a user who wants to change a job. A driver whose models do not all take every effort also carries `MODEL_EFFORTS`. `zuuba stages set` and `zuuba setup check` refuse a stage whose model is not in `MODELS` (or `local_models()`) or whose effort its model does not take (`EFFORTS`, `MODEL_EFFORTS`).
+An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It also carries `MODELS` and `EFFORTS`: the names the tool takes for a model and an effort, which setup shows a user who wants to change a job. A driver whose models do not all take every effort also carries `MODEL_EFFORTS`. `zuuba stages set` and `zuuba setup check` refuse a stage whose model is not in `MODELS` (or `local_models()`) or whose effort its model does not take (`MODEL_EFFORTS`, the model's entry in `local_models()`, and `EFFORTS`).
 
 An AI tool driver also carries `INSTRUCTION_FILES`: the files that tool reads first in a project, in the order it looks. Setup proposes the first one a project has as `rulebooks.project_instructions`.
 

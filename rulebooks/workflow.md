@@ -125,7 +125,7 @@ A helper trusts its brief completely. Every wrong name in a brief becomes wrong 
 
 ## Which kind of job does what
 
-The profile says which model and effort do each kind of job (`ai_tool.jobs`). This page names the kind and never a model.
+The profile says which model and effort do each kind of job (`ai_tool.jobs`, or, in staged mode, `ai_tool.stages`). This page names the kind and never a model.
 
 | The work | Kind of job |
 |---|---|
@@ -156,7 +156,7 @@ Building has three sizes: small, standard and hard. A profile may give each its 
 Staged mode runs the three stages of a piece of work each on a tool, a model and an effort the user picked (`ai_tool.stages`). `zuuba stages` says whether it is on and what each stage runs on; `zuuba context` gives every kind of job its settings with the stages already taken.
 
 - **Each stage, and each step of the third, is a worker of its own,** started with `zuuba spawn` for its kind of job, never a helper inside another stage. Within its stage a worker may start helpers as usual, on its own tool.
-- **Only the manager carries a staged order.** While staged mode is on, a building order in the user's own session (one that writes a plan or builds a change) is handed to the manager: open it on the ledger as queued, with the order as its body, and tell the user in one line. Run it in the session only if the user says so: as written, every helper on your own tool, and say in the report that it did not run staged.
+- **Only the manager carries a staged order.** While staged mode is on, a building order in the user's own session (one that writes a plan or builds a change) is handed to the manager: open it on the ledger as queued, with the order as its body, and tell the user in one line. Run it in the session only if the user says so: as written, every helper on your own tool (using what `ai_tool.jobs` gives that kind for your tool, or your own tool's default when `ai_tool.jobs` names another tool, never a stage's model from another tool), and say in the report that it did not run staged.
 - **An order keeps the mode it started in,** even if staged mode is switched before it lands.
 
 | Stage | Kind of job | What its worker does | Where it stops |

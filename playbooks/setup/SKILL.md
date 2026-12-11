@@ -67,7 +67,7 @@ The same answer carries everything a program can read without judgement. Use it 
 
 **Staged mode** (`ai_tool.stages`) is asked once, after the jobs: whether the user wants plan, build and review each on a tool, a model and an effort of their own choosing (the workflow rulebook, "Staged mode"). Recommend leaving it off: one tool for every job is what was proven, and in staged mode every stage and review round starts a fresh worker cold. If they want it, take each stage (plan, build and review, and hard building only if they ask) with three questions, one at a time, from what `zuuba tools` prints:
 
-1. **Which tool.** The tools whose `ready` rows are all ok on this machine. Recommend the one that runs that stage's kinds of job now.
+1. **Which tool.** The tools whose `ready` rows are all ok on this machine (step 7's `zuuba up` makes each stage's tool ready to run workers). Recommend the one that runs that stage's kinds of job now.
 2. **Which model.** That tool's `models`, and any its `local_models` lists. Recommend the model of its `default_jobs` entry for the stage's first kind (plan, build, review).
 3. **Which effort.** What that model takes: its entry in `model_efforts`, else the efforts its `local_models` entry lists, else the tool's `efforts`. Recommend the effort of that `default_jobs` entry.
 
