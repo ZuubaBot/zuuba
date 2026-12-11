@@ -24,7 +24,7 @@ python3 profile/check.py path/to/profile.json --machine path/to/machine.json
 python3 profile/check.py profile/defaults.json --partial
 ```
 
-`zuuba setup check` applies the same rules to a proposed profile and leaves a valid one in the layout the engine writes.
+`zuuba setup check` applies the same rules to a proposed profile, checks each stage of staged mode against its tool's driver, and leaves a valid one in the layout the engine writes.
 
 It prints `{"ok": …, "errors": […]}` and exits 0 when valid, 1 when not, 2 when a file cannot be read. It needs nothing but the Python a Mac ships with.
 

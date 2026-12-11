@@ -78,6 +78,10 @@ instead of in a model's judgement:
   provider status|use NAME|auto|cooldown NAME|clear NAME
                        live AI tool provider override and quota cooldowns,
                        shared across machines
+  stages [status] | on | off | set STAGE --driver D --model M [--effort E] | clear build-hard
+                       staged mode: plan, build and review each on a tool, model
+                       and effort the user picked; on, off, set and clear save
+                       to the profile on the main branch
   delegate status|on|off|auto [--idle-minutes N]|answer [ID] TEXT
                        control autonomous question answering on the owner's
                        behalf (default: auto after 5 min idle) and deliver
@@ -134,7 +138,8 @@ Every subcommand prints JSON on stdout. Exit 0 = the answer is in the JSON
 The guards (checks, review check, review record, guard) add one more: exit 3 =
 refused, or the checks did not pass. The reason is in the JSON. A hook or a CI
 job can then stop on 3 and tell "no" apart from "could not answer". `setup
-check` exits 3 the same way for a proposed profile that is not valid.
+check` exits 3 the same way for a proposed profile that is not valid. `stages
+on` and `stages set` exit 3 the same way for a setting they refuse.
 
 Every setting comes from the project's profile (profile/schema.json). The
 project is found from --checkout, else --project, else the working directory
@@ -171,6 +176,7 @@ import session_inventory  # noqa: E402
 import setup  # noqa: E402
 import shared  # noqa: E402
 import spend  # noqa: E402
+import stages  # noqa: E402
 import timing  # noqa: E402
 import tools  # noqa: E402
 import up  # noqa: E402
@@ -233,6 +239,7 @@ HANDLERS = {
     "resume": workers.cmd_resume, "stop": workers.cmd_stop, "pending": workers.cmd_pending, "usage": spend.cmd_usage,
     "budget": spend.cmd_budget, "merge-batch": merge.cmd_merge_batch, "check-pr": merge.cmd_check_pr,
     "power": shared.cmd_power, "hold": shared.cmd_hold, "provider": providers.cmd_provider,
+    "stages": stages.cmd_stages,
     "delegate": delegate.cmd_delegate, "answer": delegate.cmd_answer,
     "start": workers.cmd_start,
     "restart": failover.cmd_restart, "pair": cmd_pair, "say": cmd_say, "watch": failover.cmd_watch,
@@ -325,6 +332,13 @@ def parser():
     pv.add_argument("driver", nargs="?", help="shipped AI tool driver name")
     pv.add_argument("--minutes", type=int, help="cooldown: duration in minutes")
     pv.add_argument("--reason", help="cooldown: why the provider was cooled down")
+    sg = sub.add_parser("stages", help="staged mode: plan, build and review each on a tool, model and effort the user picked")
+    sg.add_argument("action", nargs="?", default="status", choices=["status", "on", "off", "set", "clear"])
+    sg.add_argument("stage", nargs="?", choices=["plan", "build", "review", "build-hard"],
+                    help="set: the stage (build-hard: hard building tasks); clear: build-hard")
+    sg.add_argument("--driver", help="set: the AI tool driver")
+    sg.add_argument("--model", help="set: the model, by the tool's own name")
+    sg.add_argument("--effort", help="set: the effort, by the tool's own name (left out: none)")
     dl = sub.add_parser("delegate")
     dl.add_argument("action", choices=["status", "on", "off", "auto", "answer"])
     dl.add_argument("id", nargs="?", help="answer: escalation ID (optional when one is open)")

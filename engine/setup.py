@@ -28,6 +28,7 @@ import socket
 import codehost
 import profilestore
 import review
+import stages
 from base import fail, out, sh
 from context import load_driver, primary_checkout, shipped
 from profilestore import ROOT, profile_check
@@ -246,7 +247,11 @@ def check(args):
         data = profile_check.parse_json(text, path)
         errors = profile_check.check_profile(data)
     except profile_check.Unreadable as e:
+        data = None
         errors = [str(e)]
+    if not errors and data is not None:
+        for where, stage in stages.iter_stages(data["ai_tool"].get("stages")):
+            errors.extend("ai_tool.stages." + p for p in stages.stage_problems(where, stage))
     if errors:
         out(dict(base, valid=False, errors=errors))
         raise SystemExit(review.REFUSED)

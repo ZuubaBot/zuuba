@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(ROOT, "profile"))
 import check as profile_check  # noqa: E402
 
 PATH = ".zuuba/profile.json"
+DELETE = object()
 
 
 def _parse(text, label):
@@ -148,6 +149,14 @@ def save(checkout, branch, changes, why):
     for dotted, value in changes.items():
         node = data
         parts = dotted.split(".")
+        if value is DELETE:
+            for part in parts[:-1]:
+                node = node.get(part)
+                if not isinstance(node, dict):
+                    break
+            else:
+                node.pop(parts[-1], None)
+            continue
         for part in parts[:-1]:
             node = node.setdefault(part, {})
         node[parts[-1]] = value
