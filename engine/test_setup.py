@@ -139,8 +139,9 @@ class Read(unittest.TestCase):
     def test_this_machine_is_proposed_as_the_first_machine_and_its_clock_as_the_time_zone(self):
         r = project(self).run("setup", "read")
         f = found(r)
-        if sys.platform == "darwin":
-            self.assertEqual(f["machines.list.type"]["value"], "macos")
+        machine_type = {"darwin": "macos", "linux": "linux"}.get(sys.platform)
+        if machine_type:
+            self.assertEqual(f["machines.list.type"]["value"], machine_type)
             self.assertRegex(f["machines.list.name"]["value"], "^[a-z0-9][a-z0-9-]{0,39}$")
             self.assertEqual(f["machines.in_charge"]["value"], f["machines.list.name"]["value"])
         else:

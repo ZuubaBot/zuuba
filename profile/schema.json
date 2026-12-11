@@ -154,7 +154,8 @@
               },
               "type": {
                 "enum": [
-                  "macos"
+                  "macos",
+                  "linux"
                 ],
                 "description": "The kind of machine, which picks the machine driver."
               },

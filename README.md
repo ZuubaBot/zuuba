@@ -6,7 +6,7 @@ It is for founders who can describe what they want built but do not know everyth
 
 ## Get started
 
-**You need:** a Mac; [Claude Code](https://claude.com/claude-code) installed and signed in; git; the GitHub command-line tool, signed in; your project in a GitHub repository; and Telegram on your phone.
+**You need:** a Mac or Linux with a running systemd user manager; [Claude Code](https://claude.com/claude-code) installed and signed in; git; the GitHub command-line tool, signed in; your project in a GitHub repository; and Telegram on your phone.
 
 Open your AI coding tool in your project's folder and paste this:
 
