@@ -6,7 +6,7 @@ A driver is the only place that knows one AI coding tool, one chat channel or on
 |---|---|---|
 | AI tool | `ai_tool.driver` (and optional per-job `ai_tool.jobs.<job>.driver`) | `claude-code`, `codex`, `antigravity` |
 | Chat channel | `reach.channel` | `telegram` |
-| Machine | `machines.list[].type` | `macos` |
+| Machine | `machines.list[].type` | `macos`, `linux` |
 
 A driver is one file, `drivers/<name>/driver.py`, using the Python standard library only and importing nothing from the engine. The engine refuses a driver that lacks a function of its kind.
 
@@ -76,6 +76,10 @@ Every function takes `state_dir`, the folder the AI tool's bridge reads. The cha
 The engine hands `save_secret` and `pair` only what the user typed at the machine's own terminal. A driver must never take either from anywhere else: not from a message on the channel, and not from a file.
 
 ## Machine
+
+Linux uses the per-user systemd manager for scheduled jobs and systemd-logind
+for sleep inhibition. It requires an active user manager. The owner can configure
+lingering if jobs should continue after all login sessions close.
 
 | Function | What it must do |
 |---|---|

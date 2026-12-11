@@ -80,7 +80,7 @@ class Boundaries(unittest.TestCase):
 
     def test_a_driver_uses_the_standard_library_and_nothing_of_the_engines(self):
         mine = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(k.ENGINE, "*.py"))} | {"check"}
-        self.assertEqual(len(DRIVERS), 5)
+        self.assertEqual(len(DRIVERS), 6)
         for path in DRIVERS:
             used = imports(path)
             self.assertFalse(used & mine, "%s imports the engine: %s" % (path, used & mine))
@@ -92,7 +92,7 @@ class Boundaries(unittest.TestCase):
         with open(os.path.join(k.ROOT, "drivers", "README.md")) as fh:
             readme = fh.read()
         for name, kind in (("claude-code", "ai_tool"), ("codex", "ai_tool"), ("antigravity", "ai_tool"),
-                           ("telegram", "chat_channel"), ("macos", "machine")):
+                           ("telegram", "chat_channel"), ("macos", "machine"), ("linux", "machine")):
             context.load_driver(name, kind)   # raises if a function is missing
             for function in context.INTERFACE[kind]:
                 self.assertIn("`%s(" % function, readme, "drivers/README.md does not explain %s" % function)
