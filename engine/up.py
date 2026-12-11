@@ -209,7 +209,7 @@ def update_self(args):
 
 def worker_ai_tools(run):
     """Non-primary AI tool drivers configured to run headless workers via job
-    overrides or the failover chain."""
+    overrides, active stages, or the failover chain."""
     if not run.ctx:
         return []
     primary = getattr(run.ai, "NAME", None)
@@ -217,6 +217,9 @@ def worker_ai_tools(run):
     ai_cfg = run.ctx.profile.get("ai_tool") or {}
     for job in (ai_cfg.get("jobs") or {}).values():
         d = job.get("driver") if isinstance(job, dict) else None
+        if d and d != primary and d not in names:
+            names.append(d)
+    for d in run.ctx.stage_drivers():
         if d and d != primary and d not in names:
             names.append(d)
     for d in ai_cfg.get("fallback") or ():

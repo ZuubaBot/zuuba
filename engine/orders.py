@@ -46,7 +46,7 @@ import seal
 from base import fail, now_utc, out, read_json
 
 OPS = ("spawn", "load", "pending", "ack", "resume", "stop", "desktop")
-SPAWN_JOBS = ("plan", "build", "review", "procedure", "log_reading", "research")
+SPAWN_JOBS = ("plan", "build", "review", "procedure", "log_reading", "research", "fix")
 SIZES = ("small", "standard", "hard")
 EXPIRY_S = 15 * 60          # an order not taken by then is refused, and dropped by the next post
 FUTURE_S = 5 * 60           # two machines' clocks may disagree a little, never by this much

@@ -248,6 +248,20 @@ class CarryOut(unittest.TestCase):
         self.assertEqual(git(w.root, "--git-dir", w.origin, "rev-list", "--count", ORDERS), "1")
         self.assertEqual(git(w.root, "--git-dir", w.origin, "rev-list", "--count", RESULTS), "1")
 
+    def test_a_remote_spawn_accepts_the_fix_job_kind(self):
+        w, a, b = pair(self)
+        posted = a.at(plus(2), "remote", "macb", "spawn", "demo-w-7-fix", "--brief", a.brief(),
+                      "--job", "fix", "--wait", "0")
+        self.assertTrue(posted.json["queued"], posted)
+        oid = posted.json["id"]
+        sb = b.at(plus(3))
+        self.assertEqual(sb.json["orders"]["taken"], [{"id": oid, "op": "spawn", "ok": True}], sb)
+        got = a.at(plus(3), "remote", "macb", "result", oid)
+        self.assertTrue(got.json["ok"], got)
+        self.assertTrue(got.json["answer"]["spawned"], got)
+        self.assertEqual(got.json["answer"]["job"], "fix", got)
+        self.assertIn("demo-w-7-fix", b.names())
+
     def test_a_watcher_stopped_while_carrying_an_order_out_never_runs_it_again(self):
         w, a, b = pair(self)
         oid = a.at(plus(2), "remote", "macb", "spawn", "demo-w-8-y", "--brief", a.brief(), "--wait", "0").json["id"]

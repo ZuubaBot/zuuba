@@ -498,8 +498,16 @@ class MultiToolIntegration(unittest.TestCase):
             self.assertRegex(info["guide_checked"] or "", r"^20\d{2}-\d{2}-\d{2}$", name)
         self.assertEqual(tools_map["codex"]["local_models"],
                          [{"slug": "gpt-6.2-sol", "default_effort": "low", "efforts": ["low", "high"]}])
+        self.assertEqual(tools_map["antigravity"]["model_efforts"], {
+            "gemini-4-neon": ["low", "medium", "high", "xhigh"],
+            "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+            "gemini-4-carbon": ["low", "medium", "high"],
+        })
+        self.assertIsNone(tools_map["claude-code"]["model_efforts"])
+        self.assertIsNone(tools_map["codex"]["model_efforts"])
         self.assertEqual(r.json["project_profile"]["driver"], "claude-code")
         self.assertEqual(r.json["project_profile"]["jobs"]["review"]["driver"], "codex")
+        self.assertIsNone(r.json["project_profile"]["stages"])
         # Single-tool filter and unknown-tool refusal
         one = a.run("tools", "--tool", "antigravity")
         self.assertEqual((one.status, list(one.json["tools"])), (0, ["antigravity"]), one)
