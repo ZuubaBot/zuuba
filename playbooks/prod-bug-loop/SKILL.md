@@ -18,6 +18,7 @@ No step is skipped and none is taken out of order. A fix written before the caus
 
 - **In the user's own session.** You may ask the user, and you finish the job, merge included. If the user asked only "why is this broken", stop after step 2 and report.
 - **As a worker under the manager.** The brief overrides this page where they differ. Questions go to the manager: message it and end your turn. The merge is the manager's: you send `READY` and wait.
+- **In staged mode** (the workflow rulebook, "Staged mode"), a worker stops at `BUILT` once the fix's change is open and its run before review is green; the review, its fixes and the merge are stage 3's.
 
 ## Production is read, never written
 

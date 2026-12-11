@@ -13,6 +13,7 @@ This page says how such a change is written, tested, released and undone. It is 
 
 - **Inside another piece of building work.** A small change (`routing.orders`, the playbook for a small change) or a plan's contract that carries a change to stored data follows this page for that part. That playbook still opens the worktree, gets the review, takes the checks and lands it.
 - **As an order of its own.** Build it as a small change, with this page on top. As a worker, the brief wins where it differs; questions go to the manager.
+- **In staged mode** (the workflow rulebook, "Staged mode"), you stop where the playbook that builds the change stops.
 
 ## Before you write it
 

@@ -14,6 +14,7 @@ You are the conductor over the stage playbooks. You do none of their work. You r
 | A stage's question or approval | The user answers it. Never you. | Message the manager with it, word for word, and your recommendation. End your turn. Never answer it yourself. |
 | Each change the build makes | Landed by the stage that made it. | Landed by the manager: the brief's milestones, once for each pull request. |
 | The last word | The digest in "What comes back". | `DONE`, with the digest as its body. |
+| Staged mode | The workflow rulebook, "Staged mode". | The manager conducts the stages itself, one worker for each; no worker is started on this page. |
 
 The brief wins wherever it differs from this page.
 

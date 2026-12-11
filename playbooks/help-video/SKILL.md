@@ -20,6 +20,7 @@ A help video shows the real product doing one job while a voice says what to tap
 | A password or a code to sign in | The user types it at the machine when the recorder asks. | The same: only the user can type it. Ask the manager to have the user come to the machine. Never take one in a message. |
 | The scene and narration files | Land them as one change: `ship`, from step 3. | The same change; the merge is the manager's. |
 | The last word | Your report. | `DONE`, with the report as its body. |
+| Staged mode | The workflow rulebook, "Staged mode". | Stop where `ship` says, at `BUILT`. |
 
 The brief wins wherever it differs from this page.
 

@@ -14,8 +14,8 @@ AI coding tools add models, retire old ones, change reasoning effort defaults, a
 Run `zuuba tools` (or `zuuba tools --tool <name>` if the user named one tool). It returns:
 
 - `zuuba_root`: the Zuuba repository holding the drivers.
-- `tools`: one entry per shipped AI tool driver, with `driver_file`, `guide_file`, `hooks_dir`, `ready`, `models`, `efforts`, `default_jobs`, `weights`, `instruction_files`, `sources`, `local_models`, and `guide_checked`.
-- `project_profile`: when run inside a project that has a profile, its current `ai_tool.driver` and `ai_tool.jobs`.
+- `tools`: one entry per shipped AI tool driver, with `driver_file`, `guide_file`, `hooks_dir`, `ready`, `models`, `efforts`, `model_efforts`, `default_jobs`, `weights`, `instruction_files`, `sources`, `local_models`, and `guide_checked`.
+- `project_profile`: when run inside a project that has a profile, its current `ai_tool.driver`, `ai_tool.jobs`, and `ai_tool.stages`.
 
 Read each affected `driver_file` and `guide_file` in full before comparing anything.
 
@@ -36,14 +36,14 @@ Check five things per provider:
    - One proven coding model for building, raising effort for hard tasks rather than defaulting to the most expensive model.
    - Top reasoning tier reserved for planning and independent review where quality pays for itself.
 4. **Runtime capabilities and limits:** headless flags, background session management, resume flags, hooks contract, skill/plugin discovery paths, chat channel bridges, and cross-machine messaging. Flag any documented limit in `guide_file` that the provider has since solved natively.
-5. **Project profile drift:** if `project_profile` is present, check whether any job in `ai_tool.jobs` points to a deprecated model, omits an effort level, or can move to a cheaper/faster tier without losing quality.
+5. **Project profile drift:** if `project_profile` is present, check whether any job in `ai_tool.jobs` or any stage in `ai_tool.stages` points to a deprecated model, omits an effort level, or can move to a cheaper/faster tier without losing quality.
 
 ## Step 3: Propose the updates
 
 Present one short summary per provider, covering only what changed or drifted:
 
 - **No change:** one line with the provider name and today's verified date.
-- **Updates proposed:** concrete changes to models, efforts, `default_jobs`, `weights`, driver code/hooks, `guide_file` instructions, and (if applicable) `ai_tool.jobs` in the active project's profile, with one line of why for each cost or behavior shift.
+- **Updates proposed:** concrete changes to models, efforts, `default_jobs`, `weights`, driver code/hooks, `guide_file` instructions, and (if applicable) `ai_tool.jobs` and `ai_tool.stages` in the active project's profile, with one line of why for each cost or behavior shift.
 - **Unverified gaps:** any source that failed to load or flag not yet tested against a live binary.
 
 Stop here and wait for confirmation (in the user's own session, ask which updates to apply; under the manager, send the proposal and wait for the user's reply).
@@ -59,7 +59,7 @@ Once approved:
    - Run the Zuuba repository's full test suite (all unit tests for profile, engine, drivers, packs, and playbooks). Fix any failure before opening a change.
    - Open a pull request in the Zuuba repository. Never merge without the review and checks required.
 2. **In the active project (only if the user approved updating `project_profile`):**
-   - On a separate branch in the project's worktree, update `ai_tool.jobs` in the profile, validate it with `zuuba setup check`, and open a pull request (under the manager, report it ready for the merge batch).
+   - On a separate branch in the project's worktree, update `ai_tool.jobs` (and `ai_tool.stages` if approved) in the profile, validate it with `zuuba setup check`, and open a pull request (under the manager, report it ready for the merge batch; in staged mode, `BUILT` instead: the workflow rulebook, "Staged mode").
 3. **Sync the machine:** remind the user to run `zuuba up` after the Zuuba pull request merges so updated playbooks, hooks, and drivers reach every installed AI tool.
 
 ## What comes back

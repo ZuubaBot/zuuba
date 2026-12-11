@@ -95,8 +95,8 @@ Why: the larger a change, the more often its first review comes back with fixes,
   - After three failed runs, do not merge on your own read. Report the change as blocked on review and leave it open.
   - Tell the replacement what the first run had already covered.
 - **Who takes a round of fixes depends on what it fixes.**
-  - Logic fixes go back to the builder that built the change.
-  - A round whose findings are tests only, or copy and wording only, may go to a fresh builder when the first builder's context is heavy. Brief it with the findings word for word, with the reviewer's file and line for each ("Briefing a helper").
+  - Logic fixes go back to the builder that built the change. In staged mode every round goes to a fresh `fix` worker instead ("Staged mode").
+  - A round whose findings are tests only, or copy and wording only, may go to a fresh `fix` worker when the first builder's context is heavy. Brief it with the findings word for word, with the reviewer's file and line for each ("Briefing a helper").
   - Why: a resumed builder carries its whole build context into every call of a small round, so a small round costs about what the build did.
 - **Re-review the fixes with a fresh `review` job,** never by resuming the reviewer that found them. A fix is new code and gets the same bar.
   - Brief it in a few lines: the range of the fix commits, the earlier findings word for word, and what to confirm.
@@ -130,8 +130,9 @@ The profile says which model and effort do each kind of job (`ai_tool.jobs`). Th
 | The work | Kind of job |
 |---|---|
 | Writing the plan for a large piece of work, and the contract its parts share | `plan` |
-| Building, and every round of fixes; finding and fixing a production fault; design options for a screen before it is built; a help video | `build`, at the size of the task |
+| Building, and every round of fixes its builder takes; finding and fixing a production fault; design options for a screen before it is built; a help video | `build`, at the size of the task |
 | Signing a feature off, since a failing check is fixed in the product's code | `build`, at the size of the feature |
+| A round of fixes given to a fresh worker instead of the builder: in staged mode every round after a review, and every red from the merge batch | `fix` |
 | The first review of a change, and every re-review of its fixes | `review` |
 | Saying what a release would touch, and whether releasing part of it alone is safe | `review` |
 | Running a written procedure with no engineering in it: a release, housekeeping in git, an inventory, a look-up, the app's flows on a device | `procedure` |
@@ -142,12 +143,35 @@ The profile says which model and effort do each kind of job (`ai_tool.jobs`). Th
 Building has three sizes: small, standard and hard. A profile may give each its own model and effort (`build_small`, `build` and `build_hard` under `ai_tool.jobs`). A helper builds at the size your own task was given; a Zuuba worker is told its job and size when it starts. With no size given, take standard, and hard when the change falls under the risk trigger.
 
 - **Start every helper on the model and the effort the profile gives its kind of job, and give both.** A helper started without them takes yours, which is not what the profile says. `zuuba context` lists both for every kind of job (`jobs`), with the profile's fallbacks already taken.
+- **A helper runs on your own tool.** A kind of job whose `resolved_driver` in `zuuba context` is another tool's is never a helper's: in staged mode it is its stage's own worker, which the manager starts.
 - **The first review sets the number of rounds.** What it misses comes back as a second and a third review of the same change. That is why `review` deserves the strongest setting the profile has.
 - **The plan is written by a `plan` job.** If your session is not running on what the profile gives `plan`, do not write the plan yourself: gather the facts, hand them to a `plan` helper, check what comes back against the code, and take it for approval.
 - **A procedure runs the procedure, never the engineering inside it.** Code that must be written (a red to fix, a test to update) goes to a `build` helper, and its change takes the reviews. The procedure carries on once that change has landed.
 - **A procedure stops; it does not improvise.** A case the written procedure does not cover ends the run, or goes to a `build` job.
 - **A review is a `review` job whatever the session that asks for it runs on.**
 - **No other model.** A different one only when the user names it for one step, and that is not a standing order for the next change.
+
+## Staged mode
+
+Staged mode runs the three stages of a piece of work each on a tool, a model and an effort the user picked (`ai_tool.stages`). `zuuba stages` says whether it is on and what each stage runs on; `zuuba context` gives every kind of job its settings with the stages already taken.
+
+- **Each stage, and each step of the third, is a worker of its own,** started with `zuuba spawn` for its kind of job, never a helper inside another stage. Within its stage a worker may start helpers as usual, on its own tool.
+- **Only the manager carries a staged order.** While staged mode is on, a building order in the user's own session (one that writes a plan or builds a change) is handed to the manager: open it on the ledger as queued, with the order as its body, and tell the user in one line. Run it in the session only if the user says so: as written, every helper on your own tool, and say in the report that it did not run staged.
+- **An order keeps the mode it started in,** even if staged mode is switched before it lands.
+
+| Stage | Kind of job | What its worker does | Where it stops |
+|---|---|---|---|
+| 1 Plan | `plan`, `research` | The product spec and the plan, the plan opened as a change of documents | `PLAN READY`, with the plan's path and change: the plan goes to the user for approval |
+| 2 Build | `build`, at the size of the task | One change: the build, its author's own review against the checklist in the `review` playbook, the run before review, the pull request, then what a worker does before a merge (the testing rulebook, "The three runs") | `BUILT`, with the change and its head commit, and the three-part report |
+| 3 Review | `review`, then `fix` | A fresh reviewer. On `FIX REQUIRED`, a fresh `fix` worker given the findings word for word, each with its file and line, then a fresh reviewer of the fix commits only. Three rounds at most | The reviewer: its verdict. The fixer: `FIXED`, with the change, its head commit and the range of its fix commits |
+
+- **Which work is staged.** Stage 1 wherever a spec or a plan is written. Stages 2 and 3 for every change with code in it, whatever its size: it is reviewed in stage 3 even where "When a change needs its own reviewer" would leave it to its author. A change of documents alone keeps its usual track.
+- **A stage-2 worker never asks for the independent review and never fixes after it.**
+- **A fixer works on the change, not on a branch of its own.** The builder's worktree may still hold the branch: make yours from the change's head on the code host and push to the change's branch. Bring it up to date with the main branch by merging, never by a forced push. Before `FIXED` it does what a worker does before a merge, as the builder did.
+- **A reviewer never commits,** here as everywhere ("Who reviews and who merges").
+- **After a clean verdict** the manager records it (`zuuba review record`) and the change joins the merge batch. A red from the batch goes to a fresh fixer and then a fresh reviewer, like any round.
+- **After the change has landed,** the project's steps for after a change has landed (`rulebooks.worker_steps`), if it has any, go to one more `fix` worker.
+- **Raising the size** after a failed build is a stage-2 matter: a hard task runs on `ai_tool.stages.build.hard` when it is set. A change still not clean after three rounds in stage 3 is blocked, not built again.
 
 ## Spending tokens well
 

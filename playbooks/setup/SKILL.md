@@ -63,7 +63,15 @@ The same answer carries everything a program can read without judgement. Use it 
 2. **Begin the proposal with `defaults`,** and lay everything in `found` over it.
 3. **Keep a note for every answer** of where it came from. You will show it in step 5.
 
-**The model and effort for each kind of job are always asked,** on both ways in, whatever was read or proposed: they decide what every task costs and how well it is done. In the round for `ai_tool`, show one table: the kind of job, what it does (the workflow rulebook, "Which kind of job does what", for the kinds it lists; the format for the manager and the two building sizes), the model and the effort proposed, and where each came from. Leave the relay out of the table and never ask about it: nothing runs on it any more (decision 0051), and whatever the proposal holds for it stays as it is. Ask the user to review it and say whether they want to change any. Recommend the proposal; never recommend a model or an effort it does not hold. A change the user asks for takes the tool's own names, from `models` and `efforts`. Say plainly that a stronger model or a higher effort costs more on every task of that kind, and a weaker one costs review rounds. No answer is not a yes: ask once more, then leave the proposal as it is and list it under "What I could not read".
+**The model and effort for each kind of job are always asked,** on both ways in, whatever was read or proposed: they decide what every task costs and how well it is done. In the round for `ai_tool`, show one table: the kind of job, what it does (the workflow rulebook, "Which kind of job does what", for the kinds it lists; the format for the manager and the two building sizes), the model and the effort proposed, and where each came from. Show `fix` as taking building's settings unless the user gives it its own. Leave the relay out of the table and never ask about it: nothing runs on it any more (decision 0051), and whatever the proposal holds for it stays as it is. Ask the user to review it and say whether they want to change any. Recommend the proposal; never recommend a model or an effort it does not hold. A change the user asks for takes the tool's own names, from `models` and `efforts`. Say plainly that a stronger model or a higher effort costs more on every task of that kind, and a weaker one costs review rounds. No answer is not a yes: ask once more, then leave the proposal as it is and list it under "What I could not read".
+
+**Staged mode** (`ai_tool.stages`) is asked once, after the jobs: whether the user wants plan, build and review each on a tool, a model and an effort of their own choosing (the workflow rulebook, "Staged mode"). Recommend leaving it off: one tool for every job is what was proven, and in staged mode every stage and review round starts a fresh worker cold. If they want it, take each stage (plan, build and review, and hard building only if they ask) with three questions, one at a time, from what `zuuba tools` prints:
+
+1. **Which tool.** The tools whose `ready` rows are all ok on this machine. Recommend the one that runs that stage's kinds of job now.
+2. **Which model.** That tool's `models`, and any its `local_models` lists. Recommend the model of its `default_jobs` entry for the stage's first kind (plan, build, review).
+3. **Which effort.** What that model takes: its entry in `model_efforts`, else the efforts its `local_models` entry lists, else the tool's `efforts`. Recommend the effort of that `default_jobs` entry.
+
+Write the answers into the proposal under `ai_tool.stages`, with `on` as the user said. `zuuba setup check` refuses a model or an effort the tool does not take: ask that question again. Once the profile is in force the manager changes the picks on the user's word (`zuuba stages set`) and switches the mode (`zuuba stages on`, `zuuba stages off`).
 
 ## 2. A project that is already running: learn first
 
@@ -142,7 +150,7 @@ End with: "Reply: approve, or tell me what to change." **Wait for it.** A change
 - **If the main branch will not take it** (a required check that cannot pass yet, a rule that needs another person), say exactly what the code host said. The user decides; you do not look for a way round.
 - **Then fetch the main branch.** `zuuba profile` now prints the profile with a `source` of the main branch. That, and nothing earlier, is the moment it is in force.
 
-A later change to the profile lands the same way. Only the three budget numbers can be changed by a message to the manager; the engine saves those itself.
+A later change to the profile lands the same way. Only the three budget numbers and staged mode (`ai_tool.stages`) can be changed by a message to the manager; the engine saves those itself.
 
 ## 7. After it lands
 

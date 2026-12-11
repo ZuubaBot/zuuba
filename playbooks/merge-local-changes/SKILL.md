@@ -17,6 +17,7 @@ The tracks, the limits and the rules for commits live in the workflow rulebook (
 | A choice this playbook says to raise | Ask the user. | Message the manager: the question, the options, your recommendation. End your turn. |
 | Each group that lands as a pull request | You land it. | The manager lands it: the brief's milestones, once for each pull request. |
 | A group small enough to land directly | You land it. | Open a pull request for it all the same: under a brief, nothing lands except through the manager. |
+| Staged mode | The workflow rulebook, "Staged mode". | Each group's pull request stops at `BUILT`; its review, fixes and merge are stage 3's. |
 
 The brief wins wherever it differs from this page.
 

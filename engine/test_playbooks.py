@@ -8,6 +8,7 @@ facts, and only names that exist.
 
 import glob
 import os
+import re
 import sys
 import unittest
 
@@ -46,6 +47,21 @@ class Playbooks(unittest.TestCase):
 
     def test_every_rulebook_section_pointed_at_exists(self):
         prose.check_rulebook_sections(self, PAGES + RULEBOOKS)
+
+    def test_every_building_playbook_points_at_staged_mode(self):
+        # Listed by hand on purpose (rulebooks/testing.md): every playbook that builds a change.
+        expected = (
+            "ship", "spec-to-ship", "prod-bug-loop", "qa", "help-video",
+            "stored-data-change", "merge-local-changes", "build", "refresh-tools",
+        )
+        for name in expected:
+            with self.subTest(playbook=name):
+                path = os.path.join(k.ROOT, "playbooks", name, "SKILL.md")
+                self.assertTrue(os.path.isfile(path), "missing playbook: %s" % name)
+                self.assertIsNotNone(
+                    re.search(r'[Tt]he workflow rulebook, "Staged mode"', prose.read(path)),
+                    "%s does not point at the workflow rulebook's Staged mode section" % name,
+                )
 
     def test_the_onboarding_page_an_ai_is_handed_names_only_what_exists(self):
         page = os.path.join(k.ROOT, "ONBOARDING.md")
