@@ -1,0 +1,7 @@
+{
+  "$schema": "./machine.schema.json",
+  "machine_version": 1,
+  "project": "paperboat",
+  "name": "desk",
+  "checkout": "/Users/example/code/paperboat"
+}

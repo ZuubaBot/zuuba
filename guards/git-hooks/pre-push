@@ -1,0 +1,14 @@
+#!/bin/sh
+# pre-push: work that needs a reviewer of its own never goes straight to the
+# main branch.
+#
+# One of Zuuba's guards (guards/README.md). The rule is in the engine,
+# `zuuba guard push`, which reads what is being pushed from git on stdin and
+# measures it with the project's own review sizes. This file only hands git's
+# question on. It refuses on the guard's "no" (exit 3) and on nothing else: if
+# Zuuba is not installed here, or cannot measure, the push goes through.
+zuuba="$(cd "$(dirname "$0")" && pwd -P)/../../bin/zuuba"
+[ -x "$zuuba" ] || zuuba=$(command -v zuuba) || exit 0
+"$zuuba" guard push "$1" "$2" >/dev/null
+[ $? -eq 3 ] && exit 1
+exit 0

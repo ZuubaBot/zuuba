@@ -1,0 +1,1463 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Zuuba project profile",
+  "description": "One project's answers to the setup interview. The engine and the hats read this file; nothing about a project is written anywhere else. It holds no secrets and nothing that is true of one machine only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile_version",
+    "project",
+    "reach",
+    "machines",
+    "budget",
+    "ai_tool",
+    "code_home",
+    "rulebooks",
+    "routing",
+    "release",
+    "monitoring",
+    "domain",
+    "marketing"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional pointer to this schema, so an editor can check the file and explain each setting as you type."
+    },
+    "profile_version": {
+      "const": 1,
+      "description": "The version of this format. Always 1 for now."
+    },
+    "project": {
+      "type": "object",
+      "description": "What the project is called.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "slug"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project's name as people say it. Used in messages."
+        },
+        "slug": {
+          "$ref": "#/$defs/name",
+          "description": "A short machine-safe name. Zuuba uses it to name its sessions, its state folder and its background jobs, so two projects on one machine never collide."
+        }
+      }
+    },
+    "reach": {
+      "type": "object",
+      "description": "Reaching you: where Zuuba talks to you and when it stays quiet.",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "timezone",
+        "quiet_hours",
+        "digests",
+        "message_max_lines"
+      ],
+      "properties": {
+        "channel": {
+          "enum": [
+            "telegram"
+          ],
+          "description": "The chat channel Zuuba uses. Only interactive channels are supported; the channel's token and who may message it are kept by the channel's driver on each machine, never here."
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Your time zone as an IANA name (for example Europe/Lisbon). Every time of day in this file is read in this zone."
+        },
+        "quiet_hours": {
+          "$ref": "#/$defs/window",
+          "description": "When Zuuba does not message you. Production incidents and a release you ordered still get through."
+        },
+        "digests": {
+          "type": "object",
+          "description": "The scheduled reports.",
+          "additionalProperties": false,
+          "required": [
+            "morning",
+            "progress"
+          ],
+          "properties": {
+            "morning": {
+              "$ref": "#/$defs/time",
+              "description": "When the morning report is sent: overnight results, the error triage, today's queue."
+            },
+            "progress": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/time"
+              },
+              "description": "When progress reports are sent during the day. One is skipped when nothing changed."
+            }
+          }
+        },
+        "message_max_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "The longest message Zuuba sends, in lines. Keep it small if you read on a phone."
+        }
+      }
+    },
+    "machines": {
+      "type": "object",
+      "description": "Machines: the computers that run workers, and which one runs the manager.",
+      "additionalProperties": false,
+      "required": [
+        "in_charge",
+        "watch_minutes",
+        "takeover_minutes",
+        "list"
+      ],
+      "properties": {
+        "in_charge": {
+          "$ref": "#/$defs/name",
+          "description": "The machine that runs the manager to begin with. If it goes quiet another machine takes over; which machine holds the job right now is engine state, not this setting."
+        },
+        "watch_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "description": "How often each machine's watcher runs. It uses no AI: it keeps the manager alive on the machine in charge and stands by on the others."
+        },
+        "takeover_minutes": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "How long the machine in charge may go silent before another machine takes over. At least twice watch_minutes, so one late check never moves the manager."
+        },
+        "list": {
+          "type": "array",
+          "minItems": 1,
+          "description": "One entry per machine.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "type",
+              "max_workers",
+              "max_worktrees",
+              "min_free_memory_percent",
+              "check_slots"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name",
+                "description": "The machine's name. Each machine says which entry it is in its own machine file."
+              },
+              "type": {
+                "enum": [
+                  "macos"
+                ],
+                "description": "The kind of machine, which picks the machine driver."
+              },
+              "max_workers": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many building workers this machine runs at once. 0 means it never takes one."
+              },
+              "max_worktrees": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many working copies of the code may be open on this machine before new work waits for a cleanup. Zuuba's own merge tree is not counted."
+              },
+              "min_free_memory_percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "The lowest free memory, in percent, at which this machine still takes a new worker."
+              },
+              "check_slots": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many runs of the checks this machine does at once. 0 turns the queue off."
+              },
+              "lanes": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "description": "Kinds of work only this machine does, by name (for example a machine that owns the phone simulators). Work that needs a lane goes to a machine that lists it."
+              },
+              "ai_day_budget": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Optional lower daily AI spend cap for this machine alone, in the unit of budget.ai. A backstop for a machine that is not in charge."
+              },
+              "check_wait_minutes": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional. How long a run of the checks waits for a place in this machine's queue before it runs anyway. Left out, a quarter of an hour."
+              }
+            }
+          }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "description": "Budget: what Zuuba may spend.",
+      "additionalProperties": false,
+      "required": [
+        "ai"
+      ],
+      "properties": {
+        "ai": {
+          "type": "object",
+          "description": "AI spend by the manager and its workers. Your own sessions are never counted or stopped.",
+          "additionalProperties": false,
+          "required": [
+            "unit",
+            "day",
+            "warn_at_percent",
+            "hard_stop_percent",
+            "worker_warn",
+            "worker_cap",
+            "burn_per_hour"
+          ],
+          "properties": {
+            "unit": {
+              "enum": [
+                "million_input_equivalent_tokens"
+              ],
+              "description": "The unit of every AI amount in this file. Input-equivalent tokens weight each kind of token by its price relative to a fresh input token; the AI tool driver does the counting."
+            },
+            "day": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The daily cap. Past it no new work starts; running workers carry on."
+            },
+            "warn_at_percent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99,
+              "description": "You are told once when the day's spend passes this share of the daily cap."
+            },
+            "hard_stop_percent": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 300,
+              "description": "At this share of the daily cap every worker is stopped and its work parked."
+            },
+            "worker_warn": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Past this, the manager checks whether a worker is still making progress."
+            },
+            "worker_cap": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Past this, a worker is stopped and only you can restart it."
+            },
+            "burn_per_hour": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "A worker that spends this much in one hour with nothing to show is presumed stuck in a loop."
+            }
+          }
+        },
+        "cloud_bill": {
+          "type": "object",
+          "description": "Optional. How the cloud bill is watched beside the AI spend. Zuuba reads the bill and says what moved; it never changes what runs in the cloud without you.",
+          "additionalProperties": false,
+          "required": [
+            "review"
+          ],
+          "properties": {
+            "review": {
+              "$ref": "#/$defs/schedule",
+              "description": "When the bill is read."
+            },
+            "monthly_limit": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Optional. A monthly amount you are told about as soon as the bill is on course to pass it. Leave it out to have the bill watched with no fixed limit."
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "The currency of monthly_limit, as a three-letter code (for example USD). Needed with it."
+            }
+          }
+        }
+      }
+    },
+    "ai_tool": {
+      "type": "object",
+      "description": "AI tool: which coding tool does the work, and which of its models does each job.",
+      "additionalProperties": false,
+      "required": [
+        "driver",
+        "jobs"
+      ],
+      "properties": {
+        "driver": {
+          "enum": [
+            "claude-code"
+          ],
+          "description": "The AI coding tool. It picks the driver; nothing outside that driver knows the tool."
+        },
+        "jobs": {
+          "type": "object",
+          "description": "The model and effort for each kind of job. Which work runs as which kind is the workflow rulebook's table, \"Which kind of job does what\". Model and effort names belong to the chosen tool and are passed to its driver unchanged.",
+          "additionalProperties": false,
+          "required": [
+            "manager",
+            "build",
+            "procedure",
+            "log_reading"
+          ],
+          "properties": {
+            "manager": {
+              "$ref": "#/$defs/job",
+              "description": "The manager itself."
+            },
+            "plan": {
+              "$ref": "#/$defs/job",
+              "description": "Writing the plan for a piece of work. Falls back to build."
+            },
+            "build": {
+              "$ref": "#/$defs/job",
+              "description": "Building: any work that changes the product, and every round of fixes. The manager sizes each task; this is the model for one of ordinary size."
+            },
+            "build_small": {
+              "$ref": "#/$defs/job",
+              "description": "Building a small task with nothing at risk: a wording change, a setting, one or two files. Falls back to build."
+            },
+            "build_hard": {
+              "$ref": "#/$defs/job",
+              "description": "Building a task that is large, risky, or that a worker has already failed at. Falls back to build."
+            },
+            "review": {
+              "$ref": "#/$defs/job",
+              "description": "Judging work before it lands or is released: every review of a change, and what a release would touch. Falls back to build."
+            },
+            "procedure": {
+              "$ref": "#/$defs/job",
+              "description": "Following a written procedure with no engineering in it: a release, release notes, an announcement, a full read of production errors, a look-up."
+            },
+            "log_reading": {
+              "$ref": "#/$defs/job",
+              "description": "Reading and sorting production errors and support tickets on a schedule. It never fixes anything and never answers a customer."
+            },
+            "relay": {
+              "$ref": "#/$defs/job",
+              "description": "The helper on a machine that is not in charge; it only passes messages on. Falls back to procedure."
+            },
+            "research": {
+              "$ref": "#/$defs/job",
+              "description": "Research and judgement that changes nothing: market research, vetting a roadmap or an idea and writing its spec, reviewing how well a screen or a flow does its job. Falls back to build."
+            }
+          }
+        }
+      }
+    },
+    "code_home": {
+      "type": "object",
+      "description": "Code home: where the code lives, how work lands in it, and where the list of work is kept.",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "repository",
+        "main_branch",
+        "merge",
+        "checks",
+        "review",
+        "documents",
+        "worktrees",
+        "commits",
+        "ledger"
+      ],
+      "properties": {
+        "host": {
+          "enum": [
+            "github"
+          ],
+          "description": "Where the repository is hosted."
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+          "description": "The repository, as owner/name."
+        },
+        "main_branch": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The branch finished work lands on."
+        },
+        "merge": {
+          "type": "object",
+          "description": "How finished work lands. Ready changes are tested together, on top of the main branch, in one tree that belongs to Zuuba; then each is merged.",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "delete_branch",
+            "batch_worktree",
+            "guards"
+          ],
+          "properties": {
+            "method": {
+              "enum": [
+                "squash",
+                "merge",
+                "rebase"
+              ],
+              "description": "How a change is merged."
+            },
+            "delete_branch": {
+              "type": "boolean",
+              "description": "Whether a change's branch is deleted when it merges."
+            },
+            "batch_worktree": {
+              "$ref": "#/$defs/path",
+              "description": "Where Zuuba keeps the tree it tests a batch in. Zuuba resets this tree every batch and refuses to touch one it did not create."
+            },
+            "prepare_command": {
+              "$ref": "#/$defs/command",
+              "description": "Optional. Run to get a fresh tree ready, for example installing dependencies: the batch tree before the checks, and a worker's own tree when it is made."
+            },
+            "guards": {
+              "type": "array",
+              "description": "Quick checks run on the batch before the full checks. When one fails, every change that touches its paths is taken out of the batch and the guard runs again on the rest.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "command",
+                  "paths"
+                ],
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/name",
+                    "description": "What the guard is called in reports."
+                  },
+                  "command": {
+                    "$ref": "#/$defs/command",
+                    "description": "The guard. It passes by exiting 0."
+                  },
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/path"
+                    },
+                    "description": "The folders this guard protects. A change touching any of them is blamed when the guard fails."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "checks": {
+          "type": "object",
+          "description": "The project's checks, and the three moments they run: once on a change before its first review, once over each batch before it lands, once over everything in a release.",
+          "additionalProperties": false,
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/command",
+              "description": "The run every batch must pass before anything lands: the quick checks that name the change that broke them. It passes by exiting 0."
+            },
+            "before_review": {
+              "$ref": "#/$defs/command",
+              "description": "Optional. What a worker runs once on its own change before the first review: the quick checks and the tests that touch what it changed. Falls back to command."
+            },
+            "release": {
+              "$ref": "#/$defs/command",
+              "description": "Optional. What runs once over everything in a release before it goes out: the quick checks and every test suite. {base} stands for the commit production runs now, for a command that checks everything since. Falls back to command."
+            }
+          }
+        },
+        "review": {
+          "type": "object",
+          "description": "When a change gets a reviewer of its own instead of its author's read, and how big one change may be. A change is measured in lines of code added and removed.",
+          "additionalProperties": false,
+          "required": [
+            "own_reviewer_over_lines",
+            "own_reviewer_from_files",
+            "risk_paths",
+            "not_code",
+            "large_change_lines",
+            "largest_change_lines"
+          ],
+          "properties": {
+            "own_reviewer_over_lines": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A change of more lines of code than this gets a reviewer of its own."
+            },
+            "own_reviewer_from_files": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "So does a change that touches this many code files or more."
+            },
+            "risk_paths": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/pattern"
+              },
+              "description": "Where any change, however small, gets a reviewer of its own: stored data, signing in and permissions, money."
+            },
+            "not_code": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/pattern"
+              },
+              "description": "What is left out when a change is measured: documents, generated files, images."
+            },
+            "large_change_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "What a change is planned at. Past this many lines of code, the author is told the change is large; once built it still lands as one change up to largest_change_lines."
+            },
+            "largest_change_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Past this many, a change is refused unless it says why it is one change, or how it will be split."
+            }
+          }
+        },
+        "documents": {
+          "type": "object",
+          "description": "Where the documents the playbooks write are kept. Each is a folder.",
+          "additionalProperties": false,
+          "required": [
+            "specs",
+            "plans",
+            "sign_offs",
+            "ux_reviews"
+          ],
+          "properties": {
+            "specs": {
+              "$ref": "#/$defs/path",
+              "description": "Product specs: what is to be built and why."
+            },
+            "plans": {
+              "$ref": "#/$defs/path",
+              "description": "Plans for building, written from a spec and frozen once approved."
+            },
+            "sign_offs": {
+              "$ref": "#/$defs/path",
+              "description": "Sign-off documents: what was checked, what was not proven, how to check the rest by hand."
+            },
+            "ux_reviews": {
+              "$ref": "#/$defs/path",
+              "description": "Reviews of how screens and flows work, the list of what has been reviewed, and the notes on competitors."
+            },
+            "announcements": {
+              "$ref": "#/$defs/path",
+              "description": "Optional. Where each announcement sent to your customers is recorded, one file each. Needed when Zuuba drafts announcements."
+            },
+            "mockups": {
+              "$ref": "#/$defs/path",
+              "description": "Mockups: the options shown to the user before a feature is built, their build notes, and the one chosen."
+            }
+          }
+        },
+        "worktrees": {
+          "type": "object",
+          "description": "When a working copy of the code that is no longer needed is cleaned up.",
+          "additionalProperties": false,
+          "required": [
+            "idle_hours"
+          ],
+          "properties": {
+            "idle_hours": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many hours a worktree whose work has landed must sit untouched before the cleanup may remove it."
+            }
+          }
+        },
+        "commits": {
+          "type": "object",
+          "description": "When a commit must say what it changes.",
+          "additionalProperties": false,
+          "required": [
+            "vague_subject_lines",
+            "vague_subject_files"
+          ],
+          "properties": {
+            "vague_subject_lines": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A commit of more lines than this is refused when its subject says nothing: \"fix\", \"changes\", \"wip\"."
+            },
+            "vague_subject_files": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "So is a commit that touches more files than this."
+            }
+          }
+        },
+        "ledger": {
+          "type": "object",
+          "description": "The list of work, kept as issues on the code host so that it survives any tool or machine.",
+          "additionalProperties": false,
+          "required": [
+            "label"
+          ],
+          "properties": {
+            "label": {
+              "$ref": "#/$defs/name",
+              "description": "The label that marks an issue as Zuuba's. Each state of a work item is this label followed by a colon and the state."
+            }
+          }
+        }
+      }
+    },
+    "rulebooks": {
+      "type": "object",
+      "description": "Rulebooks: the rules workers follow. Each is either the default Zuuba ships or the project's own copy.",
+      "additionalProperties": false,
+      "required": [
+        "workflow",
+        "testing",
+        "project_instructions"
+      ],
+      "properties": {
+        "workflow": {
+          "$ref": "#/$defs/rulebook",
+          "description": "How work moves from a branch to the main branch: sizes, reviews, merges."
+        },
+        "testing": {
+          "$ref": "#/$defs/rulebook",
+          "description": "Which tests run, and when."
+        },
+        "project_instructions": {
+          "$ref": "#/$defs/path",
+          "description": "The file every AI session in the project reads first."
+        },
+        "feature_map": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. A map from each feature to the files that hold it, used to frame an order before any code is read."
+        },
+        "test_environment": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The document that says where a person can try a change before it is released: how to reach it, the standing test accounts and how to sign in, and how test data is added. Without it a sign-off prepares nothing for a hand check and says so."
+        },
+        "additions": {
+          "type": "object",
+          "description": "Optional. The project's own additions to the rulebooks: facts and steps a rulebook leaves to each project, in files of the project's own. Each is read after its rulebook, whether that is the default or the project's copy. Additions add; they never change a rule.",
+          "additionalProperties": false,
+          "properties": {
+            "workflow": {
+              "$ref": "#/$defs/path",
+              "description": "What is true of this project's workflow only: ports that are spoken for, how its automated checks are set up, a procedure only it has."
+            },
+            "testing": {
+              "$ref": "#/$defs/path",
+              "description": "The project's test map: its suites, the command for one test file, which tests are too slow for one change and which run owns them, and its traps."
+            }
+          }
+        },
+        "worker_steps": {
+          "type": "object",
+          "description": "Optional. The project's own steps, added in these words to every building worker's brief.",
+          "additionalProperties": false,
+          "properties": {
+            "before_ready": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Steps a worker takes before it reports its change ready to land."
+            },
+            "after_landed": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Steps a worker takes after its change has landed, before it reports done."
+            }
+          }
+        },
+        "decisions": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The folder the project keeps its decision records in, one file each."
+        },
+        "system_map": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The page that says what the system is made of: its parts, where each runs, and what talks to what."
+        }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "description": "Routing: which playbook handles which kind of order.",
+      "additionalProperties": false,
+      "required": [
+        "orders",
+        "procedures"
+      ],
+      "properties": {
+        "orders": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,40}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/playbook"
+          },
+          "description": "One entry per kind of order you give, naming the playbook a worker follows for it."
+        },
+        "procedures": {
+          "type": "object",
+          "description": "The playbooks for jobs the manager starts itself. Leave one out and Zuuba does not do that job.",
+          "additionalProperties": false,
+          "properties": {
+            "deploy": {
+              "$ref": "#/$defs/playbook",
+              "description": "Releasing what has landed."
+            },
+            "mobile_release": {
+              "$ref": "#/$defs/playbook",
+              "description": "Building a mobile release and sending it to the stores."
+            },
+            "release_notes": {
+              "$ref": "#/$defs/playbook",
+              "description": "Writing what changed in a release."
+            },
+            "log_triage": {
+              "$ref": "#/$defs/playbook",
+              "description": "Reading and sorting production errors."
+            },
+            "announcement_draft": {
+              "$ref": "#/$defs/playbook",
+              "description": "Drafting an announcement of a feature."
+            },
+            "announcement_send": {
+              "$ref": "#/$defs/playbook",
+              "description": "Sending an announcement you approved."
+            }
+          }
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "description": "Release: when Zuuba may release, and how much it may do without you.",
+      "additionalProperties": false,
+      "required": [
+        "max_per_day",
+        "windows",
+        "never",
+        "urgent_fix_ignores_windows",
+        "heads_up_minutes",
+        "clean_runs_per_step",
+        "powers",
+        "mobile",
+        "tag_prefix"
+      ],
+      "properties": {
+        "max_per_day": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most releases in one day."
+        },
+        "windows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/window"
+          },
+          "description": "The hours a release may start in."
+        },
+        "never": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/window"
+          },
+          "description": "Hours inside the windows when a release must not start, for example your customers' busiest hours."
+        },
+        "urgent_fix_ignores_windows": {
+          "type": "boolean",
+          "description": "Whether a fix for a production fault may be released outside the windows and past max_per_day."
+        },
+        "heads_up_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How long Zuuba waits after a heads-up before it acts, so you can reply to hold it."
+        },
+        "clean_runs_per_step": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many runs without a surprise a power needs before it moves up one level."
+        },
+        "powers": {
+          "type": "object",
+          "description": "How far each power may climb. Every power starts at propose and moves up one level at a time; it never passes the level set here. How far each has climbed so far is engine state.",
+          "additionalProperties": false,
+          "required": [
+            "deploy",
+            "mobile_release",
+            "rollback"
+          ],
+          "properties": {
+            "deploy": {
+              "$ref": "#/$defs/level",
+              "description": "Releasing what has landed."
+            },
+            "mobile_release": {
+              "$ref": "#/$defs/level",
+              "description": "Sending a mobile build to the stores, or an update straight to phones."
+            },
+            "rollback": {
+              "$ref": "#/$defs/level",
+              "description": "Undoing a release."
+            }
+          }
+        },
+        "commands": {
+          "type": "object",
+          "description": "Optional. How a release of this project is started and checked. The release playbook is the same for every project; these commands are what differs. Without them Zuuba can say what is waiting to go out, and cannot release it.",
+          "additionalProperties": false,
+          "required": [
+            "start",
+            "running"
+          ],
+          "properties": {
+            "start": {
+              "$ref": "#/$defs/project_command",
+              "description": "Starts a release of one commit and returns only when that release has landed or failed. It passes by exiting 0. {commit} stands for the commit to release and {base} for the commit production runs now."
+            },
+            "running": {
+              "$ref": "#/$defs/project_command",
+              "description": "Prints the commit production runs now, and fails when it cannot tell for certain."
+            },
+            "health": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Passes by exiting 0 when production is healthy."
+            },
+            "undo": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Puts production back on {commit}. Run only on your own word."
+            }
+          }
+        },
+        "surfaces": {
+          "type": "array",
+          "description": "Optional. The parts of the product that reach users on their own (a website, a service, the apps), each with the paths that belong to it. Used to say what a release touches.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "paths"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name",
+                "description": "What the surface is called in reports."
+              },
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/pattern"
+                },
+                "description": "The paths that belong to this surface. A path may belong to more than one."
+              }
+            }
+          }
+        },
+        "stored_data_paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/pattern"
+          },
+          "description": "Optional. Paths whose change alters stored data when it is released."
+        },
+        "tag_prefix": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9/._-]{0,30}$",
+          "description": "What the name of a release record starts with. Each release that lands leaves one tag on the commit it put out."
+        },
+        "mobile": {
+          "type": "object",
+          "description": "Whether the project ships mobile apps.",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether a release can include a mobile build."
+            },
+            "platforms": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "ios",
+                  "android"
+                ]
+              },
+              "description": "The platforms a mobile release covers. Needed when enabled is true."
+            },
+            "over_the_air": {
+              "type": "boolean",
+              "description": "Whether small updates may go straight to installed apps without a store release."
+            },
+            "app_paths": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/pattern"
+              },
+              "description": "Optional. The apps' own code, with any shared code they are built with. A release that touches none of it leaves the apps as they are."
+            },
+            "store_build_paths": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/pattern"
+              },
+              "description": "Optional. Paths whose change only a new build through the stores can deliver."
+            }
+          }
+        }
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "description": "Monitoring: where production errors, usage and support tickets are read from, how often, and what always comes to you.",
+      "additionalProperties": false,
+      "required": [
+        "errors_from",
+        "usage_from",
+        "triage_times",
+        "after_deploy_minutes",
+        "always_ask"
+      ],
+      "properties": {
+        "errors_from": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          },
+          "description": "The tools production errors are read from."
+        },
+        "usage_from": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          },
+          "description": "The tools product usage is read from, used to size a problem before deciding what to do about it."
+        },
+        "tickets_from": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          },
+          "description": "Optional. The support systems your customers' tickets are read from, at the same times as production errors. Zuuba reads tickets and drafts replies for you; it never answers a customer. Leave it out and no tickets are read."
+        },
+        "usage_review": {
+          "$ref": "#/$defs/schedule",
+          "description": "Optional. When product usage is reviewed: who comes back, where people give up, what nobody uses. An empty days list means only when you ask."
+        },
+        "test_accounts": {
+          "type": "object",
+          "description": "Optional. How to tell your team's own, test and demo accounts from customers'. They are left out of every read of errors, every usage figure and every count of tickets.",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "how": {
+              "type": "string",
+              "minLength": 1,
+              "description": "In a sentence, how to tell them: for a person reading, and for a tool that can filter by what the sentence names."
+            },
+            "command": {
+              "$ref": "#/$defs/project_command",
+              "description": "Prints the accounts that are not customers, one to a line. It only reads."
+            }
+          }
+        },
+        "triage_times": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/time"
+          },
+          "description": "When production errors are read each day. Between the last run and the first, only a suspected serious incident triggers one."
+        },
+        "after_deploy_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How long after a release lands the errors are read once more. 0 turns it off."
+        },
+        "baseline": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The file listing error signatures already known and judged harmless."
+        },
+        "always_ask": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Subjects that always come to you, whatever the size or age of the item. An error, or a follow-up from finished work, that touches one is never acknowledged, fixed or skipped without you."
+        },
+        "sign_in_accounts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Optional. Accounts in the live product that a worker may sign in as without asking, to see a fault the way a customer sees it: a demo account, a test account. Signing in as any other account needs your word each time. Left out or empty, it always asks."
+        },
+        "experiments_with": {
+          "$ref": "#/$defs/source",
+          "description": "Optional. The tool that can show a change to part of your users and count what each part does. Left out, Zuuba never proposes a test on part of your users: it proposes switching a change on for everyone in steps, and comparing before with after."
+        },
+        "sign_in_command": {
+          "$ref": "#/$defs/project_command",
+          "description": "Optional. Prints a sign-in to the live product for {account} that ends within minutes, for looking only. It never prints the secret it signs with. Left out, a worker asks you how to sign in each time."
+        }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "description": "Product domain: the market, the competitors, the roadmap, and the rules special to this business.",
+      "additionalProperties": false,
+      "required": [
+        "market",
+        "competitors",
+        "research",
+        "rules"
+      ],
+      "properties": {
+        "market": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Who the product is for and what it does for them, in a sentence."
+        },
+        "competitors": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Products that already cover part of the problem. Market research starts from this list and adds whoever is new."
+        },
+        "research": {
+          "$ref": "#/$defs/schedule",
+          "description": "When market research runs. An empty days list means only when you ask."
+        },
+        "roadmap": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. Where the roadmap is kept once you give one."
+        },
+        "rules": {
+          "type": "array",
+          "description": "Rules special to this business. Every order is checked against them before anything is built.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule"
+            ],
+            "properties": {
+              "rule": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The rule, in a sentence a worker can act on."
+              },
+              "source": {
+                "$ref": "#/$defs/path",
+                "description": "Optional. The document in the project that states the rule in full."
+              }
+            }
+          }
+        }
+      }
+    },
+    "marketing": {
+      "type": "object",
+      "description": "Marketing: whether Zuuba drafts announcements, to whom, and who approves. Nothing is ever sent to your customers without an approval for that one message.",
+      "additionalProperties": false,
+      "required": [
+        "drafts_announcements"
+      ],
+      "properties": {
+        "drafts_announcements": {
+          "type": "boolean",
+          "description": "Whether Zuuba drafts an announcement when a release lands a feature customers will notice."
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Who announcements go to. Needed when drafts_announcements is true."
+        },
+        "approver": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Who approves each announcement before it is sent. Needed when drafts_announcements is true."
+        },
+        "max_per_week": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most announcements in a week. Needed when drafts_announcements is true."
+        },
+        "sender": {
+          "$ref": "#/$defs/playbook",
+          "description": "Optional. The playbook that knows the email service announcements are sent with: it puts a draft in the service, sends a test copy, and sends an approved one. Left out, Zuuba drafts and you send by hand."
+        }
+      }
+    },
+    "cloud": {
+      "type": "object",
+      "description": "Optional. Where the product runs and what it runs on: what the architect recommended and you chose, and what the jobs that read from it or release to it need to know.",
+      "additionalProperties": false,
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The cloud provider."
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The region production runs in."
+        },
+        "database": {
+          "$ref": "#/$defs/service",
+          "description": "Optional. What keeps the product's data: the kind of database and who runs it. The word none for a product that keeps no data of its own."
+        },
+        "cache": {
+          "$ref": "#/$defs/service",
+          "description": "Optional. What keeps ready answers so the database is not asked every time. The word none, with a decision record, once the project has measured and decided against one. Left out until that has been looked at."
+        },
+        "backups": {
+          "type": "object",
+          "description": "Optional. How the product's data is backed up.",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "keeps_days": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "How many days back the data can be brought back to."
+            },
+            "restore_record": {
+              "$ref": "#/$defs/path",
+              "description": "The document that records each restore done as a test: the date, how long it took, what was missing. Backups count on the health ladder only once this exists."
+            }
+          }
+        },
+        "security_review": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The document that records the last security review of the system and what it found."
+        },
+        "production_data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "read"
+          ],
+          "description": "Optional. How production's stored data is reached: commands of the project's own, so that no session ever holds the database's secret. Left out, nothing in production's stored data can be read.",
+          "properties": {
+            "read": {
+              "$ref": "#/$defs/project_command",
+              "description": "Runs the one read given on its standard input against production's stored data and prints the answer. It opens whatever way in it needs, connects so that production itself refuses a write, and never prints a secret."
+            },
+            "close": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Closes whatever read opened."
+            },
+            "write": {
+              "$ref": "#/$defs/project_command",
+              "description": "Optional. Runs one change given on its standard input against production, as one step that happens whole or not at all where the store allows, and prints how many records it changed. Run only on your word for that one change. Left out, you run an approved change yourself."
+            },
+            "notes": {
+              "$ref": "#/$defs/path",
+              "description": "Optional. The project's page on its production data: where people's details and secrets are kept, the read that proves a connection reached production, whether the store can refuse writes for one connection, the product's own jobs that rebuild data and how each is started, requests that look like reads and are not, and anything that must be running for the way in to work."
+            }
+          }
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "description": "Optional. Services: what the product depends on from outside. What the architect recommended and you chose; each is left out until it is chosen.",
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/service",
+          "description": "The product's domain: whose account at which registrar holds it, and where its records are kept."
+        },
+        "email_out": {
+          "$ref": "#/$defs/service",
+          "description": "What sends the product's email."
+        },
+        "email_in": {
+          "$ref": "#/$defs/service",
+          "description": "What receives email for the product itself. The word none when it reads no email."
+        },
+        "payments": {
+          "$ref": "#/$defs/service",
+          "description": "What takes payments. The word none when nothing is sold."
+        },
+        "support": {
+          "$ref": "#/$defs/service",
+          "description": "How customers ask for help: the system built from the spec Zuuba ships, or another."
+        }
+      }
+    },
+    "guide": {
+      "type": "object",
+      "description": "Optional. The product's user guide: how-to pages for its users, and the short help videos made for them. Left out, there is no guide step and Zuuba never asks for one.",
+      "additionalProperties": false,
+      "required": [
+        "pages"
+      ],
+      "properties": {
+        "pages": {
+          "$ref": "#/$defs/path",
+          "description": "The folder the guide's pages are kept in. Every change that alters what a user sees or does brings these pages up to date in the same change."
+        },
+        "rules": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The project's own rules for writing a page: its readers, its marks, whether pages carry pictures."
+        },
+        "videos": {
+          "type": "object",
+          "description": "Optional. Present when the project makes help videos.",
+          "additionalProperties": false,
+          "required": [
+            "list",
+            "recorder",
+            "safety",
+            "kept_in",
+            "approver"
+          ],
+          "properties": {
+            "list": {
+              "$ref": "#/$defs/path",
+              "description": "The list of help videos, each naming the guide page it belongs to."
+            },
+            "recorder": {
+              "$ref": "#/$defs/playbook",
+              "description": "The playbook that records a video on this project's stack."
+            },
+            "safety": {
+              "$ref": "#/$defs/path",
+              "description": "The project's page on recording safely: which devices and accounts, the test data, what must never be touched, the hours not to record in."
+            },
+            "kept_in": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Where a finished video waits for review, in a sentence."
+            },
+            "approver": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Who watches each video and publishes it. Zuuba never publishes one."
+            },
+            "max_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The longest a video may run. Default 90."
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+      "description": "A short name: lowercase letters, digits and dashes, starting with a letter or digit."
+    },
+    "time": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+      "description": "A time of day on the 24-hour clock, written HH:MM (for example 07:00)."
+    },
+    "window": {
+      "type": "object",
+      "description": "A stretch of the day. One that ends earlier than it starts runs past midnight.",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/time",
+          "description": "When it starts."
+        },
+        "to": {
+          "$ref": "#/$defs/time",
+          "description": "When it ends."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. The reason, in a few words."
+        }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "description": "Days of the week and a time on those days.",
+      "additionalProperties": false,
+      "required": [
+        "days",
+        "time"
+      ],
+      "properties": {
+        "days": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ]
+          },
+          "description": "The days of the week."
+        },
+        "time": {
+          "$ref": "#/$defs/time",
+          "description": "The time on those days."
+        }
+      }
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^(?!.*(^|/)\\.\\.(/|$))[^/~\\\\].*$",
+      "description": "A file or folder inside the project, written from the top of the repository (for example docs/roadmap.md). Not a path on one machine."
+    },
+    "pattern": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A pattern for paths inside the project, as git writes them: a star stands for anything within one folder name, two stars for any number of folders (for example db/migrations/** or *.md)."
+    },
+    "project_command": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A command line of the project's own, run from its main checkout on the machine doing the job. The setting says what its placeholders stand for."
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A command line, run with the batch tree as its working folder. {tree} stands for that tree's full path and {checkout} for the project's main checkout on that machine."
+    },
+    "level": {
+      "enum": [
+        "propose",
+        "heads_up",
+        "alone"
+      ],
+      "description": "One of: propose (Zuuba proposes and waits for your go), heads_up (it says what it will do, waits heads_up_minutes for you to hold it, then does it), alone (it does it and tells you afterwards)."
+    },
+    "job": {
+      "type": "object",
+      "description": "The model and effort for one kind of job.",
+      "additionalProperties": false,
+      "required": [
+        "model"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model, by the name the AI tool gives it."
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. How hard the model should think, by the name the AI tool gives that setting."
+        },
+        "advisor": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. A stronger model this one may consult when it is unsure, by the name the AI tool gives it. For AI tools that can pair two models; a way to do most of the work on a cheaper one."
+        }
+      }
+    },
+    "rulebook": {
+      "type": "string",
+      "pattern": "^(default|(?!.*(^|/)\\.\\.(/|$))[^/~\\\\].*)$",
+      "description": "Either the word default, for the rulebook Zuuba ships, or the path inside the project to its own copy."
+    },
+    "playbook": {
+      "type": "string",
+      "pattern": "^(?!.*(^|/)\\.\\.(/|$))[^/~\\\\].*$",
+      "description": "Either the name of a playbook Zuuba ships, or the path inside the project to one of its own."
+    },
+    "source": {
+      "type": "object",
+      "description": "One tool that production is read from.",
+      "additionalProperties": false,
+      "required": [
+        "tool"
+      ],
+      "properties": {
+        "tool": {
+          "$ref": "#/$defs/name",
+          "description": "The tool, by its common name."
+        },
+        "where": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. What to read inside that tool: the account, the projects, the region."
+        },
+        "reader": {
+          "$ref": "#/$defs/playbook",
+          "description": "Optional. The playbook that knows how to read this tool. Left out, it is the one named read- and the tool's name."
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "description": "One thing the product runs on or depends on: what was chosen, and where the reason is written.",
+      "additionalProperties": false,
+      "required": [
+        "choice"
+      ],
+      "properties": {
+        "choice": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What was chosen, by its common name. The word none when the project has decided it needs none."
+        },
+        "decision": {
+          "$ref": "#/$defs/path",
+          "description": "Optional. The decision record in the project that says why."
+        }
+      }
+    }
+  }
+}

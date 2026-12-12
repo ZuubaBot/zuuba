@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Zuuba machine file",
+  "description": "The two things one machine must say about itself before it can read a project's profile. It is written on that machine when Zuuba is installed there and is never committed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["machine_version", "project", "name", "checkout"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional pointer to this schema."
+    },
+    "machine_version": {
+      "const": 1,
+      "description": "The version of this format. Always 1 for now."
+    },
+    "project": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+      "description": "The project this file is for: the slug in its profile."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+      "description": "Which machine this is: one of the names in the profile's machines list."
+    },
+    "checkout": {
+      "type": "string",
+      "pattern": "^/",
+      "description": "The full path of the project's main checkout on this machine. The profile is read from there."
+    }
+  }
+}

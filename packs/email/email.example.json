@@ -1,0 +1,9 @@
+{
+  "project": "paperboat",
+  "service": "resend",
+  "from": "Paperboat <news@news.paperboat.example>",
+  "reply_to": "hello@paperboat.example",
+  "list": "the id of the list in Resend",
+  "postal_address": "Paperboat Ltd, 1 Harbour Road, Portville",
+  "test_to": []
+}

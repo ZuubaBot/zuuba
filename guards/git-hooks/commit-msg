@@ -1,0 +1,12 @@
+#!/bin/sh
+# commit-msg: a commit of any size worth naming must say what it changed.
+#
+# One of Zuuba's guards (guards/README.md). The rule and its sizes are in the
+# engine, `zuuba guard commit-subject`; this file only hands git's question on.
+# It refuses on the guard's "no" (exit 3) and on nothing else: if Zuuba is not
+# installed here, or cannot answer, the commit goes through.
+zuuba="$(cd "$(dirname "$0")" && pwd -P)/../../bin/zuuba"
+[ -x "$zuuba" ] || zuuba=$(command -v zuuba) || exit 0
+"$zuuba" guard commit-subject "$1" >/dev/null
+[ $? -eq 3 ] && exit 1
+exit 0

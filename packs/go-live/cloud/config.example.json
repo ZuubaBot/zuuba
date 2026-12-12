@@ -1,0 +1,113 @@
+{
+  "config_version": 1,
+  "project": "paperboat",
+  "environment": "production",
+  "region": "eu-west-1",
+  "settings": {
+    "required": ["SESSION_KEY", "EMAIL_SERVICE_KEY"],
+    "write": {
+      "DB_HOST": "database.host",
+      "DB_PORT": "database.port",
+      "DB_NAME": "database.name",
+      "DB_USER": "database.user",
+      "DB_PASSWORD_SECRET": "database.password_secret",
+      "CACHE_HOST": "cache.host",
+      "CACHE_PORT": "cache.port",
+      "UPLOADS_BUCKET": "storage.uploads",
+      "FROM_EMAIL": "email_out.from",
+      "INBOUND_MAIL_DOMAIN": "email_in.domain"
+    }
+  },
+  "domain": {
+    "zone": "paperboat.example",
+    "certificate_name": "*.paperboat.example"
+  },
+  "network": {
+    "public_zones": ["eu-west-1a", "eu-west-1b"],
+    "private_subnets": [
+      {"zone": "eu-west-1a", "cidr": "172.31.128.0/20"},
+      {"zone": "eu-west-1b", "cidr": "172.31.144.0/20"}
+    ],
+    "exit": "instance",
+    "exit_size": "t4g.nano"
+  },
+  "database": {
+    "engine_version": "16",
+    "size": "db.t4g.micro",
+    "storage_gb": 20,
+    "name": "paperboat",
+    "user": "paperboat_admin",
+    "keeps_days": 14,
+    "standby": false,
+    "deletion_protection": true,
+    "max_connections": 80,
+    "reserved_connections": 5,
+    "operator_door": true,
+    "door_size": "t4g.nano"
+  },
+  "cache": {
+    "size": "cache.t4g.micro",
+    "engine_version": "7.1"
+  },
+  "storage": [
+    {"name": "uploads", "browser_uploads_from": ["https://app.paperboat.example"]},
+    {"name": "exports", "expire_days": 30}
+  ],
+  "logs": {"keep_days": 7},
+  "load_balancer": {"idle_seconds": 180},
+  "containers": {"architecture": "ARM64", "spare_capacity": true},
+  "services": [
+    {
+      "name": "api",
+      "host": "api.paperboat.example",
+      "port": 3000,
+      "health_path": "/healthz",
+      "cpu": 256,
+      "memory": 512,
+      "copies": 2,
+      "max_percent_during_release": 150,
+      "database_pool": 18,
+      "sticky": true,
+      "settings": ["SESSION_KEY", "EMAIL_SERVICE_KEY", "DB_HOST"],
+      "storage": ["uploads", "exports"],
+      "environment": {"APP_ENV": "production"},
+      "keep_images": 5
+    },
+    {
+      "name": "web",
+      "host": "app.paperboat.example",
+      "port": 3001,
+      "health_path": "/",
+      "cpu": 256,
+      "memory": 512,
+      "copies": 2,
+      "max_percent_during_release": 200,
+      "keep_images": 5
+    }
+  ],
+  "functions": [
+    {
+      "name": "nightly-report",
+      "runtime": "python3.12",
+      "handler": "handler.handler",
+      "timeout_seconds": 300,
+      "memory_mb": 512,
+      "reaches_database": true,
+      "at_once": 1,
+      "schedule": "rate(1 day)",
+      "storage": ["exports"]
+    },
+    {
+      "name": "mail-in",
+      "runtime": "python3.12",
+      "handler": "handler.handler",
+      "timeout_seconds": 60,
+      "memory_mb": 256,
+      "reaches_database": true,
+      "at_once": 2
+    }
+  ],
+  "email_out": {"from": "hello@mail.paperboat.example"},
+  "email_in": {"domain": "in.paperboat.example", "function": "mail-in", "keep_days": 30},
+  "deploy": {"repository": "example-founder/paperboat", "branch": "production"}
+}
