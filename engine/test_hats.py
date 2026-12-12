@@ -46,7 +46,9 @@ class Hats(unittest.TestCase):
         # The manager's whole working set is covered by the hats.
         self.assertLessEqual({"context", "profile", "clock", "load", "spawn", "resume", "stop", "pending", "usage",
                               "budget", "merge-batch", "check-pr", "power", "hold", "release", "watch", "lease",
-                              "pair"}, seen)
+                              "pair", "stages"}, seen)
+        # Chat commands in SKILL.md cover `stages` directly (not only via engineering-manager.md).
+        self.assertIn("stages", prose.check_commands(self, [os.path.join(SKILL, "SKILL.md")]))
 
     def test_every_profile_setting_named_exists_in_the_format(self):
         seen = prose.check_settings(self, HATS)

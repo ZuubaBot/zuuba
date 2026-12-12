@@ -4,7 +4,7 @@ A driver is the only place that knows one AI coding tool, one chat channel or on
 
 | Kind | Chosen by | Shipped |
 |---|---|---|
-| AI tool | `ai_tool.driver` (and optional per-job `ai_tool.jobs.<job>.driver`) | `claude-code`, `codex`, `antigravity` |
+| AI tool | `ai_tool.driver` (and optional per-job `ai_tool.jobs.<job>.driver`, and, in staged mode, `ai_tool.stages`) | `claude-code`, `codex`, `antigravity` |
 | Chat channel | `reach.channel` | `telegram` |
 | Machine | `machines.list[].type` | `macos`, `linux` |
 
@@ -49,7 +49,7 @@ An AI tool driver also has `guide.md` beside it: how the manager does, in that t
 
 An AI tool driver may also carry `hooks/`: thin wrappers that hand that tool's hook input to a guard. A wrapper holds no rule.
 
-An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It also carries `MODELS` and `EFFORTS`: the names the tool takes for a model and an effort, which setup shows a user who wants to change a job.
+An AI tool driver also carries `DEFAULT_JOBS`: the model and effort for each kind of job that setup proposes for that tool. A project's profile holds its own answers; the engine never reads the defaults. It also carries `MODELS` and `EFFORTS`: the names the tool takes for a model and an effort, which setup shows a user who wants to change a job. A driver whose models do not all take every effort also carries `MODEL_EFFORTS`. `zuuba stages set` and `zuuba setup check` refuse a stage whose model is not in `MODELS` (or `local_models()`) or whose effort its model does not take (`MODEL_EFFORTS`, the model's entry in `local_models()`, and `EFFORTS`).
 
 An AI tool driver also carries `INSTRUCTION_FILES`: the files that tool reads first in a project, in the order it looks. Setup proposes the first one a project has as `rulebooks.project_instructions`.
 
@@ -114,6 +114,6 @@ With `check` a function changes nothing at all: what is missing comes back as `w
 
 1. Read the tool's current documentation for each function above. What a tool supports is never recalled from memory.
 2. Write `drivers/<name>/driver.py`.
-3. Add `<name>` to the matching list of choices in `profile/schema.json`.
+3. Add `<name>` to the matching list of choices in `profile/schema.json` — for an AI tool, every list of AI tools in `profile/schema.json` (a test refuses lists that differ).
 4. Run the engine's tests with a profile that picks it.
 5. Test what `zuuba up` calls with the home folder pointed at a temporary one and the tool itself replaced by a stand-in, as `engine/test_up.py` does. A driver's test must never be able to reach the real home folder or the real tool.

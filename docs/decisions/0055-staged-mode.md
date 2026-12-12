@@ -1,6 +1,6 @@
 # 0055: Staged mode: plan, build and review each on the tool the user picks
 
-Decided 2026-12-10, on the owner's word. Extends `0040-model-and-effort-per-job.md`, `0042-multi-tool-drivers.md` and `0043-provider-switching-and-failover.md`.
+Decided 2026-12-10, on the owner's word. Extends `0003-profile-in-force.md`, `0040-model-and-effort-per-job.md`, `0042-multi-tool-drivers.md` and `0043-provider-switching-and-failover.md`.
 
 ## What was missing
 
@@ -15,7 +15,7 @@ Decided 2026-12-10, on the owner's word. Extends `0040-model-and-effort-per-job.
 3. **Stage 1** ends where the plan is taken to the user. **Stage 2** builds one change: the build, the author's own review, the run before review, the pull request; it ends with `BUILT` and never asks for the independent review or fixes after it. **Stage 3:** a fresh reviewer; on FIX REQUIRED a fresh `fix` worker with the findings word for word; a fresh reviewer of the fix commits; three rounds at most; the clean verdict recorded; the merge batch. A red from the batch goes to a stage-3 fixer. Every change built in stage 2 gets a stage-3 review, whatever its size. Reviewers never commit.
 4. **A new kind of job, `fix`:** a round of fixes given to a fresh worker instead of the builder. Optional in `ai_tool.jobs`, falling back to `build`; on the review stage in staged mode.
 5. **Only the manager carries a staged order, for now.** In the user's own session a building order is handed to the manager through the ledger.
-6. **The picks are a conversation; the engine stays a program.** `zuuba stages` reports; `zuuba stages set` saves a stage to the profile on the main branch, as `zuuba budget --set-*` saves a budget. It refuses a model the stage's driver does not list (`MODELS`, or the tool's own catalog when the driver reads one) and an effort that model does not take. `zuuba stages on` refuses while a stage is not set, is refused, or names a tool not ready to run workers on this machine. `zuuba setup check` refuses a proposed stage the same way.
+6. **The picks are a conversation; the engine stays a program.** `zuuba stages` reports; `zuuba stages set`, `on`, `off` and `clear` save `ai_tool.stages` straight to the profile on the main branch on the user's word, joining the three AI budget numbers from `0003-profile-in-force.md` as the settings the manager may save that way. `zuuba stages set` refuses a model the stage's driver does not list (`MODELS`, or the tool's own catalog when the driver reads one) and an effort that model does not take; `zuuba setup check` refuses a proposed stage on the same model and effort rules. `zuuba stages on` refuses while a stage is not set, is refused, or names a tool not ready to run workers on this machine.
 7. **Failover and the user's override reach stage workers unchanged.** A usage limit fails over along `ai_tool.fallback`; `zuuba provider use` overrides every stage. A worker started on another tool than its stage's runs on that tool's own proposal for its kind of job, as any switched worker does.
 8. **Every count of the tools in use** (sessions, capacity, pending, spend, the budget, `zuuba up`) includes the stages' tools while staged mode is on.
 9. **`zuuba context` says, for each kind of job, the tool it resolves to and where its setting came from,** and gives the stages. Nothing it printed before changes.

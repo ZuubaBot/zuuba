@@ -70,6 +70,8 @@ Nothing in a repository says what its owner will spend.
 | `ai_tool.jobs` | Read the project's instructions for which model it already uses for which kind of work, and propose those. Otherwise the tool's entry in `ai_tools`. Then ask the user to review every job, whatever was read (`SKILL.md`, step 1). | The driver's proposal: the models and efforts Zuuba was built with. A model name is the tool's own word; never propose one from memory. |
 | `ai_tool.jobs.build_hard` | When the driver proposes one: the model proposed for `build`, read or the driver's, at the effort the driver gives `build_hard`. | The same model as building, thinking harder: a task that is risky, or that a worker already failed at, then runs on something different. Another model for hard work would need its own proof. |
 | `ai_tool.jobs.build_small`, and an advisor on any job | Leave out. | Out of the box one model builds, whatever the size. That is what was proven. A cheaper model for small tasks is the user's choice, made when they ask. |
+| `ai_tool.jobs.fix` | Leave out. | A round of fixes given to a fresh worker runs on building's model until the user says otherwise. |
+| `ai_tool.stages` | Leave out unless the user asks for staged mode (`SKILL.md`, step 1). | Off. One tool for every job is what was proven; staged mode is the user's choice to run each stage on a tool they pick. |
 
 ## `code_home`
 

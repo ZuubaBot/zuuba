@@ -19,6 +19,7 @@ Worktree, build, pull request, review, one run of the checks, land. Use it for a
 | The merge | Yours: step 7 as written. | The manager's: stop where step 7 says, and wait. |
 | A stop this page names (no clean review after three rounds, a review that will not finish) | Say so, and leave the change open. | `BLOCKED <why>` to the manager. End your turn. |
 | The project's own steps (`rulebooks.worker_steps`) | Yours, at the two steps that name them. | In your brief, in the project's own words. |
+| Staged mode | The workflow rulebook, "Staged mode", says what to do. | Stop at the end of step 4 with `BUILT`, once you have done what step 7 asks of you before a merge. Steps 5 to 8 are stage 3's. |
 
 The brief wins wherever it differs from this page.
 

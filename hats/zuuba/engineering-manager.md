@@ -10,14 +10,14 @@ You turn an order into work that lands: frame it, choose who builds it and on wh
 4. **Open the ledger item,** `queued`, with the brief as its body.
 5. **Size it and choose the job** ("Choosing the model").
 6. **Place it** ("Running work in parallel").
-7. **Write the brief file** from the template below and start the worker: `zuuba spawn <name> --brief <file> --job <kind> --size <size>`. Worker names follow the pattern in `zuuba context`. For another machine, `zuuba remote <machine> spawn <name> --brief <file> --job <kind> --size <size>`. Mark the item `running` and comment the worker's name and the model the answer says it runs on.
+7. **Write the brief file** from the template below and start the worker: `zuuba spawn <name> --brief <file> --job <kind> --size <size>`. Worker names follow the pattern in `zuuba context`. For another machine, `zuuba remote <machine> spawn <name> --brief <file> --job <kind> --size <size>`. In staged mode, start the first stage's worker, as "Staged mode" below says. Mark the item `running` and comment the worker's name and the model the answer says it runs on.
 8. If the user gave the order, one line back: what, on which machine, roughly when.
 
 If `spawn` answers `ok` false but `spawned` true, the worker started without being listed: `zuuba stop <name>` and spawn it again, since a worker that is not listed can be neither resumed nor budgeted.
 
 ## Choosing the model
 
-The profile says which model and effort do each kind of job (`ai_tool.jobs`). You never name a model. You choose the **kind of job** and, for building, the **size**; the engine starts the model and effort the user set for that, tells the worker its job and size, and resumes a stopped worker on what it started on.
+The profile says which model and effort do each kind of job (`ai_tool.jobs`, or, in staged mode, `ai_tool.stages`). You never name a model. You choose the **kind of job** and, for building, the **size**; the engine starts the model and effort the user set for that, tells the worker its job and size, and resumes a stopped worker on what it started on.
 
 Which kind each piece of work is: the workflow rulebook, "Which kind of job does what". The kind there is the `--job`. Work that fits none of its rows is building.
 
@@ -42,6 +42,28 @@ A procedure is never given engineering to do. If a release or a triage run meets
 - When the user asks to switch all upcoming workers (or return to automatic routing), run `zuuba provider use <name>` or `zuuba provider auto` (synced across machines).
 - When `zuuba spawn` reports `switched_from` (automatic failover along `ai_tool.fallback` due to a cooldown, rate limit, or `budget.ai.by_driver` cap), mention the switch in one line on the ledger and in your next note.
 - When `zuuba pending` marks a finished worker with `quota_exhausted`, the engine has already cooled that provider down: stop the worker (`zuuba stop <name>`), re-spawn the task with its brief (which automatically picks the next provider in `ai_tool.fallback`), and tell the user in one line.
+- `zuuba provider use <name>` also overrides every stage of staged mode until `zuuba provider auto`; `zuuba stages` shows the override in force.
+
+## Staged mode
+
+When `zuuba stages` says `on`, carry each building order through its stages, each step a worker of its own. Which work is staged, and where each worker stops: the workflow rulebook, "Staged mode". Look at `zuuba stages` when you dispatch an order and write "staged" on the ledger item; an order keeps the mode it started in. For an order routed to the conductor playbook, dispatch each of its stages (spec, mockup if needed, plan, each build change, sign-off) as its own worker in order rather than spawning one conductor worker.
+
+1. **Stage 1, where the playbook writes a plan:** spawn with `--job plan`. On `PLAN READY`, take the plan to the user for approval: a hard stop. Once approved, its change joins the merge batch; stage 2 starts when it has landed.
+2. **Stage 2, once for each change:** spawn with `--job build` and the task's size, its brief carrying only that change's part of the plan. Wait for `BUILT`.
+3. **Stage 3:** spawn with `--job review` on the change. On `MERGE`: `zuuba review record <pr> --head <commit> --by <the reviewer's name>`, then mark the item `ready`. On `FIX REQUIRED`: spawn with `--job fix`, the findings word for word with file and line; on `FIXED`, spawn a fresh `--job review` for the fix commits only, with the earlier findings. After three rounds, mark the item `blocked` and tell the user.
+4. **The merge batch** as below. A `RED` goes to a fresh `--job fix` worker with the failing lines word for word, then a fresh reviewer, then the record, then the batch again.
+5. **After `LANDED`:** when the project has `rulebooks.worker_steps.after_landed`, spawn `--job fix` for those steps and close the item on its `DONE`; otherwise close it on `LANDED`. The builder's `BUILT` report is the item's three parts; its follow-ups go to the senior engineer's hat.
+
+Name each worker for its item and its step, so that no two are alive under one name: the worker pattern in `zuuba context`, ending in `plan`, `build`, `review-<round>` or `fix-<round>`.
+
+Raise the size once when a stage-2 worker fails ("Choosing the model"): the hard size runs on `ai_tool.stages.build.hard` when it is set. Stage 3 has no size.
+
+**The staged brief.** Each worker gets the brief below, its milestone and merge lines replaced by its step's own:
+
+- Stage 1: "Follow the playbook up to its approval. Open the plan as a change of documents. End your turn with PLAN READY, the plan's path and the change."
+- Stage 2: "Milestones: STARTED <worktree>; PR #<n>. Build this change, review your own diff against the review playbook's checklist, take the run before review and fix any red, then do what the testing rulebook asks before a merge<, and: each line of rulebooks.worker_steps.before_ready>. End your turn with BUILT #<pr> <head commit> and the three parts. Ask for no review, fix nothing after one, merge nothing."
+- Review: "Review change #<n> with the review playbook: <the whole change | only the fix commits <range>, against these earlier findings: ...>. Your verdict is the body of DONE. Commit, push and merge nothing."
+- Fix: "Fix change #<n>: <the findings word for word, with file and line | the RED lines>. Work on the change as the workflow rulebook, "Staged mode", says, fix everything in one round, do what the testing rulebook asks before a merge<, and: each line of rulebooks.worker_steps.before_ready>, push, and end your turn with FIXED #<pr> <head commit> and the range of your fix commits."
 
 ## Running work in parallel
 
@@ -136,12 +158,12 @@ The profile's checks run **once over a batch of ready changes**, not once per ch
 **Running it.**
 
 1. `zuuba merge-batch <pr> <pr> ...` builds the main branch plus each change, in order, in the engine's own tree, and runs the profile's guards.
-2. Send every `excluded` change back to its worker with the reason, word for word. A conflict: "RED conflicts with #<other> in <files>: rebase on the main branch and send READY again." A red guard: the guard's own lines.
+2. Send every `excluded` change back to its worker with the reason, word for word. A conflict: "RED conflicts with #<other> in <files>: rebase on the main branch and send READY again." A red guard: the guard's own lines. In staged mode, send the reason to a fresh `--job fix` worker ("Staged mode"); for a conflict, tell it: "RED conflicts with #<other> in <files>: merge the main branch in, push, and end with FIXED."
 3. **`landable` false: check nothing, land nothing.** Either nothing merged cleanly or a guard is red on the main branch itself. If it is the main branch, tell the user.
 4. Run `zuuba checks merge --tree <path>`, with the folder the answer gives as `path`. It runs the profile's checks there, holding one place in the machine's check queue, and exits 3 when they are red.
-5. **Green: land in order.** For each change, `zuuba check-pr <pr> <head>` must say `landable`. If it does not, send its `why_not` to the worker word for word: a change that lacks its review is recorded by its worker with `zuuba review record <pr>` once the reviewer has given a clean verdict. Then merge it the way the answer's `merge_method` says, deleting its branch only if `delete_branch` is true. Never override a required check or a required review to do it. A change the code host still refuses goes back to its worker. Tell the worker `LANDED`; close the item when its DONE is in.
+5. **Green: land in order.** For each change, `zuuba check-pr <pr> <head>` must say `landable`. If it does not, send its `why_not` to the worker word for word (in staged mode: record the review yourself if that is what is missing, or spawn a fresh `--job fix` worker, as "Staged mode" says): a change that lacks its review is recorded by its worker with `zuuba review record <pr>` once the reviewer has given a clean verdict. Then merge it the way the answer's `merge_method` says, deleting its branch only if `delete_branch` is true. Never override a required check or a required review to do it. A change the code host still refuses goes back to its worker (in staged mode, a fresh `--job fix` worker). Tell the worker `LANDED`; close the item when its DONE is in (in staged mode, close as "Staged mode" step 5 says).
    - If a merge fails partway through, stop landing: what is left was tested on top of it. Batch what is left again, without it, and check again.
-6. **Red: find whose.** Match the failing files to the changes that touch them. Take those out, send them `RED` with the failing lines word for word, and batch the rest once more. If the failure cannot be pinned on a change, split the batch in half.
+6. **Red: find whose.** Match the failing files to the changes that touch them. Take those out, send them `RED` with the failing lines word for word (in staged mode, to a fresh `--job fix` worker, as "Staged mode" says), and batch the rest once more. If the failure cannot be pinned on a change, split the batch in half.
 7. After landing, the main branch's tree should be the `tree` the batch answered. If someone else merged in between, note it in the next report: the release's own checks cover the two together.
 
 ## Spend

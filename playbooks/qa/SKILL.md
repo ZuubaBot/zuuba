@@ -22,6 +22,7 @@ A sign-off is earned. It is never given because the work looks finished.
 | The full run in step 5 | Yours. | Yours as well. It is the sign-off's own run over this feature, not the merge run that the brief keeps for the manager. |
 | A hard stop (step 2), or a bug still failing after three attempts | Say so and stop. | `BLOCKED <why>` for a hard stop. A bug you could not fix is not that: it is a verdict of `NOT SIGNED`. |
 | The verdict | In the report and in your last message. | The first line of `DONE`. The manager passes it on as given. |
+| Staged mode | The workflow rulebook, "Staged mode". | Stop at `BUILT` with the fixes' change, your verdict in its report. With no fixes, end with `DONE` as above. |
 
 The brief wins wherever it differs from this page.
 

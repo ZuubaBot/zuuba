@@ -16,6 +16,7 @@ description: Turns a written spec into shipped changes. It grounds a plan in the
 | Each change | You land it: `ship`, step 7. | The manager lands it: the brief's milestones, once for each pull request. |
 | A stop this page names (a plan that was rejected, a spec that cannot be grounded) | Say so and stop. | `BLOCKED <why>` to the manager. End your turn. |
 | The last word | The report. | `DONE`, after the last `LANDED`. |
+| Staged mode | The workflow rulebook, "Staged mode". | Stage 1 stops at step 3 with `PLAN READY`. Each change in step 4 is a worker that stops where `ship` says. Step 5 is a building worker of its own. |
 
 The brief wins wherever it differs from this page.
 

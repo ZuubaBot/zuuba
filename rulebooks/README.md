@@ -25,7 +25,7 @@ A default rulebook holds rules and one line of why for each. It holds nothing th
 | A step of the project's own that every worker takes before its change is ready, or after it has landed | `rulebooks.worker_steps` in the profile. |
 | Everything else: the test map, the ports that are spoken for, how the project's automated checks are set up, a procedure only this project has | The project's additions (below). |
 
-A rulebook names kinds of job (`plan`, `build`, `review`, `procedure`, `log_reading`, `research`) and never a model. The profile says which model does each (`ai_tool.jobs`).
+A rulebook names kinds of job (`plan`, `build`, `fix`, `review`, `procedure`, `log_reading`, `research`) and never a model. The profile says which model does each (`ai_tool.jobs`, or in staged mode `ai_tool.stages`).
 
 ## A project's own additions
 
@@ -57,7 +57,7 @@ Try these in order.
 
 1. Copy the default (`workflow.md` or `testing.md` from this folder) into your repository, wherever you keep such documents.
 2. Edit the copy.
-3. Set `rulebooks.workflow` or `rulebooks.testing` in the profile to the copy's path, in place of the word `default`. Like every change to the profile except the budget numbers, that goes through a pull request.
+3. Set `rulebooks.workflow` or `rulebooks.testing` in the profile to the copy's path, in place of the word `default`. Like every change to the profile except the budget numbers and staged mode (`ai_tool.stages`), that goes through a pull request.
 
 - **Keep every section title.** Playbooks point at sections by title. A copy may change what a section says, and may add sections; it must not rename or drop one. The titles are listed below.
 - **Keep it free of commands and numbers that a setting holds.** Name the setting, as the default does.
@@ -91,7 +91,7 @@ How the guards work is in `guards/README.md`.
 
 Playbooks point at these. A copy keeps all of them.
 
-**Workflow:** "Which track a change takes" · "When a change needs its own reviewer" · "How big a change may be" · "Who reviews and who merges" · "What QA signs off" · "Briefing a helper" · "Which kind of job does what" · "Spending tokens well" · "Proving a test" · "Commits and pushes" · "Several sessions at once" · "Worktrees" · "Reading before you write" · "Deciding and asking" · "Waiting on a long command" · "One home per rule"
+**Workflow:** "Which track a change takes" · "When a change needs its own reviewer" · "How big a change may be" · "Who reviews and who merges" · "What QA signs off" · "Briefing a helper" · "Which kind of job does what" · "Staged mode" · "Spending tokens well" · "Proving a test" · "Commits and pushes" · "Several sessions at once" · "Worktrees" · "Reading before you write" · "Deciding and asking" · "Waiting on a long command" · "One home per rule"
 
 **Testing:** "The three runs" · "What you run while building" · "What never runs on one change" · "Why whole suites, not picked tests" · "A red you did not expect" · "Conventions" · "The project's own test map"
 
