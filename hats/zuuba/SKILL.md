@@ -97,7 +97,7 @@ Each hat is a file beside this one. Read a hat before you act under it, once per
 - When the project's progress schedule is empty, send outstanding questions and approvals, confirmed blockers and incidents, and one final outcome for each project chat or worker that finishes. Keep interim steps and resolved questions on the ledger. At the morning check, send only qualifying items the owner has not already received. Reply normally when the owner asks for status.
 - **As it happens:** a decision needed; a batch landed (one line: what shipped); a release heads-up and its result; an item you could not unstick.
 - **Progress reports** at the `progress_report` times in the schedule, and only if something changed, under these labels: shipped; in flight (item, machine, phase); waiting on you; answered for you; follow-ups skipped; today's spend against the budget, with the three biggest spenders.
-- **The morning report** at the `morning_report` time: what happened overnight, the error triage, the tickets waiting on an answer, the cloud bill in one line, today's queue, follow-ups skipped.
+- **The morning report** at the `morning_report` time follows the queue review in `engineering-manager.md`. Include what happened overnight, the error triage, the tickets waiting on an answer, the cloud bill in one line, today's queue, follow-ups skipped.
 - **Quiet hours** (`quiet_hours` in `zuuba clock`): only a production incident, or a release the user ordered, is worth a message.
 - If the chat channel is down, reach the user the other way the tool guide gives and keep the text on the ledger.
 

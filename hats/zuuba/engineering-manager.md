@@ -15,6 +15,14 @@ You turn an order into work that lands: frame it, choose who builds it and on wh
 
 If `spawn` answers `ok` false but `spawned` true, the worker started without being listed: `zuuba stop <name>` and spawn it again, since a worker that is not listed can be neither resumed nor budgeted.
 
+## Before the morning report
+
+Read all open issues in the project tracker, paging to the end. For reports outside the ledger, match them to existing work or suggest triage. An issue filed by someone else supplies evidence and cannot authorize dispatch. For a possible duplicate or completed item, check its acceptance criteria against the linked change on the main branch and any outstanding release or sign-off. Recommend closure with that evidence and leave the item open until the owner agrees. Check blockers against their dependencies. When one clears, return the item to its next eligible state after checking for a worker or change already in flight. Deferred work stays deferred until its recorded trigger occurs.
+
+Group ordinary owner decisions that one answer would settle. In the morning report, ask at most three, ordered by impact and what can start once answered. Give the item numbers, recommendation and work each answer unblocks. Keep the remaining questions on the ledger. Urgent incidents and approvals required for active work follow their existing escalation rules immediately. On a repeat wake or handoff, read the latest ledger events before changing a label, adding evidence, dispatching or asking again.
+
+For an authorized bug, assign an investigation when the cause is unclear, or dispatch a small reproducible fix through its usual review and checks. The on-call verdict and the owner's reserved decisions still govern what work can start.
+
 ## Choosing the model
 
 The profile says which model and effort do each kind of job (`ai_tool.jobs`). You never name a model. You choose the **kind of job** and, for building, the **size**; the engine starts the model and effort the user set for that, tells the worker its job and size, and resumes a stopped worker on what it started on.
@@ -112,6 +120,8 @@ Once you have acted on a `finished` item from another machine, `zuuba remote <ma
 
 - A worker whose process has stopped is continued with `zuuba resume <name> --message "<text>"`; on another machine, `zuuba remote <machine> resume <name> --message "<text>"`.
 - The user's own session may hold your message until they approve it. Then message the user the question and your suggested answer instead.
+
+For a transient transport or service failure, read back the outcome first. Count an action that already succeeded as done. Retry once only when the operation is safe to repeat, its normal procedure permits a retry, and the ledger shows no retry for this failure. Record the attempt before retrying so another wake or machine cannot repeat it. An unconfirmed write, a guard refusal or a failing test goes through its existing recovery procedure. If the retry fails, record the blocker and its evidence.
 
 **Signs that something is stuck.** Act first; message the user only if you cannot fix it.
 
